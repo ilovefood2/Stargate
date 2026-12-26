@@ -383,7 +383,7 @@ def restore(x):
 
 def phase(s,dest,stage,tmp):
     import comfy.nested_tensor
-    require(mm.get_torch_device().type=='mps' or os.environ.get('GX_TEST_CPU')=='1','未检测到 Apple MPS 设备，请从 Finder 启动Stargate')
+    require(mm.get_torch_device().type=='mps' or os.environ.get('STARGATE_TEST_CPU')=='1','未检测到 Apple MPS 设备，请从 Finder 启动Stargate')
     if stage=='relay':
         require(s['mode']=='viggle_2x','任务类型不符')
         return upscale(s,dest)

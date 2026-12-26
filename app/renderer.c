@@ -71,36 +71,36 @@ int main(int argc, char **argv) {
     if (gpu) printf("Metal · %s\n",gpu->name);
     h3_params p = H3_PARAMS_DEFAULT;
     p.output_path = argv[3];
-    p.width = integer("GX_WIDTH",672);
-    p.height = integer("GX_HEIGHT",384);
-    p.frames = integer("GX_FRAMES",5);
-    p.steps = integer("GX_STEPS",4);
-    p.seed = (uint64_t)integer("GX_SEED",42);
+    p.width = integer("STARGATE_RENDER_WIDTH",672);
+    p.height = integer("STARGATE_RENDER_HEIGHT",384);
+    p.frames = integer("STARGATE_RENDER_FRAMES",5);
+    p.steps = integer("STARGATE_RENDER_STEPS",4);
+    p.seed = (uint64_t)integer("STARGATE_RENDER_SEED",42);
     p.ssd_streaming = 1;
     p.on_progress = progress;
     p.cancel_requested = &stopped;
-    p.first_frame = getenv("GX_FIRST");
-    p.last_frame = getenv("GX_LAST");
-    p.forced_audio_path = getenv("GX_AUDIO");
+    p.first_frame = getenv("STARGATE_RENDER_FIRST");
+    p.last_frame = getenv("STARGATE_RENDER_LAST");
+    p.forced_audio_path = getenv("STARGATE_RENDER_AUDIO");
     h3_reference refs[15] = {0};
     for (int i=5;i<argc;i++)
         refs[p.reference_count++] = (h3_reference){.kind=H3_REFERENCE_IMAGE, .path=argv[i]};
     for (int i=0;i<3;i++) {
         char name[32];
-        snprintf(name,sizeof name,"GX_VIDEO%d",i);
+        snprintf(name,sizeof name,"STARGATE_RENDER_VIDEO%d",i);
         const char *vid=getenv(name);
-        snprintf(name,sizeof name,"GX_BOUND%d",i);
+        snprintf(name,sizeof name,"STARGATE_RENDER_BOUND%d",i);
         const char *aud=getenv(name);
         if (vid) refs[p.reference_count++] = (h3_reference){.kind=aud?H3_REFERENCE_VIDEO_AUDIO:H3_REFERENCE_VIDEO,.path=vid,.audio_path=aud};
     }
     for (int i=0;i<3;i++) {
         char name[32];
-        snprintf(name,sizeof name,"GX_SOUND%d",i);
+        snprintf(name,sizeof name,"STARGATE_RENDER_SOUND%d",i);
         const char *a=getenv(name);
         if (a) refs[p.reference_count++] = (h3_reference){.kind=H3_REFERENCE_AUDIO,.path=a};
     }
     if (p.reference_count) p.references=refs;
-    h3_lora lora = {getenv("GX_LORA"),getenv("GX_STRENGTH")?strtof(getenv("GX_STRENGTH"),NULL):1.0f};
+    h3_lora lora = {getenv("STARGATE_RENDER_LORA"),getenv("STARGATE_RENDER_STRENGTH")?strtof(getenv("STARGATE_RENDER_STRENGTH"),NULL):1.0f};
     int status = 1;
     if (lora.path) {
         if (inspect(lora.path)) goto end;
@@ -119,10 +119,10 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(argv[1],"plan")) {status=0;goto end;}
     if (stopped) goto end;
-    if (plan.verdict==H3_PLAN_TIGHT && integer("GX_LOW_DISK",0)) {
+    if (plan.verdict==H3_PLAN_TIGHT && integer("STARGATE_RENDER_LOW_DISK",0)) {
         fprintf(stderr,"任务接近内存上限且磁盘紧张，请降低尺寸或缩短视频。\n"); goto end;
     }
-    const char *shader_dir=getenv("GX_SHADERS");
+    const char *shader_dir=getenv("STARGATE_RENDER_SHADERS");
     if (shader_dir && chdir(shader_dir)) { perror("着色器目录");goto end; }
     h3_result *output=h3_generate(ctx,argv[4],&p);
     if (!output) {fprintf(stderr,"渲染失败：%s\n",h3_last_error(ctx)); goto end;}

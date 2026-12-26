@@ -154,16 +154,16 @@ def resolve(data):
 def metal(s,dest,tmp):
     ref=s["mode"]=="ref2v"
     model=g.model_view(tmp,ref,s)
-    env={"GX_"+k.upper():str(s[k]) for k in ("width","height","steps","seed","frames","first","last","lora","strength") if k in s}
-    env.update(GX_SHADERS=str(g.BIN.parent.parent/"Resources"),GX_LOW_DISK=str(int(g.shutil.disk_usage(dest).free<8*GIB)))
+    env={"STARGATE_RENDER_"+k.upper():str(s[k]) for k in ("width","height","steps","seed","frames","first","last","lora","strength") if k in s}
+    env.update(STARGATE_RENDER_SHADERS=str(g.BIN.parent.parent/"Resources"),STARGATE_RENDER_LOW_DISK=str(int(g.shutil.disk_usage(dest).free<8*GIB)))
     def sound(path,key):
         out=tmp/(key+".wav")
         ff("-i",path,"-vn","-t",str(s["frames"]/24+0.1),"-ar","48000","-ac","2",out)
-        env["GX_"+key]=str(out)
+        env["STARGATE_RENDER_"+key]=str(out)
     for i,(mov,a) in enumerate(s["videos"]):
         out=tmp/f"v{i}.mp4"
         ff("-i",mov,"-t",str(s["frames"]/24),"-map","0:v:0","-an","-vf","fps=24,scale=w='min(iw,1344)':h='min(ih,1344)':force_original_aspect_ratio=decrease:force_divisible_by=2","-c:v","libx264","-pix_fmt","yuv420p","-crf","14",out)
-        env[f"GX_VIDEO{i}"]=str(out)
+        env[f"STARGATE_RENDER_VIDEO{i}"]=str(out)
         if a:sound(a,"BOUND"+str(i))
     for i,a in enumerate(s["sounds"]):sound(a,"SOUND"+str(i))
     if s.get("soundtrack"):sound(s["soundtrack"],"AUDIO")

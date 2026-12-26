@@ -15,7 +15,7 @@ from webui import page
 
 
 requires_project = unittest.skipUnless(
-    all(p.exists() for p in mp.DEFAULTS.values()) and (j.ROOT/"Stargate.app/Contents/MacOS/GXRender").is_file(),
+    all(p.exists() for p in mp.DEFAULTS.values()) and (j.ROOT/"Stargate.app/Contents/MacOS/StargateRender").is_file(),
     "requires the installed local model family",
 )
 
@@ -31,7 +31,7 @@ class ModelSettings(unittest.TestCase):
         self.apply(patch.dict(mp.DEFAULTS,detached))
         self.apply(patch.object(mp,"CONFIG",self.work/"paths.json"))
         self.apply(patch.object(mp,"RT",self.work))
-        self.apply(patch.object(j.g,"BIN",j.ROOT/"Stargate.app/Contents/MacOS/GXRender"))
+        self.apply(patch.object(j.g,"BIN",j.ROOT/"Stargate.app/Contents/MacOS/StargateRender"))
         self.paths={k:str(p) for k,p in self.real.items()}
 
     def apply(self,patcher):
@@ -64,7 +64,7 @@ class ModelSettings(unittest.TestCase):
                 j.metal(spec,self.work,base)
             command,env=run.call_args.args
             self.assertEqual(command[2],base)
-            if variant=="FL2VA":self.assertEqual(env["GX_LORA"],self.paths["turbo8"])
+            if variant=="FL2VA":self.assertEqual(env["STARGATE_RENDER_LORA"],self.paths["turbo8"])
             for key,folder in ((variant.lower(),"transformer"),("video","video_vae/source"),
                                ("audio","audio_vae"),("clip","text_encoder")):
                 links=list((base/variant/folder).glob("model.*"))

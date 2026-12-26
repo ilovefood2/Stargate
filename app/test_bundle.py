@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import webui
 
@@ -18,6 +19,22 @@ class BundleTests(unittest.TestCase):
         for name in ("../model-paths.json", "ui/index.html", "studio_server.py"):
             with self.assertRaises(FileNotFoundError):
                 webui.page(name)
+
+    def test_local_library_only_overrides_templates(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(webui, "RUNTIME", Path(d)):
+            ui = Path(d) / "ui"
+            ui.mkdir()
+            default = webui.page("prompt-library.json")
+            custom = ui / "prompt-library.json"
+            custom.write_text(json.dumps({"categories": [], "sources": [{"name": "Imported"}]}))
+            (ui / "index.html").write_text("alternate page")
+            (ui / "workbench.js").write_text("alternate script")
+            self.assertEqual(webui.page("prompt-library.json"), custom.read_bytes())
+            self.assertIn(b"<h1>Stargate</h1>", webui.page("index.html"))
+            self.assertNotIn(b"alternate script", webui.page("app.js"))
+            custom.rename(ui / "other.json")
+            custom.symlink_to("other.json")
+            self.assertEqual(webui.page("prompt-library.json"), default)
 
     def test_new_and_existing_layouts(self):
         resources = Path(webui.__file__).resolve().parent

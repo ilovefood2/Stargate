@@ -26,7 +26,7 @@ Stargate 是一款在 Apple Silicon 上运行的本地视频和图片工作台�
 | 可选模型和 LoRA | `StargateRuntime/weights/` |
 | 生成结果和日志 | `outputs/Stargate/` |
 
-保留原有模型配置文件。已有项目可以在根目录使用只保存在本机的 `.stargate-layout.json` 指定资源目录名和作品库名。示例中的两个名称均为默认值。
+使用默认目录时无需配置。自定义目录名可写入项目根目录下仅保存在本机的 `.stargate-layout.json`。如果移动已有目录，请退出应用，并同步更新 `model-paths.json` 和历史任务中指向旧目录的绝对路径。以下示例使用默认值。
 
 ```json
 {"runtime": "StargateRuntime", "library": "Stargate"}
@@ -68,4 +68,6 @@ swiftc -swift-version 5 app/TaskLog.swift app/tests/TestTaskLog.swift -o "$TMPDI
 
 ## 第三方组件
 
-H3 引擎的许可和第三方声明见 [engine/LICENSE](engine/LICENSE) 与 [engine/THIRD_PARTY_NOTICES.md](engine/THIRD_PARTY_NOTICES.md)，构建时一并放入应用资源目录。外部模型和可选组件适用各自的许可。
+StargateRender 使用 H3 引擎加载模型、应用 LoRA 并在 Metal 上生成视频。Metal 矩阵运算采用了 ccv 的部分分块调度和 INT8 量化设计。当前构建没有链接独立的 ccv 库，也没有打包 Real-ESRGAN 权重。工作台的 2× 视频放大使用本机 RelayVSR。
+
+构建时会原样保留 [H3 引擎许可](engine/LICENSE) 与 [上游第三方声明](engine/THIRD_PARTY_NOTICES.md)。声明也涵盖上游应用的可选组件。外部模型和可选组件适用各自的许可。

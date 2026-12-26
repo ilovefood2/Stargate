@@ -57,7 +57,7 @@ def path(cfg, slot):
 def custom_id(slot, item):
     # Stable even for two files with the same basename on different volumes.
     token = hashlib.sha256(os.fsencode(item["path"])).hexdigest()[:16]
-    return "gx_"+slot+("_hyperflow_" if item["flash"] else "_")+token+Path(item["path"]).suffix.lower()
+    return "stargate_"+slot+("_hyperflow_" if item["flash"] else "_")+token+Path(item["path"]).suffix.lower()
 
 
 def safe_header(p):
@@ -75,7 +75,7 @@ def safe_header(p):
 @functools.lru_cache(maxsize=64)
 def _inspect(slot, p, fingerprint):
     if slot in MAIN or slot == "clip":
-        exe = g.BIN if g.BIN.is_file() else ROOT/"Stargate.app/Contents/MacOS/GXRender"
+        exe = g.BIN if g.BIN.is_file() else ROOT/"Stargate.app/Contents/MacOS/StargateRender"
         r = subprocess.run([exe,"describe",p],capture_output=True,env=g.CLEAN,timeout=15)
         require(r.returncode == 0, "无法读取，请使用完整的 H3 GGUF 或 ComfyUI INT8 权重")
         d = json.loads(r.stdout)

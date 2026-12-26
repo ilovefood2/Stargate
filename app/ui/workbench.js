@@ -11,7 +11,7 @@ let state = {
   pollTimer: null,
   statusTimer: null,
   history: [],
-  expertMode: "1" === localStorage.getItem("gx-expert-mode"),
+  expertMode: "1" === localStorage.getItem("stargate-expert-mode"),
   refAssets: { images: [], videos: [], audios: [] },
   viggle: { source: null, sourceName: "", refs: [null, null, null, null] },
 };
@@ -291,7 +291,7 @@ function renderInspiration() {
       a.items.forEach((e) => {
         const t = document.createElement("div");
         t.className = "insp-item";
-        const a = ["seedance", "aiart"].includes(e.source) ? e.source : "原创";
+        const a = ["seedance", "aiart"].includes(e.source) ? e.source : e.source ? "导入" : "本地";
         t.innerHTML = '<div class="it-title"><span class="it-src"></span></div><div class="it-prompt"></div>';
         t.querySelector(".it-title").prepend(document.createTextNode(e.title));
         t.querySelector(".it-src").textContent = a;
@@ -336,7 +336,7 @@ function bindInspiration() {
 function bindEvents() {
   ($("expertToggle").addEventListener("change", (e) => {
     ((state.expertMode = e.target.checked),
-      localStorage.setItem("gx-expert-mode", state.expertMode ? "1" : "0"),
+      localStorage.setItem("stargate-expert-mode", state.expertMode ? "1" : "0"),
       applyExpertMode(),
       state.expertMode || (autoPickSimpleModel(), applyQualityPreset(readActiveMP())));
   }),

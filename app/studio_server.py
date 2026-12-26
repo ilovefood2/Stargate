@@ -158,7 +158,7 @@ def trash_work(name):
         require(job.is_file() and not job.is_symlink(),"作品缺少有效任务记录。")
         meta=json.loads(job.read_text())
         require(isinstance(meta,dict) and meta.get("mode")!="test-pattern","该项目不在作品库中。")
-        helper=j.g.BIN.with_name("GXTrash")
+        helper=j.g.BIN.with_name("StargateTrash")
         require(helper.is_file(),"找不到废纸篓组件，请重新构建应用。")
         result=sp.run([helper,key],cwd=HISTORY,stdin=sp.DEVNULL,capture_output=True,text=True,env=j.g.CLEAN)
         require(result.returncode==0,result.stderr.strip()[:160] or "移到废纸篓失败。")

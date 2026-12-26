@@ -58,10 +58,10 @@ final class TaskLog: NSObject, NSWindowDelegate {
         window.title="Stargate  ·  任务日志"
         window.isReleasedWhenClosed=false
         window.minSize=NSSize(width:600,height:380)
-        window.setFrameAutosaveName("GXTaskLog")
+        window.setFrameAutosaveName("StargateTaskLog")
         window.appearance=NSAppearance(named:.darkAqua)
         window.delegate=self
-        if !window.setFrameUsingName("GXTaskLog") {window.center()}
+        if !window.setFrameUsingName("StargateTaskLog") {window.center()}
         stage.font=NSFont.systemFont(ofSize:20,weight:.semibold)
         info.textColor = .secondaryLabelColor
         info.font=NSFont.monospacedDigitSystemFont(ofSize:12,weight:.regular)

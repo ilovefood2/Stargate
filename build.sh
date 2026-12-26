@@ -17,14 +17,14 @@ clang -std=c11 -O2 -Wall -mmacosx-version-min=15.0 -Iengine/include app/renderer
   engine/build/libh3.a engine/build/libh3upscale.a \
   -framework Foundation -framework Metal -framework MetalPerformanceShaders -framework MetalPerformanceShadersGraph \
   -framework Accelerate -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreAudio \
-  -framework CoreGraphics -framework ImageIO -licucore -lm -o "$bin/GXRender"
+  -framework CoreGraphics -framework ImageIO -licucore -lm -o "$bin/StargateRender"
 swift=(swiftc -target arm64-apple-macosx15.0 -module-cache-path "${TMPDIR:-/tmp}/stargate-swift-cache" -swift-version 5)
 "$swift[@]" app/Icon.swift -o "$stage/draw"
 "$stage/draw" "$stage/Icon.iconset" "$res/Studio.icns"
 "$swift[@]" -framework WebKit app/{MacStudio,ProjectFolders,TaskLog}.swift -o "$bin/Stargate"
 cp app/Trash.swift "$stage/main.swift"
-"$swift[@]" app/ProjectFolders.swift "$stage/main.swift" -o "$bin/GXTrash"
-for file in GXRender GXTrash; do codesign --force --sign - "$bin/$file"; done
+"$swift[@]" app/ProjectFolders.swift "$stage/main.swift" -o "$bin/StargateTrash"
+for file in StargateRender StargateTrash; do codesign --force --sign - "$bin/$file"; done
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
 if [[ -e Stargate.app ]]; then

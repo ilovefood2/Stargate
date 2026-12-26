@@ -1,4 +1,4 @@
-"""Assemble the Studio H3 text encoder and the local vision tower without re-quantizing."""
+"""Combine the H3 text encoder and the local vision tower without re-quantizing."""
 from contextlib import ExitStack
 from pathlib import Path
 import os, struct, shutil, sys, tempfile, math
@@ -111,7 +111,7 @@ def main():
     TARGET.parent.mkdir(exist_ok=True,parents=True)
     g.room(TARGET.parent,21*g.GIB)
     with tempfile.TemporaryDirectory(dir=TARGET.parent,prefix=".import-") as td, ExitStack() as st:
-        bundle=imp.gx.archive_entry(st,first,"iq")
+        bundle=g.archive_entry(st,first,"iq")
         staged=Path(td)/NAME
         with (g.MODELS/"FL2VA/text_encoder/model.gguf").open('rb') as base,staged.open("xb") as out:
             merge(bundle,base,out)
