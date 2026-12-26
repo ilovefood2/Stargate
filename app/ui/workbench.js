@@ -1,0 +1,1244 @@
+const API = location.origin + location.pathname.slice(0, -1),
+  $ = (e) => document.getElementById(e);
+let state = {
+  models: [],
+  loras: [],
+  mode: "t2v",
+  currentModel: null,
+  currentJob: null,
+  activeJobs: [],
+  serviceReady: !1,
+  pollTimer: null,
+  statusTimer: null,
+  history: [],
+  expertMode: "1" === localStorage.getItem("gx-expert-mode"),
+  refAssets: { images: [], videos: [], audios: [] },
+  viggle: { source: null, sourceName: "", refs: [null, null, null, null] },
+};
+function toast(e, t = "") {
+  const a = $("toast");
+  ((a.textContent = e),
+    (a.className = "toast" + (t ? " " + t : "")),
+    (a.style.display = "block"),
+    clearTimeout(toast._t),
+    (toast._t = setTimeout(() => (a.style.display = "none"), 3e3)));
+}
+async function api(e, t) {
+  if (t?.body instanceof FormData) {
+    const f = t.body.get("file");
+    e += "?ext=" + encodeURIComponent(f.name.split(".").pop().toLowerCase());
+    t = { method: "POST", body: f };
+  }
+  const a = await fetch(API + e, t);
+  if (!a.ok) throw new Error((await a.text()).slice(0, 200));
+  return a.json();
+}
+async function init() {
+  if (
+    (checkService(),
+    (state.statusTimer = setInterval(checkService, 4e3)),
+    await loadModels(),
+    await loadLoras(),
+    await loadSelects(),
+    showConfiguredNames(),
+    updateModeUI(),
+    updateMPLabel(),
+    syncModelToMode(),
+    updateModelMeta(),
+    applyExpertMode(),
+    bindEvents(),
+    bindInspiration(),
+    loadPromptLibrary(),
+    modelCheckup(),
+    !state.expertMode)
+  ) {
+    const e = $("qualityGroup").querySelector('.quality[data-mp="0.3"]');
+    e && e.click();
+  }
+  loadHistory();
+}
+function fmtGB(e) {
+  return (e / 1024 ** 3).toFixed(1);
+}
+function syncGenerateButton() {
+  const e = $("btnGenerate"),
+    t = state.activeJobs.length;
+  ((e.disabled = !state.serviceReady || t >= 8),
+    ($("genLabel").textContent = t ? "加入队列 · " + t : "生成视频"),
+    (e.title = state.serviceReady
+      ? t
+        ? "依次执行，避免占满内存"
+        : "点击生成视频"
+      : "本地服务尚未就绪，请稍候…"),
+    ($("btnStop").style.display = t ? "block" : "none"));
+}
+async function checkService() {
+  let e = !1,
+    t = !1;
+  try {
+    ((e = !!(await api("/api/health")).comfy_connected), (t = !0));
+  } catch (e) {}
+  const a = $("statusChip");
+  ((state.serviceReady = e),
+    e
+      ? ((a.className = "status-chip online"), ($("statusText").textContent = "本地服务就绪"))
+      : ((a.className = "status-chip offline"),
+        ($("statusText").textContent = t
+          ? "引擎加载中…（首次较慢）"
+          : "本地服务未就绪 · 若长时间无反应请查看 任务日志")),
+    syncGenerateButton());
+  try {
+    const e = await api("/api/system");
+    if (e.ok) {
+      e.gpu && ($("gpuChip").textContent = "GPU " + e.gpu);
+      const t = (e, t) => {
+        const a = Math.min(100, Math.round((e / t) * 100));
+        return `<span class="meter"><i class="${a > 95 ? "hot" : a > 85 ? "warn" : ""}" style="width:${a}%"></i></span>`;
+      };
+      (e.vram_total &&
+        ($("vramChip").innerHTML =
+          `显存 <b>${fmtGB(e.vram_used)}</b><span class="sep">/ ${fmtGB(e.vram_total)}G</span>${t(e.vram_used, e.vram_total)}`),
+        e.ram_total &&
+          ($("ramChip").innerHTML =
+            `统一内存 <b>${fmtGB(e.ram_used)}</b><span class="sep">/ ${fmtGB(e.ram_total)}G</span>${t(e.ram_used, e.ram_total)}`));
+    }
+  } catch (e) {}
+}
+async function loadSelects() {
+  try {
+    const e = await api("/api/text_encoders"),
+      t = await api("/api/vae"),
+      a = $("clipSelect");
+    a.innerHTML = "";
+    const s =
+      e.text_encoders.find((e) => e.includes("heretic") && e.includes("nvfp4")) ||
+      e.text_encoders.find((e) => !e.toLowerCase().endsWith(".gguf")) ||
+      e.text_encoders[0];
+    (e.text_encoders.forEach((e) => {
+      const t = document.createElement("option");
+      ((t.value = e), (t.textContent = e), a.appendChild(t));
+    }),
+      s && (a.value = s));
+    const n = t.vae.filter((e) => e.includes("video")),
+      o = t.vae.filter((e) => e.includes("audio")),
+      i = (e, t) => {
+        ((e.innerHTML = ""),
+          t.forEach((t) => {
+            const a = document.createElement("option");
+            ((a.value = t), (a.textContent = t), e.appendChild(a));
+          }));
+      };
+    (i($("vaeVideo"), n.length ? n : t.vae), i($("vaeAudio"), o.length ? o : t.vae));
+  } catch (e) {}
+}
+async function loadLoras() {
+  try {
+    const e = await api("/api/loras"),
+      t = $("loraSelect");
+    ((t.innerHTML = '<option value="">不使用 LoRA</option>'),
+      e.loras.forEach((e) => {
+        const a = document.createElement("option");
+        ((a.value = e.name),
+          (a.textContent = `${e.name}  ·  ${e.steps || "自定"}步  ·  ${e.size_gb}G`),
+          (a.dataset.steps = e.steps || ""),
+          (a.dataset.variant = e.variant),
+          t.appendChild(a));
+      }),
+      (state.loras = e.loras));
+  } catch (e) {}
+}
+function variantForMode(e) {
+  return "ref2v" === e || "viggle" === e ? "ref2va" : "fl2va";
+}
+function syncModelToMode() {
+  selectModelForMode();
+}
+function updateModelMeta() {
+  const e = state.models.find((e) => e.name === $("modelSelect").value);
+  if (((state.currentModel = e || null), updatePathLabel(e), !e))
+    return void ($("modelMeta").textContent = "");
+  const t = "hyperflow" === e.family,
+    a = t ? "HyperFlow H3 Flash" : "MiniMax-H3",
+    s = t ? "HyperFlowLoader" : "gguf" === e.format ? "UnetLoaderGGUF" : "UNETLoader";
+  $("modelMeta").innerHTML =
+    `<b>${a}</b> · ${e.variant.toUpperCase()} · ${e.format.toUpperCase()} · ${e.size_gb}G<br>Apple Silicon · 本地推理`;
+  const n = $("loraBlock"),
+    o = $("loraSelect"),
+    i = $("loraStrength");
+  if (t)
+    (n.classList.add("disabled"),
+      (o.disabled = !0),
+      (i.disabled = !0),
+      (o.value = ""),
+      ($("loraNote").textContent = "HyperFlow 模型不支持加速 LoRA，已自动禁用。"),
+      ($("steps").max = 8),
+      ($("steps").value = 4),
+      ($("sampler").value = "euler"),
+      ($("modeHint").textContent = "HyperFlow 推荐 euler + 4/8 步，无需负面提示词。"));
+  else {
+    (n.classList.remove("disabled"),
+      (o.disabled = !1),
+      (i.disabled = !1),
+      ($("steps").max = 40),
+      ($("loraNote").textContent = "Pi-H3 使用 Euler 和标注步数。参考生成可选 Ref2V Turbo 4 步。要使用原生 20 步，请选择「不使用 LoRA」。"));
+    const t = state.loras || [],
+      a = "ref2va" === e.variant ? "ref2v" : "fl2v",
+      s = t.find((e) => e.variant === a && 8 === e.steps) || t.find((e) => e.variant === a && e.steps);
+    if (s) {
+      o.value = s.name;
+      const e = s.steps || 8;
+      (($("steps").value = e), ($("sampler").value = "euler"));
+    } else ((o.value = ""), ($("steps").value = 20), ($("sampler").value = "euler"));
+    $("modeHint").textContent = "Euler 优先使用原生 Metal。高级采样、角色替换和 2× 放大使用 MPS（实验性）。";
+  }
+  $("stepsVal").textContent = $("steps").value;
+}
+function presetAdapter(variant, steps) {
+  const exact = (state.loras || []).filter((l) => l.variant === variant && l.steps === steps);
+  return exact.find((l) => l.name.includes("_turbo_")) || exact[0];
+}
+function pickLoraSteps(steps) {
+  const model = state.currentModel;
+  if (!model || model.family === "hyperflow" || state.mode === "viggle") return;
+  const variant = model.variant === "ref2va" ? "ref2v" : "fl2v";
+  const adapter = presetAdapter(variant, steps);
+  $("loraSelect").value = adapter ? adapter.name : "";
+  // Reference generation uses native sampling when it has no accelerator.
+  $("steps").value = variant === "ref2v" && !adapter ? 20 : steps;
+  $("stepsVal").textContent = $("steps").value;
+  $("sampler").value = "euler";
+  if (variant === "fl2v" && !adapter)
+    toast("找不到匹配的 " + steps + " 步 LoRA，使用原生 " + steps + " 步。", "error");
+}
+function readActiveMP() {
+  const e =
+    $("qualityGroup").querySelector(".quality.active") ||
+    $("qualityGroup").querySelector(".quality:not(.expert-only)");
+  return parseFloat(e && e.dataset.mp) || 0.3;
+}
+function applyQualityPreset(e) {
+  (setDims(calcDims(e, ($("ratioGroup").querySelector(".active") || {}).dataset?.ratio || "16:9")),
+    pickLoraSteps(e <= 0.35 ? 4 : 8));
+}
+function autoPickSimpleModel() {
+  selectModelForMode(false);
+}
+function applyExpertMode() {
+  (document.body.classList.toggle("expert", state.expertMode),
+    document.body.classList.toggle("simple", !state.expertMode));
+  const e = $("expertToggle");
+  (e && (e.checked = state.expertMode),
+    state.expertMode
+      ? $("logConsole") && "none" !== $("logConsole").style.display && startLogPolling()
+      : stopLogPolling());
+}
+let logTimer = null,
+  logOpen = !1;
+async function refreshLog() {
+  const e = $("logConsole");
+  if (e)
+    try {
+      const t = await api("/api/logs?lines=300"),
+        a = t.exists && t.lines.length ? t.lines.join("") : "（暂无日志）",
+        s = e.scrollTop + e.clientHeight >= e.scrollHeight - 30;
+      ((e.textContent = a), s && (e.scrollTop = e.scrollHeight));
+    } catch (e) {}
+}
+function startLogPolling() {
+  logTimer || (refreshLog(), (logTimer = setInterval(refreshLog, 3e3)));
+}
+function stopLogPolling() {
+  (clearInterval(logTimer), (logTimer = null));
+}
+function toggleLogConsole() {
+  ((logOpen = !logOpen),
+    ($("logConsole").style.display = logOpen ? "block" : "none"),
+    ($("logCopyBtn").style.display = logOpen ? "inline-block" : "none"),
+    ($("logToggleBtn").textContent = logOpen ? "收起" : "展开"),
+    logOpen ? startLogPolling() : stopLogPolling());
+}
+let promptLib = null,
+  inspCat = null;
+async function loadPromptLibrary() {
+  try {
+    promptLib = await (await fetch("prompt-library.json")).json();
+  } catch (e) {
+    promptLib = null;
+  }
+}
+function renderInspiration() {
+  if (!promptLib || !promptLib.categories.length) return;
+  const e = promptLib.categories.reduce((e, t) => e + t.items.length, 0);
+  $("inspCount").textContent = `${e} 条 · ${promptLib.categories.length} 个分类`;
+  const t = $("inspCats");
+  ((t.innerHTML = ""),
+    promptLib.categories.forEach((e, a) => {
+      if (!e.items.length) return;
+      const s = document.createElement("button");
+      ((s.type = "button"),
+        (s.className = "insp-cat" + (inspCat === e.id || (!inspCat && 0 === a) ? " active" : "")),
+        (s.textContent = e.name),
+        s.addEventListener("click", () => {
+          ((inspCat = e.id), renderInspiration());
+        }),
+        t.appendChild(s));
+    }));
+  const a =
+      promptLib.categories.find((e) => e.id === inspCat) || promptLib.categories.find((e) => e.items.length),
+    s = $("inspList");
+  ((s.innerHTML = ""),
+    a &&
+      a.items.forEach((e) => {
+        const t = document.createElement("div");
+        t.className = "insp-item";
+        const a = ["seedance", "aiart"].includes(e.source) ? e.source : "原创";
+        t.innerHTML = '<div class="it-title"><span class="it-src"></span></div><div class="it-prompt"></div>';
+        t.querySelector(".it-title").prepend(document.createTextNode(e.title));
+        t.querySelector(".it-src").textContent = a;
+        (t.querySelector(".it-prompt").textContent = e.prompt,
+          t.addEventListener("click", () => insertPrompt(e.prompt)),
+          s.appendChild(t));
+      }));
+  const n = (promptLib.sources || []).map((e) => (e.url ? `${e.name} (${e.license})` : e.name)).join(" / ");
+  $("inspFoot").textContent = n ? "点击条目插入提示词 · 内容来源：" + n : "点击条目插入提示词";
+}
+function openInspiration() {
+  promptLib
+    ? (renderInspiration(), ($("inspOverlay").style.display = "flex"))
+    : toast("灵感库数据未加载", "error");
+}
+function closeInspiration() {
+  $("inspOverlay").style.display = "none";
+}
+function insertPrompt(e) {
+  const t = $("prompt"),
+    a = t.selectionStart ?? t.value.length,
+    s = t.value.slice(0, a),
+    n = t.value.slice(t.selectionEnd ?? a),
+    o = s && !/\n$|\s$/.test(s) ? "，" : "";
+  ((t.value = s + o + e + n), t.focus());
+  const i = (s + o + e).length;
+  (t.setSelectionRange(i, i),
+    ($("charCount").textContent = t.value.length + " 字"),
+    scheduleTiming(),
+    toast("已插入提示词", "success"));
+}
+function bindInspiration() {
+  ($("btnInspiration").addEventListener("click", openInspiration),
+    $("btnInspClose").addEventListener("click", closeInspiration),
+    $("inspOverlay").addEventListener("click", (e) => {
+      e.target === e.currentTarget && closeInspiration();
+    }),
+    document.addEventListener("keydown", (e) => {
+      "Escape" === e.key && "none" !== $("inspOverlay").style.display && closeInspiration();
+    }));
+}
+function bindEvents() {
+  ($("expertToggle").addEventListener("change", (e) => {
+    ((state.expertMode = e.target.checked),
+      localStorage.setItem("gx-expert-mode", state.expertMode ? "1" : "0"),
+      applyExpertMode(),
+      state.expertMode || (autoPickSimpleModel(), applyQualityPreset(readActiveMP())));
+  }),
+    $("modelSelect").addEventListener("change", updateModelMeta),
+    $("loraSelect").addEventListener("change", (e) => {
+      const t = e.target.selectedOptions[0];
+      t &&
+        t.dataset.steps &&
+        (($("steps").value = t.dataset.steps), ($("stepsVal").textContent = t.dataset.steps));
+    }),
+    $("loraStrength").addEventListener(
+      "input",
+      (e) => ($("loraStrengthVal").textContent = parseFloat(e.target.value).toFixed(2)),
+    ),
+    $("steps").addEventListener("input", (e) => ($("stepsVal").textContent = e.target.value)),
+    $("prompt").addEventListener(
+      "input",
+      (e) => ($("charCount").textContent = e.target.value.length + " 字"),
+    ),
+    $("btnRandomSeed").addEventListener(
+      "click",
+      () => ($("seed").value = Math.floor(Math.random() * 2 ** 31)),
+    ),
+    $("btnClearVram").addEventListener("click", clearVram),
+    document.querySelectorAll(".ratio").forEach((e) => {
+      e.addEventListener("click", () => {
+        (document.querySelectorAll(".ratio").forEach((e) => e.classList.remove("active")),
+          e.classList.add("active"),
+          setDims(calcDims(readMP(), e.dataset.ratio)));
+      });
+    }),
+    document.querySelectorAll(".quality").forEach((e) => {
+      e.addEventListener("click", () => {
+        (document.querySelectorAll(".quality").forEach((e) => e.classList.remove("active")),
+          e.classList.add("active"));
+        const t = ($("ratioGroup").querySelector(".active") || {}).dataset?.ratio || "16:9";
+        (setDims(calcDims(parseFloat(e.dataset.mp), t)),
+          state.expertMode || pickLoraSteps(parseFloat(e.dataset.mp) <= 0.35 ? 4 : 8));
+      });
+    }),
+    $("btnSwapDim").addEventListener("click", () => {
+      const e = parseInt($("width").value);
+      setDims([parseInt($("height").value), e]);
+    }),
+    ["width", "height"].forEach((e) => {
+      $(e).addEventListener("change", () => {
+        const t = Math.max(256, Math.min(2048, parseInt($(e).value) || 512));
+        (($(e).value = 32 * Math.round(t / 32)), updateMPLabel());
+      });
+    }),
+    $("btnGenerate").addEventListener("click", generate),
+    $("logToggleBtn").addEventListener("click", toggleLogConsole),
+    $("logCopyBtn").addEventListener("click", () => {
+      navigator.clipboard?.writeText($("logConsole").textContent).then(
+        () => toast("日志已复制", "success"),
+        () => toast("复制失败，请手动选择", "error"),
+      );
+    }),
+    $("btnStop").addEventListener("click", stop),
+    $("btnRefreshHistory").addEventListener("click", loadHistory),
+    $("btnOpenModels").addEventListener("click", () => {
+      window.showModelPaths();
+    }),
+    $("btnOpenFolder").addEventListener("click", () => {
+      window.webkit.messageHandlers.folders.postMessage("history");
+    }),
+    document.querySelectorAll(".seg").forEach((e) => {
+      e.addEventListener("click", () => {
+        (document.querySelectorAll(".seg").forEach((e) => e.classList.remove("active")),
+          e.classList.add("active"),
+          (state.mode = e.dataset.mode),
+          updateModeUI(),
+          syncModelToMode(),
+          state.expertMode || pickLoraSteps(readActiveMP() <= 0.35 ? 4 : 8));
+      });
+    }),
+    $("btnAdvToggle").addEventListener("click", () => {
+      const e = $("btnAdvToggle"),
+        t = "true" === e.getAttribute("aria-expanded");
+      (e.setAttribute("aria-expanded", String(!t)),
+        ($("advBody").style.display = t ? "none" : "block"),
+        ($("advSummary").textContent = t ? "查看配置" : "点击收起"));
+    }),
+    $("fileFirst").addEventListener("change", (e) => handleFile(e, "thumbFirst")),
+    $("fileLast").addEventListener("change", (e) => handleFile(e, "thumbLast")),
+    bindDrop("uploadFirst", "thumbFirst"),
+    bindDrop("uploadLast", "thumbLast"),
+    bindRefPanel(),
+    bindVigglePanel());
+}
+const MP_TABLE = [
+  [0.2, 608, 352],
+  [0.3, 736, 416],
+  [0.4, 864, 480],
+  [0.5, 960, 544],
+  [0.6, 1056, 608],
+  [0.7, 1152, 640],
+  [0.8, 1216, 672],
+  [0.9, 1280, 736],
+  [0.98, 1344, 768],
+  [1, 1376, 768],
+  [1.2, 1504, 832],
+  [1.5, 1664, 928],
+  [1.8, 1824, 1024],
+  [2, 1920, 1088],
+];
+function readMP() {
+  return ((parseInt($("width").value) || 1344) * (parseInt($("height").value) || 768)) / 1e6;
+}
+function updateMPLabel() {
+  const e = parseInt($("width").value) || 0,
+    t = parseInt($("height").value) || 0;
+  $("mpVal").textContent = ((e * t) / 1e6).toFixed(2) + " MP";
+}
+function calcDims(e, t) {
+  const [a, s] = t.split(":").map(Number);
+  let n, o;
+  if ("16:9" === t) {
+    let t = MP_TABLE[0];
+    for (const a of MP_TABLE) Math.abs(a[0] - e) < Math.abs(t[0] - e) && (t = a);
+    [n, o] = [t[1], t[2]];
+  } else {
+    const t = a / s;
+    ((n = Math.sqrt(1e6 * e * t)),
+      (o = n / t),
+      (n = Math.max(256, 32 * Math.round(n / 32))),
+      (o = Math.max(256, 32 * Math.round(o / 32))));
+  }
+  return [n, o];
+}
+function setDims([e, t]) {
+  (($("width").value = e), ($("height").value = t), updateMPLabel());
+}
+function updateModeUI() {
+  scheduleTiming();
+  const e = "ref2v" === state.mode,
+    t = "viggle" === state.mode;
+  (($("uploadRow").style.display = e || t || "t2v" === state.mode ? "none" : "flex"),
+    ($("refPanel").style.display = e ? "flex" : "none"),
+    ($("vigglePanel").style.display = t ? "flex" : "none"),
+    ($("secParams").style.display = t ? "none" : ""),
+    ($("vgSkeletons").style.display = t ? "flex" : "none"),
+    ($("uploadLast").style.display = "flf2v" === state.mode ? "flex" : "none"),
+    ($("labelFirst").textContent = "首帧图"),
+    e && renderRefs(),
+    t && renderViggleRefs());
+}
+let uploaded = { first: null, last: null };
+async function uploadImageFile(e, t) {
+  if (!e) return;
+  if (!e.type || !e.type.startsWith("image/"))
+    return void toast("请拖入图片文件（png / jpg / webp）", "error");
+  const a = new FileReader();
+  ((a.onload = async (a) => {
+    $(t).innerHTML = `<img src="${a.target.result}">`;
+    const s = new FormData();
+    s.append("file", e);
+    try {
+      const e = await api("/api/upload", { method: "POST", body: s });
+      ((uploaded["thumbFirst" === t ? "first" : "last"] = e.path), toast("图片已上传", "success"));
+    } catch (e) {
+      toast("上传失败: " + e.message, "error");
+    }
+  }),
+    a.readAsDataURL(e));
+}
+function handleFile(e, t) {
+  uploadImageFile(e.target.files[0], t);
+}
+function bindDrop(e, t) {
+  const a = $(e),
+    s = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+  let n = 0;
+  (a.addEventListener("dragenter", (e) => {
+    s(e) && (e.preventDefault(), e.stopPropagation(), (n += 1), a.classList.add("dragover"));
+  }),
+    a.addEventListener("dragover", (e) => {
+      s(e) && (e.preventDefault(), e.stopPropagation(), (e.dataTransfer.dropEffect = "copy"));
+    }),
+    a.addEventListener("dragleave", (e) => {
+      (e.preventDefault(),
+        e.stopPropagation(),
+        (n = Math.max(0, n - 1)),
+        0 === n && a.classList.remove("dragover"));
+    }),
+    a.addEventListener("drop", (e) => {
+      (e.preventDefault(), e.stopPropagation(), (n = 0), a.classList.remove("dragover"));
+      const s = e.dataTransfer.files && e.dataTransfer.files[0];
+      s && uploadImageFile(s, t);
+    }));
+}
+function isFileDragGlobal(e) {
+  return e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+}
+["dragover", "drop"].forEach((e) => {
+  document.addEventListener(e, (e) => {
+    isFileDragGlobal(e) && e.preventDefault();
+  });
+});
+const VG_REF_LABELS = ["人物A · 头像", "人物A · 全身", "人物B · 头像", "人物B · 全身"],
+  VG_SKELETONS = {
+    single:
+      "ssubject_definitions（主体定义）:\n<Subject 1> 是 <Video 1> 里的人物。TA 的头部、脸型和发型来自 <Picture 1>；身材体型和服装来自 <Picture 2>。\n<Video 1> 是本次要编辑的源视频，提供镜头结构、机位取景、人物动作、【场景：如教室 / 街头 / 卧室】背景、光照和画面字幕。\n<Audio 1> 是 <Video 1> 的同步音轨，将整段复用为成片的完整声音。\n\nsummary（编辑摘要）:\n[video editing + audio reuse] 成片是 <Video 1> 的换人版本：保留原来的机位构图、人物走位、动作、背景和光照，只替换主角。主角的头脸发型跟随 <Picture 1>，身材服装跟随 <Picture 2>，全程保持一致。\n\nshots（镜头描述）:\n[Shot 1]（【0.0s-结束时间，如 0.0s-8.0s】）：【按镜头顺序描述：谁在哪里做什么】.\n\nvisual_details（视觉细节）:\n皮肤质感和头发跟随 <Picture 1>；服装跟随 <Picture 2>。光照和调色继承 <Video 1>。【补充：如摘掉眼镜、保留配饰等】\n\ndialogue（对白）:\n无对白。<Audio 1> 整段复用（fully_copy），保留原声的音色、语气节奏、环境音和背景音乐。\n\nnon_diegetic_music（背景音乐）:\n除源视频音轨外没有额外音乐。",
+    double:
+      "ssubject_definitions（主体定义）:\n<Subject 1> 是 <Video 1> 里出现在【镜头/位置描述】的人物。TA 的头部、脸型和发型来自 <Picture 1>；身材体型和全身服装来自 <Picture 2>。\n<Subject 2> 是 <Video 1> 里出现在【镜头/位置描述】的人物。TA 的头部、脸型和发型来自 <Picture 3>；身材体型和全身服装来自 <Picture 4>。\n<Video 1> 是本次要编辑的源视频，提供镜头结构、机位取景、人物走位、动作、【场景】背景、光照和画面字幕。\n<Audio 1> 是 <Video 1> 的同步音轨，将整段复用为成片的完整声音。\n\nsummary（编辑摘要）:\n[video editing + audio reuse] 成片是 <Video 1> 的换人版本：保留原来的双机位镜头序列、机位构图、人物位置、动作与表情、背景和光照，只替换两个人物。人物1的头跟随 <Picture 1>、身体跟随 <Picture 2>；人物2的头跟随 <Picture 3>、身体跟随 <Picture 4>，全程保持一致。\n\nshots（镜头描述）:\n[Shot 1]（【0.0s-结束时间，如 0.0s-8.0s】）：【按镜头顺序描述两个人的位置与动作】.\n\nvisual_details（视觉细节）:\n皮肤质感和头发跟随各自头像参考图；服装跟随各自全身参考图。光照和调色继承 <Video 1>。【补充：如原始配饰的去除或保留】\n\ndialogue（对白）:\n无对白。<Audio 1> 整段复用（fully_copy），保留原声的音色、语气节奏、环境音和背景音乐。\n\nnon_diegetic_music（背景音乐）:\n除源视频音轨外没有额外音乐。",
+    single_en:
+      "ssubject_definitions:\n<Subject 1> is the person in <Video 1>. Their head, face, and hairstyle come from <Picture 1>; their body build, silhouette, and costume come from <Picture 2>.\n<Video 1> is the source video for the target edit, providing the shot structure, camera framing, actions, 【场景：如教室 / 街头 / 卧室】 background, lighting, and burned-in subtitles.\n<Audio 1> is the synchronized audio track of <Video 1>, reused in full as the target video's complete final audio track.\n\nsummary:\n[video editing + audio reuse] The target video is an edited version of <Video 1>. The original camera framing, character blocking, actions, background and lighting are preserved; only the main subject is replaced. The subject's head/face/hairstyle follow <Picture 1> and body/costume follow <Picture 2>, consistent across every frame.\n\nshots:\n[Shot 1] (【0.0s-结束时间】): 【按镜头顺序描述：谁在哪里做什么】.\n\nvisual_details:\nSkin texture and hair follow <Picture 1>; clothing follows <Picture 2>. Lighting and color grading inherited from <Video 1>. 【补充：如眼镜摘除、配饰保留等】\n\ndialogue:\nNo dialogue. Reuse <Audio 1> as fully_copy, including voice timbre, delivery rhythm, room tone, and any background music on its original timeline.\n\nnon_diegetic_music:\nNone beyond the source audio.",
+    double_en:
+      "ssubject_definitions:\n<Subject 1> is the person in <Video 1> appearing in 【镜头/位置描述】. Their head, face, and hairstyle come from <Picture 1>; their body build, silhouette, and full costume come from <Picture 2>.\n<Subject 2> is the person in <Video 1> appearing in 【镜头/位置描述】. Their head, face, and hairstyle come from <Picture 3>; their body build, silhouette, and full costume come from <Picture 4>.\n<Video 1> is the source video for the target edit, providing the shot structure, camera framing, character blocking, actions, 【场景】 background, lighting, and burned-in subtitles.\n<Audio 1> is the synchronized audio track of <Video 1>, reused in full as the target video's complete final audio track.\n\nsummary:\n[video editing + audio reuse] The target video is an edited version of <Video 1>. The original two-shot sequence, camera positions and framing, character positions, actions and expressions, background and lighting are preserved; only the two subjects are replaced. Subject 1's head follows <Picture 1> and body follows <Picture 2>; Subject 2's head follows <Picture 3> and body follows <Picture 4>, consistent across every frame.\n\nshots:\n[Shot 1] (【0.0s-结束时间】): 【按镜头顺序描述两个人的位置与动作】.\n\nvisual_details:\nSkin texture and hair follow the head references; clothing follows the body references. Lighting and color grading inherited from <Video 1>. 【补充：如原始配饰的去除或保留】\n\ndialogue:\nNo dialogue. Reuse <Audio 1> as fully_copy, including voice timbre, delivery rhythm, room tone, and any background music on its original timeline.\n\nnon_diegetic_music:\nNone beyond the source audio.",
+  };
+function renderViggleRefs() {
+  $("vgRefs").innerHTML = state.viggle.refs
+    .map((e, t) => {
+      if (e) {
+        const a = `<Picture ${t + 1}>`;
+        return `<div class="vg-ref has" data-vg-idx="${t}">\n        <img src="${e.url}" alt="">\n        <button type="button" class="vg-ref-tag" data-vg-tag="${a}" title="点击插入提示词">&lt;Picture ${t + 1}&gt;</button>\n        <span class="vg-ref-label">${VG_REF_LABELS[t]}</span>\n        <button type="button" class="vg-ref-del" data-vg-del="${t}" title="移除这张图">×</button>\n      </div>`;
+      }
+      return `<label class="vg-ref empty" data-vg-idx="${t}" title="点击或拖入图片">\n      <input type="file" class="vg-ref-file" data-vg-file="${t}" accept="image/*" hidden />\n      <span class="vg-ref-plus">+</span>\n      <span class="vg-ref-label">${VG_REF_LABELS[t]}</span>\n      <span class="drop-hint">拖入图片</span>\n    </label>`;
+    })
+    .join("");
+}
+async function uploadViggleRef(e, t) {
+  if (!e) return;
+  if (!e.type || !e.type.startsWith("image/"))
+    return void toast("请选择图片文件（png / jpg / webp）", "error");
+  const a = new FormData();
+  a.append("file", e);
+  try {
+    const s = await api("/api/upload", { method: "POST", body: a });
+    ((state.viggle.refs[t] = { path: s.path, url: URL.createObjectURL(e) }),
+      renderViggleRefs(),
+      toast("参考图已上传", "success"));
+  } catch (e) {
+    toast("上传失败: " + e.message, "error");
+  }
+}
+function uploadViggleSource(e) {
+  if (!e) return;
+  if (!e.type || !e.type.startsWith("video/"))
+    return void toast("请选择视频文件（mp4 / webm / mov）", "error");
+  const t = URL.createObjectURL(e),
+    a = document.createElement("video");
+  ((a.preload = "metadata"),
+    (a.onloadedmetadata = async () => {
+      const s = a.duration;
+      if ((URL.revokeObjectURL(t), !Number.isFinite(s) || s < 4.5))
+        return void toast("源视频不足 5 秒，换人引擎无法处理，请换一段", "error");
+      s > 42 && toast("源视频较长，将只取前约 41 秒", "");
+      const n = new FormData();
+      n.append("file", e);
+      try {
+        const t = await api("/api/upload", { method: "POST", body: n });
+        (state.viggle.source && state.viggle.source.url && URL.revokeObjectURL(state.viggle.source.url),
+          (state.viggle.source = { path: t.path, url: URL.createObjectURL(e), dur: s }));
+        const a = $("vgSource");
+        (a.classList.add("has"),
+          (a.querySelector(".vg-src-icon").textContent = "✅"),
+          (a.querySelector(".vg-src-text").textContent = `${e.name} · ${s.toFixed(1)} 秒（点击可更换）`),
+          ($("vgSrcInfo").textContent = `${s.toFixed(1)} 秒`),
+          ($("vgSrcTag").style.display = ""),
+          toast("源视频已上传", "success"));
+      } catch (e) {
+        toast("上传失败: " + e.message, "error");
+      }
+    }),
+    (a.src = t));
+}
+function bindVigglePanel() {
+  ($("vgFileSource").addEventListener("change", (e) => uploadViggleSource(e.target.files[0])),
+    $("vgSource").addEventListener("click", (e) => {
+      const t = e.target.closest("[data-vg-tag]");
+      if (t) return (e.preventDefault(), e.stopPropagation(), void insertPrompt(t.dataset.vgTag));
+      e.target.closest("input") || $("vgFileSource").click();
+    }));
+  const e = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files"),
+    t = (t, a) => {
+      (t.addEventListener("dragover", (a) => {
+        e(a) &&
+          (a.preventDefault(),
+          a.stopPropagation(),
+          (a.dataTransfer.dropEffect = "copy"),
+          t.classList.add("dragover"));
+      }),
+        t.addEventListener("dragleave", () => t.classList.remove("dragover")),
+        t.addEventListener("drop", (s) => {
+          e(s) &&
+            (s.preventDefault(),
+            s.stopPropagation(),
+            t.classList.remove("dragover"),
+            a(s.dataTransfer.files));
+        }));
+    };
+  (t($("vgSource"), (e) => uploadViggleSource(e[0])),
+    t($("vgRefs"), (e) => {
+      let t = -1;
+      const n = Array.from(document.querySelectorAll("#vgRefs .vg-ref.empty"));
+      for (const e of n) {
+        const n = e.getBoundingClientRect();
+        if (n.left <= a && a <= n.right && n.top <= s && s <= n.bottom) {
+          t = parseInt(e.dataset.vgIdx);
+          break;
+        }
+      }
+      (t < 0 && (t = state.viggle.refs.findIndex((e) => !e)), t >= 0 && e.length && uploadViggleRef(e[0], t));
+    }));
+  let a = 0,
+    s = 0;
+  (document.addEventListener(
+    "dragover",
+    (e) => {
+      ((a = e.clientX), (s = e.clientY));
+    },
+    !0,
+  ),
+    $("vgRefs").addEventListener("change", (e) => {
+      const t = e.target.closest(".vg-ref-file");
+      t && uploadViggleRef(t.files[0], parseInt(t.dataset.vgFile));
+    }),
+    $("vgRefs").addEventListener("click", (e) => {
+      const t = e.target.closest("[data-vg-tag]");
+      if (t) return (e.stopPropagation(), void insertPrompt(t.dataset.vgTag));
+      const a = e.target.closest("[data-vg-del]");
+      if (a) {
+        const e = parseInt(a.dataset.vgDel),
+          t = state.viggle.refs[e];
+        return (
+          t && t.url && URL.revokeObjectURL(t.url),
+          (state.viggle.refs[e] = null),
+          void renderViggleRefs()
+        );
+      }
+      const s = e.target.closest("label.vg-ref.empty");
+      s && s.querySelector("input").click();
+    }),
+    $("vgQuality").addEventListener("click", (e) => {
+      const t = e.target.closest("[data-se]");
+      t &&
+        $("vgQuality")
+          .querySelectorAll(".vq")
+          .forEach((e) => e.classList.toggle("active", e === t));
+    }),
+    document.querySelectorAll(".skel-btn").forEach((e) =>
+      e.addEventListener("click", () => {
+        if ($("prompt").value.trim() && !window.confirm("用骨架模板替换当前提示词内容？")) return;
+        const t = VG_SKELETONS[e.dataset.skel] || "";
+        (($("prompt").value = t), ($("charCount").textContent = t.length + " 字"));
+      }),
+    ));
+}
+const REF_LIMITS = { images: 9, videos: 3, audios: 3 };
+function refTag(e, t) {
+  if ("images" === e) return `<Picture ${t + 1}>`;
+  if ("videos" === e) return `<Video ${t + 1}>`;
+  if ("audios" === e) {
+    return `<Audio ${state.refAssets.videos.filter((e) => e.audioFile).length + t + 1}>`;
+  }
+  return "";
+}
+function audioTag(e) {
+  let t = 0;
+  for (let a = 0; a <= e; a++) state.refAssets.videos[a]?.audioFile && t++;
+  return `<Audio ${t}>`;
+}
+async function uploadRefFile(e) {
+  const t = new FormData();
+  t.append("file", e);
+  return (await api("/api/upload", { method: "POST", body: t })).path;
+}
+function acceptFor(e) {
+  return "images" === e
+    ? "image/*"
+    : "videos" === e
+      ? "video/mp4,video/webm,video/quicktime,video/*"
+      : "audio/*";
+}
+function isKindFile(e, t) {
+  return (
+    !!e &&
+    ("images" === t
+      ? e.type.startsWith("image/")
+      : "videos" === t
+        ? e.type.startsWith("video/")
+        : e.type.startsWith("audio/"))
+  );
+}
+function bindRefPanel() {
+  ($("refPanel").addEventListener("click", (e) => {
+    const t = e.target.closest("[data-ref-add]");
+    if (t) return void $(`refFile-${t.dataset.refAdd}`).click();
+    const a = e.target.closest("[data-ref-del]");
+    if (a) {
+      e.stopPropagation();
+      const { refDel: t, refIdx: s } = a.dataset;
+      return (
+        "video-audio" === t
+          ? ((state.refAssets.videos[s].audioFile = null), (state.refAssets.videos[s].audioPath = null))
+          : (function () {
+              const n = state.refAssets[t].splice(parseInt(s), 1);
+              if (n && n[0] && n[0].vurl)
+                try {
+                  URL.revokeObjectURL(n[0].vurl);
+                } catch (e) {}
+            })(),
+        void renderRefs()
+      );
+    }
+    const s = e.target.closest("[data-ref-copy]");
+    if (s) return (e.stopPropagation(), void insertPrompt(s.dataset.refCopy));
+    const n = e.target.closest("[data-audio-slot]");
+    n && $(`refAudioFile-${n.dataset.audioSlot}`).click();
+  }),
+    $("refPanel").addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.id)
+        if (t.id.startsWith("refFile-")) {
+          const e = t.id.slice(8),
+            a = Array.from(t.files || []);
+          ((t.value = ""), a.length && handleRefFiles(e, a));
+        } else if (t.id.startsWith("refAudioFile-")) {
+          const e = parseInt(t.id.slice(13), 10),
+            a = t.files[0];
+          ((t.value = ""), a && handleBoundAudio(a, e));
+        }
+    }),
+    ["refImages", "refVideos", "refAudios"].forEach((e) => {
+      const t = $(e);
+      if (!t) return;
+      let a = 0;
+      (t.addEventListener("dragenter", (e) => {
+        isFileDrag(e) && (e.preventDefault(), e.stopPropagation(), a++, t.classList.add("dragover"));
+      }),
+        t.addEventListener("dragover", (e) => {
+          isFileDrag(e) && (e.preventDefault(), e.stopPropagation());
+        }),
+        t.addEventListener("dragleave", (e) => {
+          isFileDrag(e) &&
+            (e.preventDefault(),
+            e.stopPropagation(),
+            (a = Math.max(0, a - 1)),
+            0 === a && t.classList.remove("dragover"));
+        }),
+        t.addEventListener("drop", (s) => {
+          if (!isFileDrag(s)) return;
+          (s.preventDefault(), s.stopPropagation(), (a = 0), t.classList.remove("dragover"));
+          handleRefFiles(
+            "refImages" === e ? "images" : "refVideos" === e ? "videos" : "audios",
+            Array.from(s.dataTransfer.files || []),
+          );
+        }));
+    }));
+}
+function isFileDrag(e) {
+  return e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+}
+async function handleRefFiles(e, t) {
+  const a = state.refAssets[e],
+    s = REF_LIMITS[e] - a.length;
+  if (s <= 0)
+    return void toast(
+      ("images" === e ? "参考图片" : "videos" === e ? "参考视频" : "独立音频") + "已达上限",
+      "error",
+    );
+  const n = t.filter((t) => isKindFile(t, e)).slice(0, s);
+  if (n.length) {
+    for (const t of n)
+      try {
+        const s = await uploadRefFile(t);
+        if ("videos" === e) {
+          const n = { file: t, path: s, audioFile: null, audioPath: null };
+          try {
+            n.vurl = URL.createObjectURL(t);
+          } catch (e) {}
+          a.push(n);
+        } else {
+          const n = { file: t, path: s };
+          ("images" === e &&
+            (n.preview = await new Promise((e) => {
+              const a = new FileReader();
+              ((a.onload = (t) => e(t.target.result)), a.readAsDataURL(t));
+            })),
+            a.push(n));
+        }
+      } catch (e) {
+        toast("上传失败: " + e.message, "error");
+      }
+    (renderRefs(), toast("已添加 " + n.length + " 个参考素材", "success"));
+  } else toast(`请拖入${"images" === e ? "图片" : "videos" === e ? "视频" : "音频"}文件`, "error");
+}
+async function handleBoundAudio(e, t) {
+  if (isKindFile(e, "audios"))
+    try {
+      const a = await uploadRefFile(e);
+      ((state.refAssets.videos[t].audioFile = e),
+        (state.refAssets.videos[t].audioPath = a),
+        renderRefs(),
+        toast(`已为 Video ${t + 1} 绑定音轨`, "success"));
+    } catch (e) {
+      toast("上传失败: " + e.message, "error");
+    }
+  else toast("请上传音频文件（wav / mp3 / m4a）", "error");
+}
+function renderRefs() {
+  scheduleTiming();
+  const e = state.refAssets;
+  (($("refImgCount").textContent = `${e.images.length} / 9`),
+    ($("refVidCount").textContent = `${e.videos.length} / 3`),
+    ($("refAudCount").textContent = `${e.audios.length} / 3`));
+  $("refImages").innerHTML =
+    e.images.map((e, t) => refCardHTML("images", t, e)).join("") + addCardHTML("images");
+  $("refVideos").innerHTML =
+    e.videos
+      .map((e, t) => {
+        const a = refTag("videos", t),
+          s = audioTag(t),
+          n = e.audioPath
+            ? `<div class="ref-audio-slot has-audio" data-audio-slot="${t}" title="点击更换音轨"><span class="slot-tag">${escapeHtml(s)}</span> ${escapeHtml(e.audioFile.name)}<button class="ref-del" data-ref-del="video-audio" data-ref-idx="${t}" title="移除音轨">×</button></div>`
+            : `<div class="ref-audio-slot" data-audio-slot="${t}" title="点击上传绑定音轨"><span class="slot-tag">${escapeHtml(s)}</span> + 绑定音轨</div>`;
+        return `<div class="ref-card filled" data-ref-drop="videos" data-idx="${t}">\n      <button class="ref-del" data-ref-del="videos" data-ref-idx="${t}" title="移除">×</button>\n      ${e.vurl ? `<video class="ref-preview video" src="${e.vurl}" muted preload="metadata"></video>` : `<div class="ref-media">${escapeHtml(e.file.name)}</div>`}\n      <div class="ref-foot"><span class="ref-tag" data-ref-copy="${a}" title="点击插入提示词">${escapeHtml(a)}</span><span class="ref-name">${escapeHtml(e.file.name)}</span></div>\n      ${n}\n      <input type="file" id="refAudioFile-${t}" accept="audio/*" hidden />\n    </div>`;
+      })
+      .join("") + addCardHTML("videos");
+  $("refAudios").innerHTML =
+    e.audios
+      .map((e, t) => {
+        const a = refTag("audios", t);
+        return `<div class="ref-card filled" data-ref-drop="audios" data-idx="${t}">\n      <button class="ref-del" data-ref-del="audios" data-ref-idx="${t}" title="移除">×</button>\n      <div class="ref-media">♪ ${escapeHtml(e.file.name)}</div>\n      <div class="ref-foot"><span class="ref-tag" data-ref-copy="${a}" title="点击插入提示词">${escapeHtml(a)}</span><span class="ref-name">Audio</span></div>\n    </div>`;
+      })
+      .join("") + addCardHTML("audios");
+}
+function refCardHTML(e, t, a) {
+  const s = refTag(e, t);
+  return `<div class="ref-card filled" data-ref-drop="${e}" data-idx="${t}">\n    <button class="ref-del" data-ref-del="${e}" data-ref-idx="${t}" title="移除">×</button>\n    ${"images" === e ? `<img class="ref-preview" src="${a.preview || ""}" alt="">` : `<div class="ref-media">${escapeHtml(a.file.name)}</div>`}\n    <div class="ref-foot"><span class="ref-tag" data-ref-copy="${s}" title="点击插入提示词">${escapeHtml(s)}</span><span class="ref-name">${escapeHtml(a.file.name)}</span></div>\n  </div>`;
+}
+function addCardHTML(e) {
+  if (state.refAssets[e].length >= REF_LIMITS[e]) return "";
+  return `<div class="ref-card add" data-ref-add="${e}" title="点击或拖入"><span>+</span><span class="add-label">${"images" === e ? "加图片" : "videos" === e ? "加视频" : "加音频"}</span>\n    <input type="file" id="refFile-${e}" accept="${acceptFor(e)}" hidden multiple /></div>`;
+}
+function escapeHtml(e) {
+  return String(e).replace(
+    /[&<>"']/g,
+    (e) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[e],
+  );
+}
+async function clearVram() {
+  const button = $("btnClearVram");
+  button.disabled = true;
+  try {
+    const info = await api("/api/clear_vram", { method: "POST" });
+    toast(info.message, "success");
+    await checkService();
+  } catch (e) {
+    toast("清理失败 · " + e.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+async function generate() {
+  if (!state.serviceReady) return void toast("服务尚未就绪，请稍候…", "error");
+  const e = state.currentModel;
+  if (!e) return void toast("请先选择模型", "error");
+  const t = $("prompt").value.trim();
+  if (!t) return void toast("请输入提示词", "error");
+  const a = 32 * Math.round((parseInt($("width").value) || 1344) / 32),
+    s = 32 * Math.round((parseInt($("height").value) || 768) / 32),
+    n =
+      $("duration").value === "auto" && state.mode !== "viggle"
+        ? null
+        : parseFloat($("duration").value) || 5.2;
+  let o = Math.max(5, Math.round(24 * n));
+  o += (22 - (o % 17)) % 17;
+  let i = parseInt($("seed").value);
+  (!Number.isFinite(i) || i < 0) && ((i = Math.floor(Math.random() * 2 ** 31)), ($("seed").value = i));
+  const r = {
+    mode: state.mode,
+    quality: $("macExport").value,
+    seconds: n,
+    duration_mode: n === null ? "auto" : "manual",
+    prompt: $("prompt").value,
+    width: a,
+    height: s,
+    length: o,
+    steps: parseInt($("steps").value),
+    seed: i,
+    sampler_name: $("sampler").value,
+    clip_name: $("clipSelect").value,
+    vae_video: $("vaeVideo").value,
+    vae_audio: $("vaeAudio").value,
+    lora_name: $("loraSelect").disabled ? null : $("loraSelect").value || null,
+    lora_strength: parseFloat($("loraStrength").value),
+  };
+  if (
+    ("t2v" !== state.mode && "ref2v" !== state.mode && uploaded.first && (r.image_path = uploaded.first),
+    "flf2v" === state.mode && uploaded.last && (r.last_image_path = uploaded.last),
+    "ref2v" === state.mode)
+  ) {
+    const e = state.refAssets;
+    if (!e.images.length && !e.videos.length && !e.audios.length)
+      return void toast("请至少添加一个参考素材（图片 / 视频 / 音频）", "error");
+    r.refs = {
+      images: e.images.map((e) => e.path),
+      videos: e.videos.map((e) => ({ video: e.path, audio: e.audioPath || null })),
+      audios: e.audios.map((e) => e.path),
+    };
+  }
+  if ("viggle" === state.mode) {
+    if ("minimax-h3" !== e.family)
+      return void toast("角色替换需要 MiniMax-H3 原生模型，请重新选择模型", "error");
+    if (!state.viggle.source) return void toast("请先上传源视频", "error");
+    (delete r.width,
+      delete r.height,
+      delete r.length,
+      delete r.steps,
+      delete r.sampler_name,
+      delete r.lora_name,
+      (r.source_video = state.viggle.source.path),
+      (r.ref_images = state.viggle.refs.filter(Boolean).map((e) => e.path)),
+      (r.short_edge = parseInt($("vgQuality").querySelector(".vq.active").dataset.se) || 480),
+      (r.frames = null));
+  }
+  (($("btnGenerate").disabled = !0),
+    ($("genLabel").textContent = "提交中…"),
+    ($("emptyState").style.display = "none"),
+    ($("resultVideo").style.display = "none"),
+    ($("progressOverlay").style.display = "flex"),
+    ($("progressFill").style.width = "5%"),
+    ($("progressText").textContent = "正在提交任务…"));
+  try {
+    const t = await api("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: e.name, params: r }),
+    });
+    if (t.error) throw new Error(t.error);
+    (t.warning && toast(t.warning, "error"),
+      (state.currentJob = t.job_id),
+      state.activeJobs.push(t.job_id),
+      addGenPlaceholder(t.job_id),
+      ($("progressOverlay").style.display = "none"),
+      syncGenerateButton(),
+      toast(
+        t.duration_plan ? "已加入队列 · 自动 " + t.duration_plan.seconds + " 秒" : "已加入生成队列",
+        "success",
+      ),
+      startJobPolling());
+  } catch (e) {
+    (syncGenerateButton(), toast("提交失败: " + e.message, "error"));
+  }
+}
+function addGenPlaceholder(e) {
+  try {
+    const t = $("historyStrip"),
+      a = t.querySelector(".history-empty");
+    a && a.remove();
+    const s = document.createElement("div");
+    ((s.className = "hist-gen"),
+      (s.id = "histGen-" + e),
+      (s.dataset.start = Date.now()),
+      (s.innerHTML = '<div class="hg-bar"><i></i></div><div class="hg-text">排队中…</div>'),
+      t.prepend(s));
+  } catch (e) {}
+}
+function startJobPolling() {
+  state.pollTimer || (state.pollTimer = setInterval(pollActiveJobs, 2e3));
+}
+async function pollActiveJobs() {
+  if (!state.activeJobs.length) return (clearInterval(state.pollTimer), void (state.pollTimer = null));
+  for (const e of [...state.activeJobs]) {
+    let t = null;
+    try {
+      t = await api("/api/job/" + e);
+    } catch (e) {
+      continue;
+    }
+    const a = document.getElementById("histGen-" + e),
+      s = a ? a.querySelector(".hg-text") : null;
+    if ("running" === t.status || "queued" === t.status) {
+      if (s && a) {
+        const e = Math.round((Date.now() - Number(a.dataset.start || Date.now())) / 1e3),
+          n = a.querySelector(".hg-bar i");
+        if ("queued" === t.status) s.textContent = "排队中…";
+        else {
+          const a = ["生成中 " + e + "s"];
+          (t.note && a.push(t.note),
+            ($("progressText").textContent = a.join(" · ")),
+            ($("progressFill").style.width = (t.progress || 5) + "%"),
+            t.progress &&
+              t.progress > 5 &&
+              (a.push(t.progress + "%"),
+              n && ((n.style.animation = "none"), (n.style.width = t.progress + "%"))),
+            (s.textContent = a.join(" · ")));
+        }
+      }
+    } else
+      "done" === t.status
+        ? ((state.activeJobs = state.activeJobs.filter((t) => t !== e)), loadHistory(), handleResult(t))
+        : ("error" !== t.status && "cancelled" !== t.status) ||
+          ((state.activeJobs = state.activeJobs.filter((t) => t !== e)),
+          loadHistory(),
+          ($("progressOverlay").style.display = "none"),
+          ($("emptyState").style.display = "flex"),
+          toast("生成失败: " + (t.error || t.status), "error"));
+  }
+  (state.activeJobs.length || (state.currentJob = null), syncGenerateButton());
+}
+function handleResult(e) {
+  $("progressOverlay").style.display = "none";
+  const t = e.result?.videos || [];
+  if (!t.length) return (toast("生成完成，但未找到视频文件", ""), void loadHistory());
+  const a = t[t.length - 1],
+    s = a.filename || (a.filename_subfolder ? a.filename_subfolder + "/" + a.filename : null);
+  if (s) {
+    const e = API + "/api/output/" + encodeURIComponent(s.split("/").pop()) + "?t=" + Date.now();
+    (($("resultVideo").src = e),
+      ($("resultVideo").style.display = "block"),
+      ($("emptyState").style.display = "none"));
+  }
+  (toast("生成完成！", "success"), loadHistory());
+}
+function resetGenUI() {
+  ((state.currentJob = null),
+    (state.activeJobs = []),
+    document.querySelectorAll(".hist-gen").forEach((e) => e.remove()),
+    syncGenerateButton(),
+    ($("btnStop").style.display = "none"),
+    ($("progressOverlay").style.display = "none"));
+}
+async function stop() {
+  if (state.activeJobs.length) {
+    for (const e of [...state.activeJobs])
+      try {
+        await api("/api/cancel/" + e, { method: "POST" });
+      } catch (e) {}
+    ((state.activeJobs = []),
+      (state.currentJob = null),
+      loadHistory(),
+      syncGenerateButton(),
+      toast("已停止全部任务", ""));
+  }
+}
+function reuseSettings(e) {
+  if (e) {
+    restoreVideoMedia(e);
+    $("macExport").value = e.quality || "native";
+    if (
+      (e.mode &&
+        ((state.mode = e.mode),
+        document
+          .querySelectorAll(".seg")
+          .forEach((t) => t.classList.toggle("active", t.dataset.mode === e.mode)),
+        updateModeUI()),
+      e.model && state.models.some((t) => t.name === e.model)
+        ? (($("modelSelect").value = e.model), updateModelMeta())
+        : syncModelToMode(),
+      void 0 !== e.prompt &&
+        (($("prompt").value = e.prompt), ($("charCount").textContent = e.prompt.length + " 字")),
+      e.width && e.height)
+    ) {
+      (($("width").value = e.width), ($("height").value = e.height), updateMPLabel());
+      const t = (e.width * e.height) / 1e6;
+      document
+        .querySelectorAll(".quality")
+        .forEach((e) => e.classList.toggle("active", Math.abs(parseFloat(e.dataset.mp) - t) < 0.06));
+    }
+    restoreTiming(e);
+    (void 0 !== e.seed && ($("seed").value = e.seed),
+      e.short_edge &&
+        document
+          .querySelectorAll("#vgQuality .vq")
+          .forEach((t) => t.classList.toggle("active", t.dataset.se === String(e.short_edge))),
+      "viggle" === e.mode && toast("已复用提示词与种子；源视频和参考图需重新上传", ""),
+      (e.sampler_name || e.sampler) && ($("sampler").value = e.sampler_name || e.sampler),
+      e.steps && (($("steps").value = e.steps), ($("stepsVal").textContent = e.steps)),
+      !$("loraSelect").disabled && ($("loraSelect").value = e.lora_name || ""),
+      void 0 !== e.lora_strength &&
+        (($("loraStrength").value = e.lora_strength),
+        ($("loraStrengthVal").textContent = parseFloat(e.lora_strength).toFixed(2))),
+      toast("已复用参数（含种子），可直接重新生成", "success"));
+  }
+}
+async function loadHistory() {
+  const e = $("historyStrip");
+  try {
+    const t = (await api("/api/history")).items || [];
+    ((state.history = t), ($("histCount").textContent = t.length ? `${t.length} 个作品` : ""));
+    const a = state.currentJob
+      ? '<div class="hist-gen" id="histGen"><div class="hg-bar"><i></i></div><div class="hg-text" id="histGenText">生成中…</div></div>'
+      : "";
+    if (!t.length) return void (e.innerHTML = a || '<span class="history-empty">生成历史将显示在这里</span>');
+    ((e.innerHTML =
+      a +
+      t
+        .map((e, t) => {
+          const a = API + "/api/output/" + encodeURIComponent(e.name),
+            s = e.settings || {},
+            n = !(void 0 === s.seed || !s.model),
+            o = n
+              ? `${(s.model || "").replace(/\.(gguf|safetensors)$/i, "").slice(0, 18)} · seed ${s.seed}`
+              : e.name.replace(/\.(mp4|webm|gif)$/i, "");
+          return `<div class="hist-card" data-url="${a}" data-idx="${t}" title="${e.name}">\n        <video src="${a}#t=0.1" muted preload="metadata" playsinline></video>\n        <button type="button" class="hist-trash" title="移到废纸篓">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>删除</button>
+        <span class="hist-dur" style="display:none"></span>\n        <span class="hist-name">${o}</span>\n        <div class="hist-actions">\n          ${n ? `<button class="hist-reuse" data-idx="${t}" title="复用这组参数（含种子）">复用参数</button>` : ""}\n          ${n && "t2v" === s.mode ? `<button class="hist-regen" data-idx="${t}" title="用这组参数立即再生成一条">再来一张 ↻</button>` : ""}\n          ${"viggle_2x" !== s.mode ? `<button class="hist-up2x" data-idx="${t}" title="用 RelayVSR 把这条视频放大 2 倍">⤢ 2x 放大</button>` : ""}\n        </div>\n      </div>`;
+        })
+        .join("")),
+      e.querySelectorAll(".hist-card video").forEach((e) => {
+        e.addEventListener("loadedmetadata", () => {
+          if (isFinite(e.duration) && e.duration > 0) {
+            const t = e.parentElement.querySelector(".hist-dur");
+            t && ((t.textContent = Math.round(10 * e.duration) / 10 + "s"), (t.style.display = ""));
+          }
+        });
+      }),
+      e.querySelectorAll(".hist-card").forEach((e) => {
+        e.addEventListener("click", (t) => {
+          "BUTTON" !== t.target.tagName &&
+            (($("resultVideo").src = e.dataset.url),
+            ($("resultVideo").style.display = "block"),
+            ($("emptyState").style.display = "none"),
+            $("resultVideo")
+              .play()
+              .catch(() => {}));
+        });
+      }),
+      e.querySelectorAll(".hist-reuse").forEach((e) => {
+        e.addEventListener("click", (a) => {
+          (a.stopPropagation(), reuseSettings(t[parseInt(e.dataset.idx)].settings));
+        });
+      }),
+      e.querySelectorAll(".hist-regen").forEach((e) => {
+        e.addEventListener("click", (a) => {
+          a.stopPropagation();
+          (reuseSettings(t[parseInt(e.dataset.idx)].settings),
+            state.serviceReady ? generate() : toast("本地服务尚未就绪，已复用参数，就绪后点击生成", "error"));
+        });
+      }),
+      e.querySelectorAll(".hist-up2x").forEach((e) => {
+        e.addEventListener("click", async (a) => {
+          a.stopPropagation();
+          const s = t[parseInt(e.dataset.idx)];
+          if (state.serviceReady) {
+            if (window.confirm(`用 RelayVSR 把「${s.name}」放大 2 倍？\n（后台任务，完成后出现在作品库）`))
+              try {
+                const e = await api("/api/generate", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ params: { mode: "viggle_2x", source_video: s.name, seed: -1 } }),
+                });
+                if (e.error) throw new Error(e.error);
+                (state.activeJobs.push(e.job_id),
+                  addGenPlaceholder(e.job_id),
+                  startJobPolling(),
+                  toast("已加入放大队列", "success"));
+              } catch (e) {
+                toast("提交失败: " + e.message, "error");
+              }
+          } else toast("本地服务尚未就绪，请稍候再试", "error");
+        });
+      }));
+  } catch (t) {
+    e.innerHTML = '<span class="history-empty">历史加载失败</span>';
+  }
+}
+$("historyStrip").addEventListener(
+  "click",
+  async (ev) => {
+    const button = ev.target.closest(".hist-trash");
+    if (!button) return;
+    ev.stopPropagation();
+    const card = button.closest(".hist-card"),
+      name = card.title;
+    if (button.disabled || !name) return;
+    if (
+      !window.confirm(
+        "将这件作品移到废纸篓？\n" +
+          name +
+          "\n\n这次生成的整个文件夹会一起移走，包括成片、中间文件和生成参数。原始上传素材和模型会保留。\n\n如需恢复，请在访达的废纸篓中将文件夹放回原处，然后刷新作品库。",
+      )
+    )
+      return;
+    button.disabled = true;
+    try {
+      await api("/api/history/trash", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const player = $("resultVideo");
+      if (player.src && new URL(player.src).pathname === new URL(card.dataset.url).pathname) {
+        player.pause();
+        player.removeAttribute("src");
+        player.load();
+        player.style.display = "none";
+        if (!state.activeJobs.length) $("emptyState").style.display = "flex";
+      }
+      const strip = $("historyStrip");
+      for (const item of strip.querySelectorAll(".hist-card")) if (item.title === name) item.remove();
+      state.history = state.history.filter((item) => item.name !== name);
+      $("histCount").textContent = state.history.length ? state.history.length + " 个作品" : "";
+      if (!state.history.length && !state.activeJobs.length) await loadHistory();
+      toast("作品已移到废纸篓", "success");
+    } catch (err) {
+      button.disabled = false;
+      toast("删除失败 · " + err.message, "error");
+    }
+  },
+  true,
+);

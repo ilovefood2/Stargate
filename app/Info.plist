@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Stargate</string>
+<key>CFBundleDisplayName</key><string>Stargate</string>
+<key>CFBundleIdentifier</key><string>local.pih3.Stargate</string>
+<key>CFBundleExecutable</key><string>Stargate</string>
+<key>CFBundleIconFile</key><string>Studio.icns</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>2.0</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSDownloadsFolderUsageDescription</key><string>读取你指定的本地模型分卷，按需提取单个模型。</string>
+<key>NSDocumentsFolderUsageDescription</key><string>访问本地 Pi-H3 项目的引擎、模型、输入素材和作品目录。</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>
