@@ -96,6 +96,79 @@ class Edits(unittest.TestCase):
         self.assertEqual(audio_hash(out),audio_hash(original))
         self.assertNotEqual(audio_hash(out),audio_hash(self.src))
 
+    def pair_sources(self):
+        source="1"*32+".mp4"
+        track="2"*32+".wav"
+        self.src.with_name("job.json").write_text(json.dumps(dict(mode="viggle",source_video=source,swap_start=.5)))
+        f._run("-f","lavfi","-i","color=red:s=256x160:r=30:d=1",
+               "-f","lavfi","-i","color=blue:s=256x160:r=30:d=1",
+               "-f","lavfi","-i","color=lime:s=256x160:r=30:d=1",
+               "-f","lavfi","-i","sine=frequency=400:sample_rate=48000",
+               "-filter_complex","[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+               "-map","[v]","-map","3:a","-t","3","-c:v","libx264","-c:a","aac",self.library.folder/source)
+        f._run("-f","lavfi","-i","sine=frequency=800:sample_rate=48000","-t","3",self.library.folder/track)
+        return track
+
+    def test_comparison_trim_and_speed_keep_both_sides_in_step(self):
+        self.pair_sources()
+        for speed,frames in [(1,36),(2,18),(.5,72),(1.25,29)]:
+            with self.subTest(speed=speed):
+                value=self.op("pair",start=.5,end=2,speed=speed)
+                file=jobs.video_file(value["name"])
+                v,secs,sound=g.probe(file)
+                self.assertEqual((int(v["nb_frames"]),v["avg_frame_rate"],sound),(frames,"24/1",True))
+                self.assertAlmostEqual(secs,frames/24,places=4)
+                self.assertEqual(value["comparison"]["start_frame"],12)
+                self.assertEqual(value["comparison"]["end_frame"],48)
+                self.assertEqual(value["comparison"]["speed"],speed)
+                raw=subprocess.check_output(["ffmpeg","-v","error","-i",file,"-an","-vf",
+                     "crop=256:160:256:0,scale=1:1","-pix_fmt","rgb24","-f","rawvideo","-"],env=g.CLEAN)
+                self.assertGreater(raw[2],220)
+                self.assertGreater(raw[-2],220)
+                markers=[i for i in range(frames) if raw[i*3+1]>180]
+                self.assertLessEqual(abs(markers[0]-24/speed),1)
+                audio=float(subprocess.check_output(["ffprobe","-v","error","-select_streams","a:0",
+                      "-show_entries","stream=duration","-of","csv=p=0",file],env=g.CLEAN))
+                self.assertAlmostEqual(audio,secs,delta=.025)
+
+    def test_pair_sound_modes(self):
+        import array,math
+        track=self.pair_sources()
+        def tones(mode,volume=1.):
+            edit=self.op("pair",audio=mode,track=track,start=.25,end=1.75,volume=volume)
+            file=jobs.video_file(edit["name"])
+            raw=subprocess.check_output(["ffmpeg","-v","error","-ss","0.1","-i",file,"-t","1",
+                  "-map","0:a:0","-ar","8000","-ac","1","-f","s16le","-"],env=g.CLEAN)
+            samples=array.array("h",raw)
+            def power(freq):
+                arg=2*math.pi*freq/8000
+                return math.hypot(sum(x*math.cos(arg*i) for i,x in enumerate(samples)),
+                                  sum(x*math.sin(arg*i) for i,x in enumerate(samples)))/len(samples)
+            return power(400),power(800)
+        source,noise=tones("source")
+        self.assertGreater(source,100)
+        self.assertLess(noise,source*.01)
+        self.assertAlmostEqual(tones("source",.5)[0]/source,.5,delta=.05)
+        self.assertLess(max(tones("work")),2)  # synthetic result has silence
+        base,extra=tones("replace")
+        self.assertGreater(extra,100)
+        self.assertLess(base,extra*.01)
+        mixed=tones("mix",.4)
+        self.assertAlmostEqual(mixed[0]/source,1,delta=.1)
+        self.assertAlmostEqual(mixed[1]/extra,.4,delta=.05)
+        muted=self.op("pair",audio="mute",speed=1.5)
+        self.assertFalse(g.probe(jobs.video_file(muted["name"]))[2])
+        self.assertEqual(muted["comparison"]["audio"],"mute")
+
+    def test_pair_validation(self):
+        self.pair_sources()
+        for bad in (dict(start=-.1),dict(start=1,end=1),dict(start=0,end=.001),dict(end=2.5),
+                    dict(volume=4),dict(volume=True),dict(volume=float("nan")),dict(speed=.49),
+                    dict(speed=2.1),dict(speed="1"),dict(audio="mix"),dict(audio="bad"),
+                    dict(audio="replace",track="../audio.wav")):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):self.op("pair",**bad)
+        self.assertEqual(len(list(self.root.glob("*/video.mp4"))),1)
+
     def test_overshoot_and_overlap(self):
         spec=dict(backend="metal",mode="t2v",seconds=1,width=256,height=160)
         params=dict(finish_op="extend",finish_source=self.name,overlap=22)

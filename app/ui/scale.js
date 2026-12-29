@@ -13,6 +13,21 @@
   side.insertBefore(box, side.querySelector("#sfAction").closest(".sgLine").previousElementSibling);
   const model=$("sxModel"), factor=$("sxFactor"), win=$("sxWindow"), run=$("sxGo"), help=$("sxHelp");
   let items={}, busy=false;
+  function scaleBody(){
+    return {model:model.value,params:{mode:"metal_scale",scale_model:model.value,
+      factor:Number(factor.value),scale_window:Number(win.value)}};
+  }
+  dialog.pairScale=({width,height})=>{
+    const remote=window.stargateCompute?.usesWorkbench(),hosted=remote&&window.stargateCompute.provider()==="deepinfra";
+    if(!remote&&!items[model.value]?.bytes)throw Error(tr("请先设置超分模型目录","Choose an upscaler model directory first"));
+    const body=scaleBody(),target=n=>2*Math.round(n*body.params.factor/2);
+    const w=target(width),h=target(height);
+    if(Math.max(w,h)>4096||w*h>4096*2160)
+      throw Error(tr("对比画面超分后超过 4K，请降低倍率","The upscaled comparison exceeds 4K. Reduce the factor."));
+    const label=(hosted?"LTX":model.selectedOptions[0].textContent)+" · "+body.params.factor+"× · "+w+" × "+h+
+      (!hosted&&model.value==="seedvr2"?" · "+win.value+tr(" 帧"," frames"):"");
+    return {body,label};
+  };
   function update() {
     const remote=window.stargateCompute?.usesWorkbench(),seed=model.value==="seedvr2", ready=remote||!!items[model.value]?.bytes;
     const hosted=remote&&window.stargateCompute.provider()==="deepinfra";
@@ -33,6 +48,7 @@
       !ready?tr("请先设置模型目录","Choose a model directory first"):
         w&&!fits?tr("超过 4K 上限","Above 4K limit"):tr("保留原片、帧率和声音","Keeps original, frame rate and sound")
     ].filter(Boolean).join(" · ");
+    dialog.dispatchEvent(new Event("scalechange"));
   }
   async function refresh() {
     if (!dialog.open) return;
@@ -54,12 +70,10 @@
   $("sxPath").onclick=()=>{dialog.close();window.showModelPaths(model.value);};
   run.onclick=async()=>{
     if (run.disabled) return;
-    const source_video=$("sfWork").value;
-    const params={mode:"metal_scale",scale_model:model.value,source_video,
-                  factor:Number(factor.value),scale_window:Number(win.value)};
+    const body=scaleBody(),params=body.params;
+    params.source_video=$("sfWork").value;
     busy=true;update();
     try {
-      const body={model:model.value,params};
       const response=window.stargateCompute?await window.stargateCompute.submit(body):
         await api("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
       if (!response.job_id) throw Error(response.error||tr("提交失败","Could not queue"));

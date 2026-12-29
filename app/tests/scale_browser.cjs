@@ -27,6 +27,8 @@ const path=require("node:path");
   $("sgFilm").close();available=true;
   $("sgFilm").open=true;
   await tick();assert.equal($("sxGo").disabled,false);
+  assert.throws(()=>$("sgFilm").pairScale({width:3840,height:1080}),/4K/);
+  assert.equal($("sgFilm").pairScale({width:1472,height:1312}).body.params.factor,2);
   $("sxFactor").value="4";$("sxFactor").onchange();
   assert.ok($("sxGo").disabled);
   $("sxFactor").value="1.5";$("sxFactor").onchange();

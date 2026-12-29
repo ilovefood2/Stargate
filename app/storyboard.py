@@ -102,13 +102,14 @@ def _run(*args, timeout=300):
             "无法处理视频 · " + process.stderr.decode("utf-8", "replace").strip()[-160:])
 
 
-def _publish(out, mode, sources, duration, expect_audio):
+def _publish(out, mode, sources, duration, expect_audio, *, comparison=None):
     video, seconds, audio = probe(out)
     require(video and (audio or not expect_audio) and abs(seconds - duration) < .105,
             "导出时长或音轨检查失败")
     name = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]
     folder = jobs.HISTORY / name
     meta = dict(mode=mode, seconds=seconds, width=video["width"], height=video["height"], sources=sources)
+    if comparison is not None:meta["comparison"]=comparison
     # Publish the movie last. No partially encoded work can appear in the gallery.
     folder.mkdir(mode=0o700)
     try:

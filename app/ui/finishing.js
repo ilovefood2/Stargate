@@ -115,6 +115,14 @@ const studioTools = (() => {
         <button type="button" id="sfPair" disabled title="选择源视频后在本机合成，左侧作品、右侧原片，优先保留原声">生成对比视频</button></div>
       <div class="sgLine" id="sfWipeBar" hidden><label><input type="checkbox" id="sfWipe"> 滑动对比</label>
         <input id="sfSplit" aria-label="对比位置" type="range" min="0" max="100" value="50" disabled></div>
+      <section id="sfPairOptions" hidden>
+        <div class="sfPairLine"><strong>对比导出</strong><output id="sfPairSummary" aria-live="polite"></output></div>
+        <div class="sfPairLine sfPairChecks"><span>合成后</span>
+          <label><input type="checkbox" id="sfPairAI"><span id="sfPairActionName">续写并拼接</span></label>
+          <label><input type="checkbox" id="sfPairScale">视频超分</label>
+        </div>
+        <p id="sfPairHint"></p>
+      </section>
       <div id="sfInfo" translate="no"></div>
       <div class="sgLine"><button id="sfMaterial">存为素材</button><button id="sfFrame">提取当前帧</button>
         <button id="sfSound">提取声音</button><button id="sfRef">用作动作参考</button><button id="sfFace">局部换脸</button></div>
@@ -126,12 +134,14 @@ const studioTools = (() => {
       <input id="sfEnd" type="number" min="0" step="0.01"><button id="sfOut">设置出点</button></div>
       <div class="sgLine"><button id="sfDetect">检测切镜</button><select id="sfCuts"><option>整段</option></select></div>
       <div class="sgLine"><button id="sfTrim">截取到作品库</button><button id="sfSlice">截取到素材库</button></div>
-      <div class="sgLine"><input id="sfRate" type="number" min="0.5" max="2" step="0.05" value="1.25"><button id="sfSpeed">同步变速 ×</button></div>
+      <div class="sgLine"><input id="sfRate" type="number" min="0.5" max="2" step="0.05" value="1"><button id="sfSpeed">同步变速 ×</button></div>
       <h3>声音</h3>
       <div class="sgLine"><select id="sfTrack" aria-label="音轨"></select><button id="sfAdd">导入…</button>
         <input id="sfFile" hidden type="file" accept="audio/*,video/*"></div>
-      <div class="sgLine"><label for="sfGain">音量 ×</label><input id="sfGain" type="number" min="0" max="3" step="0.05" value="1">
+      <div class="sgLine"><label for="sfGain" id="sfGainLabel">音量 ×</label><input id="sfGain" type="number" min="0" max="3" step="0.05" value="1">
+        <button id="sfOriginal" hidden>原声</button><button id="sfWorkSound" hidden>作品声音</button>
         <button id="sfReplace">替换</button><button id="sfMix">混合</button><button id="sfMute">静音</button></div>
+      <p class="sgMuted" id="sfSoundHint" hidden>选中的声音模式用于对比导出。附加音轨从选段开头播放。</p>
       <h3>多帧续写与重新配音</h3>
       <div class="sgLine"><label for="sfAction">任务</label>
         <select id="sfAction"><option value="extend">续写并拼接</option><option value="dub">按提示词重配音</option></select></div>
@@ -155,6 +165,96 @@ const studioTools = (() => {
   const finish=(op,extra={})=>post("finish",{name,op,...extra});
   const title=x=>x.name.slice(0,-4)+"  ·  "+(x.settings?.mode||"");
   const views=player.parentElement;
+  let pairAudio="source", previewRange=false;
+  const pairActive=()=>!!compare.value&&compare.selectedOptions[0]?.dataset.start!==undefined;
+  const modes={source:"sfOriginal",work:"sfWorkSound",replace:"sfReplace",mix:"sfMix",mute:"sfMute"};
+  const pairLabels=()=>({source:tr("原声","Original"),work:tr("作品声音","Result audio"),
+    replace:tr("替换","Replace"),mix:tr("混合","Mix"),mute:tr("静音","Mute")});
+  const inputNumber=id=>$(id).valueAsNumber;
+  function editPlan(){
+    const start=inputNumber("sfStart"),end=inputNumber("sfEnd"),speed=inputNumber("sfRate");
+    const volume=pairAudio==="mute"?1:inputNumber("sfGain");
+    const track=["mix","replace"].includes(pairAudio)?$("sfTrack").value:"";
+    if(!(start>=0&&end>start&&end<=info.seconds+.001))throw Error(tr("请检查入点和出点","Check the in and out points"));
+    if(!(speed>=.5&&speed<=2))throw Error(tr("倍速应在 0.5 到 2 之间","Speed must be between 0.5 and 2"));
+    if(!(volume>=0&&volume<=3))throw Error(tr("音量应在 0 到 3 之间","Volume must be between 0 and 3"));
+    const frames=Math.round(end*info.fps)-Math.round(start*info.fps);
+    if(frames<1)throw Error(tr("至少选择一帧","Select at least one frame"));
+    const seconds=Math.max(1,Math.round(frames/speed))/info.fps;
+    if(seconds>600)throw Error(tr("变速后的对比视频最长 10 分钟","Maximum retimed length is 10 minutes"));
+    return {params:{start,end,speed,volume,audio:pairAudio,track},seconds,width:2*info.width,height:info.height};
+  }
+  function pairOptions(){
+    if(!info||!pairActive())return;
+    const ai=$("sfPairAI").checked,scale=$("sfPairScale").checked;
+    const dub=$("sfAction").value==="dub";
+    $("sfPairActionName").textContent=dub?tr("按提示词重配音","AI redub"):tr("续写并拼接","Extend and join");
+    const hint=$("sfPairHint"),total=$("sfPairSummary");
+    hint.classList.remove("sfWarning");
+    total.textContent="";
+    try {
+      const plan=editPlan(),{start,end,speed,volume,audio,track}=plan.params;
+      total.textContent=[start.toFixed(2)+"–"+end.toFixed(2)+" s",speed+"×",plan.seconds.toFixed(2)+" s",
+        pairLabels()[audio]+(audio==="mute"?"":" ×"+volume)].join(" · ");
+      if(["replace","mix"].includes(audio)&&!track)throw Error(tr("请先选择或导入音轨","Select or import a track first"));
+      let note=tr("左右画面和声音同步剪辑，仅在本机合成。","Both sides and audio are edited together on this Mac.");
+      if(ai||scale){
+        const engine=window.stargateCompute?.engine?.()||"Mac";
+        const next=[];
+        if(ai){
+          const task=aiRequest(plan).params;
+          const extra=dub?"":" · "+task.overlap+tr(" 帧"," frames")+" · +"+task.seconds+" s";
+          next.push($("sfPairActionName").textContent+extra);
+        }
+        if(scale){
+          const size=ai&&!dub?aiSize(plan,false):plan;
+          const config=dialog.pairScale(size);
+          next.push(config.label);
+        }
+        note=tr("先保存本地对比版，再处理副本。","Save the local comparison first, then process a copy. ")+engine+" · "+next.join(" → ");
+        if(ai&&dub)note+=tr("。AI 配音会替换副本音轨。"," · AI redub replaces audio on the copy.");
+        if(ai&&scale)note+=tr("。请保持工作台开启。"," · Keep the workbench open.");
+      }
+      hint.textContent=note;
+    }catch(e){
+      hint.textContent=e.message;hint.classList.add("sfWarning");
+    }
+  }
+  function setAudio(mode){
+    pairAudio=mode;
+    const paired=pairActive();
+    for(const [key,id] of Object.entries(modes)){
+      if(paired)$(id).setAttribute("aria-pressed",String(mode===key));
+      else $(id).removeAttribute("aria-pressed");
+    }
+    $("sfGain").disabled=paired&&mode==="mute";
+    $("sfGainLabel").textContent=paired&&mode==="mix"?tr("附加音量 ×","Added volume ×"):tr("音量 ×","Volume ×");
+    pairOptions();
+  }
+  function syncPair(){
+    const paired=pairActive();
+    $("sfPair").disabled=!paired;
+    $("sfPairOptions").hidden=$("sfOriginal").hidden=$("sfWorkSound").hidden=!paired;
+    $("sfSoundHint").hidden=!paired;
+    $("sfSpeed").textContent=paired?tr("预览选段 ×","Preview range ×"):tr("同步变速 ×","Playback speed ×");
+    $("sfMix").disabled=$("sfMute").disabled=!paired&&!info?.audio;
+    $("sfWorkSound").disabled=!info?.audio;
+    setAudio(pairAudio);
+  }
+  function changeRange(){
+    previewRange=false;
+    $("sfCuts").value="manual";
+    pairOptions();
+  }
+  for(const id of ["sfStart","sfEnd"])$(id).oninput=changeRange;
+  for(const id of ["sfGain","sfRate","sfSeconds","sfPrompt"])$(id).addEventListener("input",pairOptions);
+  for(const id of ["sfPairAI","sfPairScale","sfAction","sfOverlap"])$(id).addEventListener("change",pairOptions);
+  dialog.addEventListener("scalechange",pairOptions);
+  $("sfOriginal").onclick=()=>setAudio("source");
+  $("sfWorkSound").onclick=()=>setAudio("work");
+  $("sfTrack").onchange=()=>{
+    if(pairActive())setAudio(!$("sfTrack").value?"source":pairAudio==="mix"?"mix":"replace");
+  };
   function wipe(){
     const active=$("sfWipe").checked && !other.hidden;
     views.classList.toggle("wipe",active);$("sfSplit").disabled=!active;
@@ -172,16 +272,18 @@ const studioTools = (() => {
     if(!player.paused && other.paused && t<other.duration)other.play().catch(()=>{});
   }
   compare.onchange=()=>{
-    resetOther();if(!compare.value)return;
+    resetOther();syncPair();if(!compare.value)return;
     other.hidden=false;other.src=compare.value;other.playbackRate=player.playbackRate;
     $("sfWipeBar").hidden=false;
-    $("sfPair").disabled=compare.selectedOptions[0]?.dataset.start===undefined;
     wipe();
   };
   player.onplay=()=>align(true);
   player.onpause=()=>{other.pause();align(true)};
   player.onseeked=()=>align(true);
-  player.ontimeupdate=()=>align();
+  player.ontimeupdate=()=>{
+    if(previewRange&&player.currentTime>=inputNumber("sfEnd")){previewRange=false;player.pause()}
+    align();
+  };
   player.onratechange=()=>{other.playbackRate=player.playbackRate};
   other.onloadedmetadata=()=>align(true);
   $("sfBack").onclick=()=>{player.pause();player.currentTime=Math.max(0,player.currentTime-1/info.fps)};
@@ -204,8 +306,10 @@ const studioTools = (() => {
     $("sfMaster").textContent=saveCopy?tr("另存为…","Save As…"):tr("保存母版…","Save master…");
     $("sfMaster").disabled=!info.master&&!saveCopy;
     $("sfStart").value=0;$("sfEnd").value=info.seconds;
-    $("sfCuts").onchange=null;
-    $("sfCuts").replaceChildren(new Option(tr("整段","Entire clip"),"0"));
+    $("sfRate").value=1;$("sfGain").value=1;$("sfTrack").value="";
+    $("sfPairAI").checked=$("sfPairScale").checked=false;
+    pairAudio="source";previewRange=false;player.playbackRate=1;
+    setCuts([0,info.seconds]);
     const base=String(settings.encoder_path||settings.clip_name||"").split("/").pop();
     const model=[settings.model,settings.model_file].filter((m,i,a)=>m && a.indexOf(m)===i).join(" / ")||settings.mode;
     $("sfInfo").textContent=[info.width+" × "+info.height,info.fps+" fps",info.seconds.toFixed(2)+" s",
@@ -219,7 +323,8 @@ const studioTools = (() => {
       opt.dataset.start=Number(settings.swap_start || 0);compare.add(opt);
     }
     for(const row of state.history)if(row.name!==name)compare.add(new Option(title(row),url(row.name)));
-    if(compare.options[1]?.dataset.start!==undefined){compare.selectedIndex=1;compare.onchange()}
+    if(compare.options[1]?.dataset.start!==undefined)compare.selectedIndex=1;
+    compare.onchange();
     cost();
     message(tr("所有剪辑均另存，原片保留。","Edits create a new copy. Your original is preserved."));
   }
@@ -228,6 +333,7 @@ const studioTools = (() => {
     $("sfTrack").replaceChildren(new Option(tr("从素材库选择音频或视频","Audio or video from Media"),""));
     for (const i of items)if(i.kind!=="image"&&!i.hidden)$("sfTrack").add(new Option(i.name,i.path));
     $("sfTrack").value=id||"";
+    $("sfTrack").onchange();
   }
   open.onclick=run(async()=>{
     await loadHistory();
@@ -242,14 +348,24 @@ const studioTools = (() => {
   $("sfClose").onclick=()=>dialog.close();
   dialog.onclose=()=>{player.pause();player.removeAttribute("src");player.load();resetOther()};
   dialog.oncancel=e=>{if(busy)e.preventDefault()};
-  $("sfIn").onclick=()=>{$("sfStart").value=player.currentTime.toFixed(4)};
-  $("sfOut").onclick=()=>{$("sfEnd").value=player.currentTime.toFixed(4)};
+  $("sfIn").onclick=()=>{$("sfStart").value=player.currentTime.toFixed(4);changeRange()};
+  $("sfOut").onclick=()=>{$("sfEnd").value=player.currentTime.toFixed(4);changeRange()};
+  function setCuts(cuts){
+    const sel=$("sfCuts"),manual=new Option(tr("自定义选段","Custom range"),"manual");
+    manual.disabled=true;
+    sel.replaceChildren(new Option(tr("整段","Entire clip"),"all"),manual);
+    if(cuts.length>2)cuts.slice(1).forEach((end,i)=>sel.add(new Option(cuts[i].toFixed(2)+" – "+end.toFixed(2)+" s",String(i))));
+    sel.value=Number($("sfStart").value)===0&&Number($("sfEnd").value)===info.seconds?"all":"manual";
+    sel.onchange=()=>{
+      const all=sel.value==="all",i=Number(sel.value);
+      if(!all&&!Number.isInteger(i))return;
+      $("sfStart").value=all?0:cuts[i];$("sfEnd").value=all?info.seconds:cuts[i+1];
+      player.currentTime=inputNumber("sfStart");previewRange=false;pairOptions();
+    };
+  }
   $("sfDetect").onclick=run(async()=>{
     const {cuts}=await finish("scenes");
-    const sel=$("sfCuts");
-    sel.replaceChildren(...cuts.slice(1).map((end,i)=>new Option(cuts[i].toFixed(2)+" – "+end.toFixed(2)+" s",String(i))));
-    sel.onchange=()=>{const i=Number(sel.value);$("sfStart").value=cuts[i];$("sfEnd").value=cuts[i+1];player.currentTime=cuts[i]};
-    sel.onchange();message(tr("检测到的镜头数","Detected shots")+" · "+(cuts.length-1));
+    setCuts(cuts);message(tr("检测到的镜头数","Detected shots")+" · "+(cuts.length-1));
   });
   async function publish(result){
     if(result.name){await loadHistory();$("sfWork").add(new Option(title({name:result.name,settings:result}),result.name),0);await choose(result.name)}
@@ -260,6 +376,15 @@ const studioTools = (() => {
   }
   for(const [id,op] of [["sfFrame","frame"],["sfMaterial","material"],["sfSound","audio"],["sfMute","mute"],["sfSpeed","speed"],["sfReplace","replace"],["sfMix","mix"]]){
     $(id).onclick=run(async()=>{
+      if(pairActive()){
+        if(["replace","mix","mute"].includes(op)){setAudio(op);message(tr("已更新对比音轨设置","Comparison audio updated"));return}
+        if(op==="speed"){
+          const {params}=editPlan();
+          previewRange=true;player.currentTime=params.start;player.playbackRate=params.speed;
+          other.playbackRate=params.speed;align(true);await player.play();
+          message(tr("正在预览选段和倍速，音轨设置在导出时生效","Previewing range and speed. Audio changes apply on export."));return;
+        }
+      }
       const result=await finish(op,{time:player.currentTime,speed:+$("sfRate").value,track:$("sfTrack").value,volume:+$("sfGain").value});
       await publish(result);if(op==="audio")await sounds(result.path);
     });
@@ -267,10 +392,27 @@ const studioTools = (() => {
   $("sfAdd").onclick=()=>$("sfFile").click();
   $("sfFile").onchange=run(async()=>{const f=$("sfFile").files[0];if(!f)return;$("sfFile").value="";await sounds(await uploadRefFile(f));message(tr("已导入音轨","Track imported"))});
   $("sfPair").onclick=run(async()=>{
-    if(!compare.value||compare.selectedOptions[0]?.dataset.start===undefined)return;
+    if(!pairActive())return;
+    const plan=editPlan(),edit=plan.params;
+    if(["mix","replace"].includes(edit.audio)&&!edit.track)
+      throw Error(tr("请先选择或导入音轨","Select or import a track first"));
+    const ai=$("sfPairAI").checked?aiRequest(plan):null;
+    const size=ai?.params.finish_op==="extend"?ai.params:plan;
+    const scale=$("sfPairScale").checked?dialog.pairScale(size):null;
+    const version=computeVersion;
     player.pause();
     message(tr("正在本机合成左右同屏…","Exporting side by side on this Mac…"));
-    await publish(await finish("pair"));
+    const result=await finish("pair",edit);
+    await publish(result);
+    if(!ai&&!scale)return;
+    try{
+      if(version!==computeVersion)throw Error(tr("计算资源已变化，请重新确认","Compute settings changed. Review them first."));
+      const first=ai||scale.body;
+      const id=await enqueue(result.name,first,ai?ai.params.prompt:scale.label);
+      if(ai&&scale)pendingScale.set(id,{...scale,version});
+      dialog.close();
+      toast(tr("本地对比版已保存，后续处理已排队","Comparison saved locally. Follow-up queued."),"success");
+    }catch(e){throw Error(tr("本地对比版已保存，未启动后续处理 · ","Comparison saved locally. Follow-up skipped · ")+e.message)}
   });
   $("sfMaster").onclick=()=>window.webkit.messageHandlers.folders.postMessage((info.master?"saveMaster:":"saveVideo:")+name);
   $("sfCopy").onclick=async()=>{
@@ -288,29 +430,72 @@ const studioTools = (() => {
     await swapStudio.fixFace(path,settings.ref_images||settings.refs?.images||[]);
     dialog.close();
   });
-  $("sfRun").onclick=run(async()=>{
+  function aiSize(video,dub){
+    const scale=Math.min(1,Math.sqrt((dub?500000:960000)/(video.width*video.height)));
+    const dim=v=>Math.max(256,Math.min(2048,Math.round(v*scale/32)*32));
+    return {width:dim(video.width),height:dim(video.height)};
+  }
+  function aiRequest(video){
     const prompt=$("sfPrompt").value.trim(), dub=$("sfAction").value==="dub";
     if(!prompt)throw Error(tr("请填写动作或声音提示词","Describe the action or sound"));
     const variant=dub?"ref2va":"fl2va";
     const options=state.models.filter(m=>m.available && m.family==="minimax-h3" && m.variant===variant && !m.remix);
     const m=options.find(m=>m.preferred)||options[0];
     if(!m)throw Error(tr("缺少对应的 H3 模型","H3 model unavailable"));
-    if(dub && info.seconds>15.05)throw Error(tr("请先截取到 15 秒以内","Trim to 15 seconds first"));
-    const scale=Math.min(1,Math.sqrt((dub?500000:960000)/(info.width*info.height)));
-    const dim=v=>Math.max(256,Math.min(2048,Math.round(v*scale/32)*32));
-    const p={mode:dub?"ref2v":"t2v",finish_op:dub?"dub":"extend",finish_source:name,
-      prompt,width:dim(info.width),height:dim(info.height),seconds:dub?info.seconds:+$("sfSeconds").value,
-      quality:"native",steps:20,sampler_name:"euler",seed:-1,duration_mode:"manual",overlap:+$("sfOverlap").value};
+    if(["deepinfra","runpod","modal"].includes(window.stargateCompute?.provider?.()))
+      throw Error(tr("续写和重配音请选择 Mac、Colab 或 DeepInfra SSH","Select Mac, Colab or DeepInfra SSH for extension or AI redub."));
+    const seconds=dub?video.seconds:inputNumber("sfSeconds"),overlap=Number($("sfOverlap").value);
+    if(dub&&!(seconds>=.2&&seconds<=15.05))throw Error(tr("重配音需要 0.2–15 秒的视频，请调整选段或倍速","Redubbing requires 0.2–15 s. Adjust the range or speed."));
+    if(!dub&&(!(seconds>=.5&&seconds<=12)||video.seconds*24<overlap+1||Math.round(seconds*24)+overlap>362))
+      throw Error(tr("请检查新增秒数和衔接帧数，衔接时长须短于选段","Check the added duration and overlap. The overlap must fit the retimed selection."));
+    const p={mode:dub?"ref2v":"t2v",finish_op:dub?"dub":"extend",prompt,...aiSize(video,dub),
+      seconds,quality:"native",steps:20,sampler_name:"euler",seed:-1,duration_mode:"manual",overlap};
     if(dub){
-      const {path}=await finish("material");
-      p.refs={images:[],videos:[{video:path}],audios:[]};
       p.prompt="<Video 1> "+prompt;
       const acc=state.loras.find(l=>l.pika);
-      if(acc){p.lora_name=acc.name;p.lora_strength=1;p.steps=6}
+      if(acc){p.lora_name=acc.name;p.steps=6}
     }
-    const job=await videoCloud.submit({params:p,model:m.name});
-    state.activeJobs.push(job.job_id);addGenPlaceholder(job.job_id,prompt);startJobPolling();syncGenerateButton();dialog.close();
+    return {params:p,model:m.name};
+  }
+  const pendingScale=new Map();
+  let computeVersion=0;
+  window.addEventListener("computechange",()=>{computeVersion++;pairOptions()});
+  async function enqueue(source,body,label){
+    const p=body.params;
+    if(p.mode==="metal_scale")p.source_video=source;
+    else{
+      p.finish_source=source;
+      if(p.finish_op==="dub"){
+        const {path}=await post("finish",{name:source,op:"material"});
+        p.refs={images:[],videos:[{video:path}],audios:[]};
+        p.lora_strength=1;
+      }
+    }
+    const job=await window.stargateCompute.submit(body);
+    if(!job.job_id)throw Error(job.error||tr("提交失败","Could not queue"));
+    state.currentJob=job.job_id;state.activeJobs.push(job.job_id);
+    addGenPlaceholder(job.job_id,label);
+    startJobPolling();syncGenerateButton();
+    return job.job_id;
+  }
+  async function onJobSettled(id,status){
+    const next=pendingScale.get(id);
+    if(!next)return;
+    pendingScale.delete(id);
+    if(status?.status!=="done")return;
+    try{
+      if(next.version!==computeVersion)throw Error(tr("计算资源已变化，请手动超分","Compute settings changed. Upscale manually."));
+      const file=status.result?.videos?.[0]?.filename;
+      if(!file)throw Error(tr("找不到前一步生成的视频","Previous output unavailable"));
+      await enqueue(file,next.body,next.label);
+      toast(tr("对比视频已加入超分队列","Comparison queued for upscaling"),"success");
+    }catch(e){toast(tr("前一步已保留，未启动超分 · ","Previous output kept. Upscale skipped · ")+e.message,"error")}
+  }
+  $("sfRun").onclick=run(async()=>{
+    const ai=aiRequest(info);
+    await enqueue(name,ai,ai.params.prompt);
+    dialog.close();
     toast(tr("已加入生成队列","Queued"),"success");
   });
-  return {sync,restore,addParams};
+  return {sync,restore,addParams,onJobSettled};
 })();

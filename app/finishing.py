@@ -55,7 +55,74 @@ def sound_edit(path, output, length, op, track=None, volume=1., mix=False):
     _run(*args, "-c:v", "copy", "-movflags", "+faststart", output)
 
 
-def export_pair(name,src,info,tmp):
+def pair_edit(body,seconds,rate,frames):
+    """The edit interval is in the left video's timeline, before retiming."""
+    def number(key,default):
+        val=body.get(key,default)
+        require(type(val) in (int,float) and math.isfinite(val),"请检查剪辑和音量参数")
+        return float(val)
+    start,end=number("start",0),number("end",seconds)
+    speed,volume=number("speed",1),number("volume",1)
+    mode=body.get("audio","source")
+    require(0<=start<end<=seconds+.001,"请检查对比视频的入点和出点")
+    require(.5<=speed<=2 and 0<=volume<=3,"倍速范围为 0.5–2，音量范围为 0–3")
+    require(mode in ("source","work","replace","mix","mute"),"请选择对比视频的声音模式")
+    first=math.floor(start*rate+.5)
+    last=min(frames,math.floor(end*rate+.5))
+    require(0<=first<last,"对比选段至少需要一帧")
+    count=max(1,math.floor((last-first)/speed+.5))
+    require(count/rate<=600,"对比视频最长 10 分钟")
+    return dict(start_frame=first,end_frame=last,speed=speed,volume=volume,audio=mode,
+                fps=str(rate),frames=count)
+
+
+def pair_sound(args,filters,edit,body,src,original,offset,work_audio,source_audio,sources):
+    """Emit at most one track. External audio starts at the selected in point."""
+    mode=edit["audio"]
+    if mode=="mute":return ["-an"]
+    base=1 if source_audio and mode!="work" else 0 if work_audio else None
+    if mode=="work":require(work_audio,"这条作品没有声音")
+    if mode=="mix":require(base is not None,"没有可混合的原声，请使用替换")
+    external=mode in ("replace","mix")
+    if external:
+        track=body.get("track")
+        require(track,"请选择或导入音轨")
+        path=jobs.media(track)
+        require(probe(path)[2],"所选素材没有音轨")
+        args.extend(["-i",path])
+        sources.append(track)
+    elif base is None:return ["-an"]
+    rate=Fraction(edit["fps"])
+    start=float(edit["start_frame"]/rate)
+    duration=float((edit["end_frame"]-edit["start_frame"])/rate)
+    length=float(edit["frames"]/rate)
+    gain=edit["volume"]
+    # Keep the original AAC packets for a complete, unmodified track.
+    if not external and not start and not (base==1 and offset) and gain==1 and edit["speed"]==1:
+        raw=sp.check_output(["ffprobe","-v","error","-select_streams","a:0","-show_entries",
+                             "stream=codec_name,duration,start_time","-of","json",original if base else src],
+                            env=CLEAN,timeout=20)
+        sound=json.loads(raw)["streams"][0]
+        if (sound.get("codec_name")=="aac" and abs(float(sound.get("start_time") or 0))<.001
+                and abs(float(sound.get("duration") or 0)-length)<.01):
+            return ["-map",f"{base}:a:0","-c:a","copy"]
+
+    def clip(index,begin,volume):
+        filters.append(f"[{index}:a:0]aresample=48000,aformat=channel_layouts=stereo,"
+                       f"asetpts=PTS-STARTPTS,atrim=start={begin}:duration={duration},asetpts=PTS-STARTPTS,"
+                       f"volume={volume},apad,atrim=duration={duration}[a{index}]")
+        return f"[a{index}]"
+    if mode=="mix":
+        inputs=clip(base,start,1)+clip(2,0,gain)
+        chain=inputs+"amix=inputs=2:normalize=0,alimiter=limit=0.95:latency=1,"
+    else:
+        chain=clip(2,0,gain) if external else clip(base,start,gain)
+    if edit["speed"]!=1:chain+=f"atempo={edit['speed']},"
+    filters.append(chain+f"apad,atrim=duration={length},asetpts=PTS-STARTPTS[sound]")
+    return ["-map","[sound]","-c:a","aac","-b:a","256k"]
+
+
+def export_pair(name,src,info,tmp,body):
     """Read the associated original and its offset from the work, never from a client path."""
     meta=src.with_name("job.json")
     require(not meta.is_symlink() and meta.is_file(),"找不到作品记录")
@@ -80,35 +147,35 @@ def export_pair(name,src,info,tmp):
     crop=settings.get("mode")=="viggle"
     fit="increase" if crop else "decrease"
     box=f"crop={w}:{h}" if crop else f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
-    graph=(f"[0:v:0]setpts=PTS-STARTPTS,setsar=1[left];"
-           f"[1:v:0]setpts=PTS-STARTPTS,fps={rate},scale={w}:{h}:force_original_aspect_ratio={fit}:"
-           f"flags=lanczos:force_divisible_by=2:reset_sar=1,{box},setsar=1,"
-           f"tpad=stop_mode=clone:stop_duration={seconds},trim=end_frame={frames}[right];"
-           "[left][right]hstack=inputs=2:shortest=1,format=yuv420p[pair]")
+    edit=pair_edit(body,seconds,rate,frames)
+    count=edit["frames"]
+    output_seconds=float(count/rate)
+    # Establish frame correspondence first, then trim and retime the joined
+    # picture once. Both halves always drop or duplicate the same frames.
+    filters=["[0:v:0]setpts=PTS-STARTPTS,setsar=1[left]",
+             f"[1:v:0]setpts=PTS-STARTPTS,fps={rate},scale={w}:{h}:force_original_aspect_ratio={fit}:"
+             f"flags=lanczos:force_divisible_by=2:reset_sar=1,{box},setsar=1,"
+             f"tpad=stop_mode=clone:stop_duration={seconds},trim=end_frame={frames}[right]"]
+    picture=(f"[left][right]hstack=inputs=2:shortest=1,"
+             f"trim=start_frame={edit['start_frame']}:end_frame={edit['end_frame']},setpts=PTS-STARTPTS")
+    if edit["speed"]!=1:
+        picture+=(f",settb=AVTB,setpts=PTS/{edit['speed']},fps={rate}:eof_action=pass,"
+                  f"tpad=stop_mode=clone:stop=3,trim=end_frame={count}")
+    filters.append(picture+",format=yuv420p[pair]")
     args=["-i",src]
     if start:args+=["-ss",str(start)]
-    args+=["-i",original,"-filter_complex",graph,"-map","[pair]"]
-    # Use one track only. Keep the complete source AAC bitstream when possible.
-    if has_audio or info["audio"]:
-        args+=["-map","1:a:0" if has_audio else "0:a:0"]
-        audio=sp.check_output(["ffprobe","-v","error","-select_streams","a:0","-show_entries",
-                               "stream=codec_name,duration,start_time","-of","json",original if has_audio else src],
-                              env=CLEAN,timeout=20)
-        track=json.loads(audio)["streams"][0]
-        if (not (start and has_audio) and track.get("codec_name")=="aac" and
-                abs(float(track.get("start_time",0)))<.001 and abs(float(track.get("duration",0))-seconds)<.01):
-            args+=["-c:a","copy"]
-        else:
-            args+=["-af",f"asetpts=PTS-STARTPTS,apad,atrim=duration={seconds}","-c:a","aac","-b:a","256k"]
-    else:args+=["-an"]
+    args+=["-i",original]
+    sources=[name,source]
+    audio=pair_sound(args,filters,edit,body,src,original,start,info["audio"],has_audio,sources)
     out=tmp/"pair.mp4"
-    _run(*args,"-map_metadata","-1","-map_chapters","-1","-c:v","libx264","-crf","14","-preset","fast",
+    _run(*args,"-filter_complex",";".join(filters),"-map","[pair]",*audio,
+         "-map_metadata","-1","-map_chapters","-1","-c:v","libx264","-crf","14","-preset","fast",
          "-threads","4","-movflags","+faststart",out,timeout=1800)
-    result,_,_=probe(out)
+    result,_,sound=probe(out)
     require(result and (result["width"],result["height"])==(2*w,h) and
-            int(result["nb_frames"])==frames and Fraction(result["avg_frame_rate"])==rate,
-            "同屏导出尺寸、帧数或帧率不匹配")
-    return _publish(out,"finish",[name,source],seconds,has_audio or info["audio"])
+            int(result["nb_frames"])==count and Fraction(result["avg_frame_rate"])==rate and
+            sound==(audio!=["-an"]), "同屏导出尺寸、帧数、帧率或音轨不匹配")
+    return _publish(out,"finish",sources,output_seconds,sound,comparison=edit)
 
 
 def handle(body, assets):
@@ -122,7 +189,7 @@ def handle(body, assets):
         room(jobs.HISTORY, 3 * GIB)
         tmp = Path(folder)
         if op == "pair":
-            return export_pair(name,src,info,tmp)
+            return export_pair(name,src,info,tmp,body)
         if op == "scenes":
             return scenes(src, seconds, float(body.get("threshold", .29)))
         if op == "frame":

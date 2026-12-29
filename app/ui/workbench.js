@@ -1062,7 +1062,7 @@ async function pollActiveJobs() {
         }
       }
     } else if (["done","error","cancelled"].includes(t.status)) {
-      forgetVideoJob(e);
+      forgetVideoJob(e,t);
       if (t.status === "done") {
         const child = t.relay_job;
         if (child && !state.activeJobs.includes(child)) {
@@ -1098,7 +1098,8 @@ function handleResult(e) {
   workspaceTools.notify();
   (toast("生成完成！", "success"), loadHistory());
 }
-function forgetVideoJob(id) {
+function forgetVideoJob(id,completed=null) {
+  if(typeof studioTools!=="undefined")studioTools.onJobSettled?.(id,completed);
   workspaceTools.dismissPreview(id);
   state.activeJobs = state.activeJobs.filter((job) => job !== id);
   state.currentJob = state.activeJobs.at(-1) || null;
