@@ -294,8 +294,25 @@ class Workbench(unittest.TestCase):
             _,queued=server.waiting.get_nowait()
             self.assertEqual(queued["cloud"]["web"],ref)
             target["gpu"]="G4"
-            with self.assertRaisesRegex(ValueError,"网页环境已变化"):
+            with self.assertRaisesRegex(ValueError,"网页环境或内存规格已变化"):
                 cloud.prepare(body,jobs.media)
+
+    def test_browser_a100_standard_needs_manual_high_ram_confirmation(self):
+        ref="b"*64
+        target=dict(ref=ref,gpu="A100",shape="STANDARD")
+        body=request()
+        body["cloud"].update(gpu="A100",web=ref,keep=True)
+        with patch.object(cloud,"web_query",return_value=dict(runtime=target)):
+            with self.assertRaisesRegex(ValueError,"重新确认"):cloud.prepare(body,jobs.media)
+            self.assertFalse(cloud.PENDING)
+            body["cloud"]["web_ram_confirmed"]=True
+            plan=cloud.prepare(body,jobs.media)
+            server.submit(None,ticket=plan["ticket"])
+            _,queued=server.waiting.get_nowait()
+            self.assertTrue(queued["cloud"]["web_ram_confirmed"])
+            self.assertEqual(queued["cloud"]["web"],ref)
+            target["shape"]="UNKNOWN"
+            with self.assertRaises(ValueError):cloud.prepare(body,jobs.media)
 
     def test_retained_review_pins_session_despite_full_account(self):
         import colab_lease

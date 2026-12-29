@@ -20,6 +20,20 @@ def helper(python,*args):
     return [str(python),"-IBu",str(Path(__file__).resolve()),*args]
 
 
+def manual_ram(gpu,shape):
+    # Web fallback can show High-RAM checked for an A100 yet report shape=0.
+    # This exception is only for a user-selected existing A100, never CLI new.
+    return gpu=="A100" and shape=="STANDARD"
+
+
+def matches(cfg,info):
+    if not cfg.get("web") or info["ref"]!=cfg["web"] or info["gpu"]!=cfg["gpu"]:
+        return False
+    if manual_ram(info["gpu"],info["shape"]):
+        return cfg.get("web_ram_confirmed") is True
+    return account.valid_shape(info["gpu"],info["shape"])
+
+
 def candidates(state):
     # Server inventory includes CLI-created sessions too. Only show untracked
     # GPUs. Do not fetch notebook names, file contents or proxy URLs into the UI.
@@ -30,7 +44,9 @@ def candidates(state):
             continue
         shape=entry.machine_shape.name
         ref=account.identity(entry.endpoint)
-        yield dict(ref=ref,gpu=gpu,shape=shape,compatible=account.valid_shape(gpu,shape)),entry
+        confirm=manual_ram(gpu,shape)
+        yield dict(ref=ref,gpu=gpu,shape=shape,confirm_ram=confirm,
+                   compatible=confirm or account.valid_shape(gpu,shape)),entry
 
 
 def target(state,ref,gpu):

@@ -3,7 +3,7 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
 (async()=>{
   const dom=new JSDOM('<html lang="en"><body><section><button id="btnGenerate"></button><p class="disclaimer">Local</p></section></body></html>',
     {runScripts:"outside-only"});
-  let retained=null,confirmRelease=false;
+  let retained=null,confirmRelease=false,webA100Only=false;
   const w=dom.window,$=id=>w.document.getElementById(id),calls=[],native=[];
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
   w.HTMLDialogElement.prototype.close=function(answer){this.open=false;this.returnValue=answer;this.dispatchEvent(new w.Event("close"))};
@@ -13,6 +13,8 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
     async api(url,opts){
       const body=JSON.parse(opts?.body||"{}");
       calls.push({url,body});
+      if(url==="/api/cloud/web"&&webA100Only)return {connected:true,runtimes:[
+        {ref:"b".repeat(64),gpu:"A100",shape:"STANDARD",compatible:true,confirm_ram:true}]};
       if(url==="/api/cloud/web")return {connected:true,runtimes:[
         {ref:"a".repeat(64),gpu:"L4",shape:"STANDARD",compatible:true},
         {ref:"b".repeat(64),gpu:"A100",shape:"STANDARD",compatible:false}]};
@@ -172,6 +174,28 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.equal($("computeGPU").value,"L4");
   $("computeWeb").click();
   assert.equal($("computeGPU").disabled,false);
+  change("computeProvider","local");
+  $("computeApply").click();
+  webA100Only=true;
+  $("computeButton").click();await tick();
+  change("computeProvider","colab");
+  $("computeWeb").click();await tick();
+  assert.equal($("webTargets").value,"b".repeat(64));
+  assert.equal($("webTargets").options[1].disabled,false);
+  assert.equal($("computeApply").disabled,false);
+  assert.equal($("colabHighRAM").hidden,true);
+  assert.match($("colabRAMInfo").textContent,/STANDARD/);
+  confirmRelease=false;
+  $("computeApply").click();
+  assert.equal($("computeDialog").open,true);
+  confirmRelease=true;
+  $("computeApply").click();
+  const a100=w.compute.submit(data);await tick();
+  assert.equal(calls.at(-1).body.cloud.gpu,"A100");
+  assert.equal(calls.at(-1).body.cloud.web_ram_confirmed,true);
+  assert.match($("reviewGPU").textContent,/API STANDARD/);
+  $("reviewCancel").click();await assert.rejects(a100,/cancelled/);
+  $("computeButton").click();await tick();await tick();
   change("computeProvider","deepinfra");
   assert.equal($("computeGPU").parentElement.hidden,true);
   assert.equal($("colabRAM").hidden,true);

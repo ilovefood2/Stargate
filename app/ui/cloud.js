@@ -102,12 +102,13 @@ const videoCloud = (() => {
       webCards=data.runtimes;
       select.add(new Option(tr("请选择实际分配的显卡","Select the allocated GPU"),""));
       for(const card of webCards){
-        const label=cardLabel(card.gpu)+" · "+card.ref.slice(0,10)+(card.compatible?"":tr(" · 未开启 High-RAM"," · High-RAM required"));
+        const label=cardLabel(card.gpu)+" · "+card.ref.slice(0,10)+(card.confirm_ram?tr(" · 确认内存"," · Check RAM"):card.compatible?"":tr(" · 未开启 High-RAM"," · High-RAM required"));
         const opt=new Option(label,card.ref);
         opt.disabled=!card.compatible;
         select.add(opt);
       }
       if(webCards.some(c=>c.ref===prior&&c.compatible))select.value=prior;
+      else if(!prior&&webCards.length===1&&webCards[0].compatible)select.value=webCards[0].ref;
       $("webStatus").textContent=webCards.length?
         tr("请核对实际卡型，Colab 可能改配其他 GPU。只使用独立、空闲的 Python 3 环境。","Check the actual GPU. Colab may substitute a different card. Use a dedicated idle Python 3 runtime."):
         tr("未发现网页 GPU。请用相同账号在 Colab 连接 GPU，等待就绪后刷新。","No web GPU found. Connect to a GPU in Colab with the same account, wait until ready and refresh.");
@@ -145,8 +146,10 @@ const videoCloud = (() => {
       $("computeEligibility").textContent=denied?tr("所选显卡不可申请，请重新选择。","Choose an eligible GPU."):"";
       $("computeEligibility").hidden=!denied;
       const card=gpu.value==="auto"?auto:gpu.value;
-      $("colabHighRAM").hidden=!selectableRAM(card);
-      $("colabRAMInfo").textContent=web&&!target?"":!card?
+      $("colabHighRAM").hidden=!selectableRAM(card)||!!target?.confirm_ram;
+      $("colabRAMInfo").textContent=target?.confirm_ram?
+        tr("接口将这台 A100 标为 STANDARD。若网页已勾选 High-RAM，点击应用时确认即可使用原环境。","The API reports STANDARD. If High-RAM is checked in Colab, confirm it when applying to use this A100."):
+        web&&!target?"":!card?
         tr("确认单将显示具体显卡及内存规格，提交后不自动换卡。","Review the resolved GPU and memory before submitting. No automatic substitutions."):
         selectableRAM(card)?
         tr("上传前核实 High-RAM。规格不符将停止任务。","Verify High-RAM before uploading. Stop if unavailable."):
@@ -353,6 +356,7 @@ const videoCloud = (() => {
       if(provider!=="local"&&(!details.installed[provider]||!$("computeMinutes").reportValidity()||!$("computeRate").reportValidity()))return;
       const web=webCard();
       if(usingWeb()&&!web)return;
+      if(web?.confirm_ram&&!window.confirm(tr("Colab 接口报告 STANDARD，无法独立验证 High-RAM。已在网页确认这台 A100 的 High-RAM 开关开启，并继续使用该环境？","The API reports STANDARD. Have you confirmed High-RAM is checked in Colab and want to use this A100?")))return;
       const was=usesWorkbench();
       selected=provider==="deepinfra_ssh"?sshPanel.config():provider==="deepinfra"?{provider,resolution:$("computeResolution").value,minutes:Number($("computeMinutes").value)}:{provider,gpu:$("computeGPU").value||"auto",profile:provider==="colab"?"workbench":$("computeProfile").value,
         cache:$("computeCache").checked,minutes:Number($("computeMinutes").value),rate:Number($("computeRate").value)};
@@ -360,6 +364,7 @@ const videoCloud = (() => {
         selected.high_ram=selected.gpu==="auto"||selectableRAM(selected.gpu);
         selected.keep=!!web||$("computeKeep").checked;
         if(web)selected.web=web.ref;
+        if(web?.confirm_ram)selected.web_ram_confirmed=true;
       }
       draw();
       checkService();
@@ -387,7 +392,7 @@ const videoCloud = (() => {
       '<button type="button" id="reviewApprove" class="generate-btn">'+tr("同意上传并使用付费算力","Upload and use paid compute")+'</button>';
     const sampler=plan.workbench?[plan.sampler,plan.steps?"× "+plan.steps:""].filter(Boolean).join(" "):"Euler × 4";
     $("reviewGPU").textContent=[names[c.provider],c.provider==="colab"?cardLabel(c.gpu):c.gpu,plan.model,sampler].filter(Boolean).join(" · ");
-    if(c.provider==="colab")$("reviewGPU").textContent+=ramLabel(c.gpu)+(c.web?tr(" · 网页 "," · Web ")+c.web.slice(0,10):c.reuse?tr(" · 复用 "," · Reuse ")+c.reuse:c.keep?tr(" · 完成后保留"," · Keep after job"):"");
+    if(c.provider==="colab")$("reviewGPU").textContent+=(c.web_ram_confirmed?tr(" · 网页已确认，接口 STANDARD"," · User confirmed High-RAM, API STANDARD"):ramLabel(c.gpu))+(c.web?tr(" · 网页 "," · Web ")+c.web.slice(0,10):c.reuse?tr(" · 复用 "," · Reuse ")+c.reuse:c.keep?tr(" · 完成后保留"," · Keep after job"):"");
     if(c.provider==="colab"&&plan.account){
       colabInfo=plan.account;
       $("reviewColab").hidden=false;

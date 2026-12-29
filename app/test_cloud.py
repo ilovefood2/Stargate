@@ -176,6 +176,23 @@ class CloudTests(unittest.TestCase):
                     dict(provider="modal",web=ref,gpu="H100")]:
             with self.assertRaises(ValueError):cloud.options(cfg,"t2v")
 
+    def test_browser_a100_mismatch_exception_is_scoped(self):
+        from types import SimpleNamespace as NS
+        import colab_web
+        card=NS(endpoint="example",accelerator=NS(value="A100"),machine_shape=NS(name="STANDARD"))
+        state=NS(client=NS(list_assignments=lambda:[card]),store=NS(list=lambda:{}))
+        info=colab_web.dispatch(state,["list"])["runtimes"][0]
+        self.assertTrue(info["compatible"] and info["confirm_ram"])
+        cfg=dict(provider="colab",gpu="A100",web=info["ref"],keep=True)
+        self.assertFalse(colab_web.matches(cfg,info))
+        cfg.update(web_ram_confirmed=True)
+        self.assertTrue(colab_web.matches(cloud.options(cfg,"viggle"),info))
+        self.assertFalse(colab_web.matches(cfg,dict(info,ref="3"*64)))
+        self.assertFalse(colab_account.valid_shape("A100","STANDARD"))
+        for invalid in [dict(provider="colab",gpu="A100",web_ram_confirmed=True),
+                        dict(cfg,gpu="T4"),dict(cfg,web_ram_confirmed=1),dict(cfg,provider="modal")]:
+            with self.assertRaises(ValueError):cloud.options(invalid,"viggle")
+
     def test_web_kernel_binding_keeps_browser_alive(self):
         import colab_web,sys,io
         from types import SimpleNamespace as NS
@@ -478,6 +495,26 @@ class ColabTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(transfer.await_count,2)
             self.assertEqual(calls,["probe","exec","probe","exec","probe"])
             self.assertIsNone(colab_lease.read())
+
+    async def test_web_high_ram_confirmation_separate_from_api_verification(self):
+        cfg=dict(self.cfg,profile="workbench",web="b"*64,keep=True)
+        info=dict(ref=cfg["web"],gpu="A100",shape="STANDARD")
+        original=bridge.command
+        async def mock(*args,**kw):
+            if args[-1]=="usage":return await original(*args,**kw)
+            if args[3]=="probe":return 0,json.dumps(dict(runtime=info))
+            if args[3]=="exec":return 0,"SG_GPU NVIDIA A100-SXM4-40GB\nSG_MEMORY 40960 85504"
+            raise AssertionError("Unexpected command")
+        with patch.object(bridge,"command",side_effect=mock),patch("colab_transfer.transfer") as transfer:
+            with self.assertRaisesRegex(bridge.Failure,"网页环境"):await bridge.colab(cfg)
+            transfer.assert_not_awaited()
+            await bridge.colab(dict(cfg,web_ram_confirmed=True))
+            transfer.assert_awaited_once()
+            self.assertFalse(bridge.REPORT["high_ram_verified"])
+            self.assertTrue(bridge.REPORT["web_ram_confirmed"])
+            self.assertEqual(bridge.REPORT["machine_shape"],"STANDARD")
+            self.assertEqual(bridge.REPORT["ram_mib"],85504)
+            self.assertTrue(bridge.REPORT["retained"])
 
     async def test_scoped_session(self):
         await bridge.colab(self.cfg)

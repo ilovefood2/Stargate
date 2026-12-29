@@ -246,10 +246,12 @@ async def colab_browser(cfg):
             raise Failure(colab_web.ERRORS.get(reason,"网页环境连接或传输失败，请在 Colab 检查运行时"))
         return out
     verification=json.loads(await call("probe"))["runtime"]
-    if (verification["ref"]!=ref or verification["gpu"]!=gpu or
-            not colab_account.valid_shape(gpu,verification["shape"])):
+    if not colab_web.matches(cfg,verification):
         raise Failure("网页环境标识或 GPU 已改变，未上传素材")
     REPORT.update(machine_shape=verification["shape"],high_ram_verified=verification["shape"]=="HIGH_RAM")
+    if colab_web.manual_ram(gpu,verification["shape"]):
+        REPORT["web_ram_confirmed"]=True
+        stage("Colab · A100 · 用户已确认网页 High-RAM 开关，接口返回 STANDARD")
     await check_gpu(call,cfg)
     REPORT.update(allocation="web_attached",retained=True)
     stage("Colab · 已连接网页环境 · "+gpu+" · 复用模型缓存")

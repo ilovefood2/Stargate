@@ -90,7 +90,7 @@ def release_colab(name):
 
 
 def options(raw, mode):
-    require(type(raw) is dict and set(raw) <= {"provider","gpu","profile","cache","minutes","rate","high_ram","keep","reuse","web"},
+    require(type(raw) is dict and set(raw) <= {"provider","gpu","profile","cache","minutes","rate","high_ram","keep","reuse","web","web_ram_confirmed"},
             "云端配置无效")
     provider = raw.get("provider")
     require(provider in PROVIDERS, "请选择云平台")
@@ -121,11 +121,15 @@ def options(raw, mode):
             require(keep and "reuse" not in raw and gpu!="auto" and isinstance(raw["web"],str)
                     and re.fullmatch(r"[0-9a-f]{64}",raw["web"]),"请重新选择 Colab 网页环境")
             cfg["web"]=raw["web"]
+        if "web_ram_confirmed" in raw:
+            require("web" in cfg and gpu=="A100" and raw["web_ram_confirmed"] is True,
+                    "请在网页确认所选 A100 的 High-RAM 开关")
+            cfg["web_ram_confirmed"]=True
         if "reuse" in raw:
             require(keep and type(raw["reuse"]) is str and re.fullmatch(r"sg[0-9a-f]{12}",raw["reuse"]),
                     "Colab 会话标识无效")
             cfg["reuse"]=raw["reuse"]
-    else:require(not {"high_ram","keep","reuse","web"}.intersection(raw),"该平台不支持 Colab 内存或环境设置")
+    else:require(not {"high_ram","keep","reuse","web","web_ram_confirmed"}.intersection(raw),"该平台不支持 Colab 内存或环境设置")
     return cfg
 
 
@@ -217,8 +221,7 @@ def prepare(body, media):
         if config.get("web"):
             require(account.get("connected"),"请登录与网页相同的 Colab 账号")
             target=web_query("probe",config["web"],config["gpu"])["runtime"]
-            require(target["ref"]==config["web"] and target["gpu"]==config["gpu"]
-                    and colab_account.valid_shape(config["gpu"],target["shape"]),"网页环境已变化，请重新选择")
+            require(colab_web.matches(config,target),"网页环境或内存规格已变化，请刷新并重新确认")
         elif item:
             # Eligibility concerns new allocations. A retained GPU may itself
             # occupy the account's only slot. Pin the reviewed session instead.
