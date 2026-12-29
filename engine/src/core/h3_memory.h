@@ -20,6 +20,10 @@
 /* Physical footprint of this process in bytes (0 if it cannot be read). */
 uint64_t h3_memory_footprint(void);
 
+/* Can we keep the optional projection cache (additional bytes, zero at
+ * a step boundary)? A failed VM query disables caching, never the render. */
+int h3_memory_cache_room(uint64_t additional);
+
 /* Starts the sampling thread once, when either variable above is set. */
 void h3_memory_watch_start(void);
 

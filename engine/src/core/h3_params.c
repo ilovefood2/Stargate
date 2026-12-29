@@ -89,6 +89,14 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
         h3_set_error(ctx, "SSD streaming must be zero or one");
         return 0;
     }
+    if (params->stream.cache_blocks >= H3_DEFAULT_DIT_LAYERS ||
+        (params->stream.int8 != 0 && params->stream.int8 != 1) ||
+        (params->stream.head_major != 0 && params->stream.head_major != 1) ||
+        (!params->ssd_streaming && (params->stream.cache_blocks || params->stream.int8 ||
+                                    params->stream.head_major))) {
+        h3_set_error(ctx, "invalid DiT streaming options");
+        return 0;
+    }
     if (params->ssd_streaming && params->use_int8_row_fc2) {
         h3_set_error(ctx, "SSD streaming uses original BF16 weights and cannot "
                          "be combined with int8 row FC2");
@@ -266,9 +274,14 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
             h3_set_error(ctx, "reference %zu has no input path", index + 1);
             return 0;
         }
+        if (reference->prompt_only && reference->kind != H3_REFERENCE_IMAGE) {
+            h3_set_error(ctx, "only images can be prompt-only references");
+            return 0;
+        }
         switch (reference->kind) {
         case H3_REFERENCE_IMAGE:
-            images++; visual++;
+            images++;
+            if (!reference->prompt_only) visual++;
             break;
         case H3_REFERENCE_VIDEO:
             videos++; visual++;
@@ -310,13 +323,13 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
             return 0;
         }
     }
-    if (images > 9 || videos > 3 || audio_inputs > 3) {
+    if (images > 9 || videos > 4 || audio_inputs > 3) {
         h3_set_error(ctx,
-            "Ref2VA limits are 9 images, 3 videos, and 3 audio inputs");
+            "Ref2VA limits are 9 images, 4 videos, and 3 audio inputs");
         return 0;
     }
     if (params->reference_count && !visual) {
-        h3_set_error(ctx, "reference audio requires an image or video reference");
+        h3_set_error(ctx, "Ref2VA requires a regular image or video reference");
         return 0;
     }
     return 1;

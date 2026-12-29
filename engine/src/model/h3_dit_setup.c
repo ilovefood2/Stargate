@@ -1275,7 +1275,7 @@ static h3_dit *load_dit(const char *weight_directory,
                         unsigned active_blocks,
                         unsigned core_reuse_interval,
                         int token_reduction,
-                        int ssd_streaming,
+                        int ssd_streaming, h3_stream_config stream,
                         float spatial_rope_scale,
                         int use_slower_bf16_mlp,
                         int use_slower_bf16_qkv,
@@ -1425,6 +1425,9 @@ static h3_dit *load_dit(const char *weight_directory,
                 loras[index].path);
     }
     dit->nax_mlp = dit->fused_mlp && h3_gpu_has_nax_mlp(dit->gpu);
+    if (dit->ssd_streaming && !still && !dit->overlay && !dit->hyperflow &&
+        !h3_option("H3_ATTENTION_CACHE") && !h3_option("H3_ATTENTION_CACHE_DIR"))
+        dit->stream = stream;
     dit->int8_mlp = !dit->ssd_streaming && dit->fused_mlp &&
                     !use_slower_bf16_mlp &&
                     h3_gpu_has_int8_mlp(dit->gpu);
@@ -1435,6 +1438,31 @@ static h3_dit *load_dit(const char *weight_directory,
                               !use_slower_bf16_attention_output &&
                               dit->sequence >= 128 &&
                               h3_gpu_has_int8_mlp(dit->gpu);
+    if (dit->stream.int8) {
+        /* Allocate before choosing activation aliases. On failure we can
+         * still use the original kernels without reloading conditioning. */
+        if (dit->fused_mlp && dit->sequence >= 128 && h3_gpu_is_m5(dit->gpu) &&
+            h3_gpu_has_int8_mlp(dit->gpu) && !use_slower_bf16_mlp &&
+            !use_slower_bf16_qkv && !use_slower_bf16_attention_output &&
+            !h3_option("H3_DISABLE_INT8_MLP") && !h3_option("H3_DISABLE_INT8_QKV") &&
+            !h3_option("H3_DISABLE_INT8_ATTENTION_OUT") &&
+            h3_dit_allocate_attention_slot(dit, &dit->attention_slots[0], NULL, 0)) {
+            dit->int8_mlp = dit->int8_qkv = dit->int8_attention_out = 1;
+        } else {
+            h3_dit_free_attention_slot(&dit->attention_slots[0]);
+            dit->stream = (h3_stream_config){0};
+        }
+    }
+    if (dit->stream.head_major) {
+        dit->stream.head_major = h3_gpu_verify_head_major(dit->gpu);
+        fprintf(stderr, "METAL BF16 QKV + SDPA self-check · %s\n",
+                dit->stream.head_major ? "passed" : "using original layout");
+    }
+    if (stream.int8 || stream.cache_blocks || stream.head_major)
+        fprintf(stderr, "METAL DiT %s · cache limit %u/%u blocks%s\n",
+                dit->stream.int8 ? "INT8" : "BF16", dit->stream.cache_blocks,
+                dit->active_block_count, stream.int8 && !dit->stream.int8 ?
+                " · INT8 unavailable, using original kernels" : "");
     /* A still-image checkpoint in ComfyUI's int8 (ConvRot) form, asked to
      * stream: on a GPU with the int8 kernels its blocks are read into the
      * int8 slots as they are stored and every linear's input is rotated,
@@ -1779,7 +1807,7 @@ h3_dit *h3_dit_load_t2va(const char *weight_directory,
                          unsigned active_blocks,
                          unsigned core_reuse_interval,
                          int token_reduction,
-                         int ssd_streaming,
+                         int ssd_streaming, h3_stream_config stream,
                          float spatial_rope_scale,
                          int use_slower_bf16_mlp,
                          int use_slower_bf16_qkv,
@@ -1798,7 +1826,7 @@ h3_dit *h3_dit_load_t2va(const char *weight_directory,
                          char *error, size_t error_size) {
     return load_dit(weight_directory, shader_source_path, text, layout, sigmas,
                     active_blocks, core_reuse_interval, token_reduction,
-                    ssd_streaming,
+                    ssd_streaming, stream,
                     spatial_rope_scale,
                     use_slower_bf16_mlp, use_slower_bf16_qkv,
                     use_slower_bf16_attention_output,
@@ -1823,7 +1851,7 @@ h3_dit *h3_dit_load_conditioned(
                          unsigned active_blocks,
                          unsigned core_reuse_interval,
                          int token_reduction,
-                         int ssd_streaming,
+                         int ssd_streaming, h3_stream_config stream,
                          float spatial_rope_scale,
                          int use_slower_bf16_mlp,
                          int use_slower_bf16_qkv,
@@ -1846,7 +1874,7 @@ h3_dit *h3_dit_load_conditioned(
                          char *error, size_t error_size) {
     return load_dit(weight_directory, shader_source_path, text, layout, sigmas,
                     active_blocks, core_reuse_interval, token_reduction,
-                    ssd_streaming,
+                    ssd_streaming, stream,
                     spatial_rope_scale,
                     use_slower_bf16_mlp, use_slower_bf16_qkv,
                     use_slower_bf16_attention_output,

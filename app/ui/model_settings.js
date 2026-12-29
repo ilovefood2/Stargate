@@ -4,6 +4,7 @@ async function loadModels() {
     const data = await api("/api/models");
     state.models = data.models;
     state.paths = data.paths;
+    state.encoderPaths = data.encoder_paths || {};
     const select = $("modelSelect");
     select.replaceChildren();
     for (const family of ["minimax-h3", "hyperflow"]) {
@@ -32,27 +33,36 @@ async function loadModels() {
 function updatePathLabel(model) {
   const label = $("activeModelPath");
   label.textContent = model ? (model.available ? "" : "文件不可用 · ") + model.path : "";
-  const clip = state.paths?.clip;
-  if (model && clip?.custom && clip.heretic === clip.path) label.textContent += " · Heretic 编码器";
+  const picker = $("clipSelect"), path = state.encoderPaths?.[picker.value] || state.paths?.clip?.path;
+  if (path) {
+    picker.title = path;
+    if (model) label.textContent += " · " + (path === state.paths?.clip?.default ?
+      "Qwen3-VL Q4_K_M" : path.split("/").pop());
+  }
   label.classList.toggle("offline", !!model && !model.available);
 }
+$("clipSelect").addEventListener("change",()=>updatePathLabel(state.currentModel));
 function selectModelForMode(keepCurrent = true) {
   const variant = variantForMode(state.mode);
-  const options = state.models.filter(
-    (m) =>
-      m.variant === variant &&
-      (state.mode !== "viggle" || (m.family === "minimax-h3" && m.format === "safetensors")),
-  );
+  const allowed = m => m.variant === variant && (state.mode !== "viggle" ||
+    (m.family === "minimax-h3" && (swapStudio.native() || (!m.remix && m.format === "safetensors"))));
+  for (const opt of $("modelSelect").options) {
+    const model = state.models.find(m => m.name === opt.value);
+    if (model) opt.disabled = !allowed(model);
+  }
+  const options = state.models.filter(allowed);
   const current = keepCurrent && state.expertMode && options.find((m) => m.name === state.currentModel?.name);
   const choice =
     current ||
-    options.find((m) => m.preferred) ||
+    options.find((m) => m.preferred && m.available!==false) ||
+    (state.mode==="viggle" && swapStudio.native() && options.find(m=>m.remix && m.available!==false)) ||
     options.find((m) => m.family === "minimax-h3") ||
     options[0];
   $("modelSelect").value = choice?.name || "";
   if (state.currentModel !== choice || !choice) updateModelMeta();
 }
 function showConfiguredNames() {
+  extraVideo.drawDials();
   const info = state.paths || {};
   for (const [id, key] of [
     ["clipSelect", "clip"],
@@ -62,12 +72,22 @@ function showConfiguredNames() {
     const slot = info[key],
       option = $(id).options[0];
     if (!slot || !option) continue;
+    if (key==="clip" && state.encoderPaths?.[option.value]) $(id).value=option.value;
     if (slot.custom) {
       option.textContent = slot.path.split("/").pop() + " · 自定";
       $(id).value = option.value;
     }
     option.title = slot.path;
   }
+  for (const opt of $("clipSelect").options) {
+    const p = state.encoderPaths?.[opt.value];
+    if (!p) continue;
+    opt.title = p;
+    if (opt.value.startsWith("stargate_default_"))
+      opt.textContent = "Qwen3-VL 32B · Q4_K_M · " + "默认";
+    else if (opt.value.startsWith("library_")) opt.textContent = p.split("/").pop();
+  }
+  updatePathLabel(state.currentModel);
   for (const opt of $("loraSelect").options) {
     const item = state.loras?.find((l) => l.name === opt.value);
     if (!item) continue;
@@ -100,6 +120,8 @@ async function refreshConfiguredModels() {
     }
     $("stepsVal").textContent = $("steps").value;
   } else if (!state.expertMode) pickLoraSteps(readActiveMP() <= 0.35 ? 4 : 8);
+  updateAdapters();
+  updatePathLabel(state.currentModel);
   await modelCheckup();
   await loadHistory();
 }
@@ -112,13 +134,14 @@ const modelSections = [
         "FL2VA",
         "文生视频、首帧、首尾帧。支持 MiniMax-H3 或 HyperFlow Flash 的 GGUF、INT8 Safetensors。",
       ],
-      ["ref2va", "Ref2VA", "参考生成。角色替换仅使用原生 Ref2VA INT8，选择其他格式后换人仍使用内置 INT8。"],
+      ["ref2va", "Ref2VA", "参考生成和 Metal 换人。Viggle 需要原生 Ref2VA INT8。"],
+      ["remix", "Remix Animate v2", "可选 · 参考生成和 Metal 换人，可搭配 Pika 6 步。"],
     ],
   ],
   [
     "视频编码器与 VAE",
     [
-      ["clip", "视频文本编码器", "H3 专用 Qwen3-VL 32B。Heretic 使用原包 IQ2_XXS 语言权重和本机视觉模块。"],
+      ["clip", "视频文本编码器", "含视觉模块的 H3 Qwen3-VL 32B。支持 GGUF 和实验性 ComfyUI INT8。可在工作台切回原版 Q4。"],
       ["video", "视频 VAE", "MiniMax-H3 视频编解码器 · Safetensors"],
       ["audio", "音频 VAE", "MiniMax-H3 音频编解码器 · Safetensors"],
     ],
@@ -128,12 +151,20 @@ const modelSections = [
     [
       ["turbo4", "Turbo 4 步", "快速档 · FL2V Turbo LoRA · Safetensors"],
       ["turbo8", "Turbo 8 步", "标准、精细与高清档 · FL2V Turbo LoRA · Safetensors"],
+      ["ref4", "Ref2V Turbo 4", "可选 · Ref2VA · Turbo 4 步"],
+      ["ref8", "Ref2V Turbo 8", "可选 · Ref2VA · Turbo 8 步"],
+      ["pika", "Pika H3 Flex", "可选 · Ref2VA · BF16 · 6 步"],
+      ["depth","Depth Anything V2","可选 · 人脸深度白模，选择含 config.json 和 model.safetensors 的本地目录。"],
+      ["control","ControlNet Union 2.0","可选 · MiniMax-H3 Fun ControlNet · MPS"],
       ["viggle", "角色替换", "Viggle Remake 换人 LoRA · Safetensors"],
     ],
   ],
   [
     "视频放大",
     [
+      ["seedvr2","SeedVR2 3B","可选 · SeedVR2-3B-MLX · config.json · transformer / vae / pos_emb"],
+      ["swiftvr","SwiftVR","可选 · SwiftVR · transformer / reae / prompt_embedding"],
+      ["latent2x", "Latent 2×", "可选 · MiniMax-H3 LatentResizer3D · BF16 Safetensors"],
       ["relay", "RelayVSR 2×", "视频超分辨率模型 · Safetensors"],
       ["decoder", "Flash VAE 2×", "RelayVSR 专用解码器 · Safetensors"],
     ],
@@ -146,6 +177,7 @@ const modelSections = [
         "Qwen-Image 2.1",
         "文生图和图片编辑。请选择含 transformer、text_encoder、vae、processor 的完整目录。恢复默认可切回原版。",
       ],
+      ["h3image","H3-Image","可选 · 选择 H3-Image 目录，或包含同系列图片主模型和 VAE 的 ComfyUI models 目录。"],
     ],
   ],
 ];
@@ -156,7 +188,8 @@ async function modelCheckup() {
       if (slot === "image") continue;
       const entry = state.paths?.[slot];
       if (!entry || entry.bytes) continue;
-      if (!entry.custom && slot.startsWith("turbo")) continue;
+      if (!entry.custom && (slot.startsWith("turbo") ||
+          ["ref4","ref8","remix","pika","h3image","depth","latent2x","control","seedvr2","swiftvr"].includes(slot))) continue;
       if (!entry.custom && state.models.some((m) => m.variant === slot && m.available)) continue;
       missing.push(label);
     }
@@ -184,6 +217,10 @@ function showPathSection(index) {
     $("pathFields").children[i].hidden = i !== index;
   });
   $("pathFields").scrollTop = 0;
+  const downloads = index === modelSections.length;
+  $("pathSave").hidden = $("pathAll").hidden = downloads;
+  $("pathCancel").textContent = downloads ? "关闭" : "取消";
+  if (downloads) pollOptional(); else clearTimeout(optionalTimer);
 }
 function buildPathRow(group, index, row, slot) {
   const [key, label, tip] = row;
@@ -269,6 +306,80 @@ function buildPathRow(group, index, row, slot) {
   group.appendChild(el);
   update();
 }
+let optionalTimer, optionalSeq = 0;
+async function pollOptional(action) {
+  clearTimeout(optionalTimer);
+  const seq = ++optionalSeq;
+  const button = $("weightAction");
+  const el = $("weightItems");
+  if (action) button.disabled = true;
+  try {
+    const info = await api("/api/optional-weights", action ? {
+      method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({action})
+    } : undefined);
+    if (seq !== optionalSeq || !el.isConnected) return;
+    const size = n => (n / 1e9).toFixed(2) + " GB";
+    el.replaceChildren();
+    for (const item of info.items) {
+      const row = document.createElement("div");
+      row.className = "path-row";
+      const percent = Math.min(99.9, Math.floor(1000 * item.received / item.total)/10);
+      const stateText = item.custom ? "自定" : item.ready ? "已安装" : !item.received ? (info.busy ? "等待下载" : "未安装") :
+        size(item.received)+" / "+size(item.total)+" · "+percent.toFixed(1)+"%";
+      const title = document.createElement("strong");
+      title.textContent = item.label+" · "+(item.ready || item.received ? "" : size(item.total)+" · ")+stateText;
+      const progress = document.createElement("progress");
+      progress.max = item.total; progress.value = item.received;
+      progress.setAttribute("aria-label",item.label);
+      const path = document.createElement("p"); path.textContent = item.path;
+      row.append(title, progress, path); el.append(row);
+    }
+    const done = info.items.every(i=>i.ready);
+    $("weightStatus").textContent = info.paused ? (info.busy ? "正在暂停…" : "已暂停，断点已保留") :
+      (!info.busy && !done && info.message.startsWith("正在") ? "下载中断，可从断点继续" : info.message);
+    button.hidden = done && !info.busy;
+    button.disabled = info.busy && info.paused;
+    button.textContent = info.busy ? "暂停下载" : info.items.some(i=>i.received && !i.ready) ? "继续下载" :
+      info.items.some(i=>i.ready) ? "下载缺失模型" : "下载两份模型";
+    button.dataset.action = info.busy ? "pause" : "resume";
+    if (info.busy || action) optionalTimer = setTimeout(()=>pollOptional(),action?1200:3500);
+    if (info.items.some(i=>i.ready && ![...state.models,...state.loras].some(m=>m.path===i.path)))
+      await refreshOptionalCatalog();
+  } catch (err) {
+    if (el.isConnected) {
+      $("weightStatus").textContent = err.message;
+      button.disabled = false;button.textContent = "刷新";button.dataset.action = "";
+    }
+  }
+}
+async function refreshOptionalCatalog(){
+  // Insert newly verified options without disturbing the current selection or prompt.
+  const [models, adapters] = await Promise.all([api("/api/models"), api("/api/loras")]);
+  for (const m of models.models.filter(m=>m.remix && !state.models.some(v=>v.name===m.name))) {
+    state.models.push(m);
+    const o = new Option(m.label + " · " + m.size_gb + "G",m.name);
+    o.title=m.path;o.disabled=state.mode!=="ref2v";
+    ($("modelSelect").querySelector("optgroup") || $("modelSelect")).append(o);
+  }
+  for (const l of adapters.loras.filter(l=>l.pika && !state.loras.some(v=>v.name===l.name))) {
+    state.loras.push(l);
+    const o = new Option(l.label+" · 6 步 · "+l.size_gb+"G",l.name);
+    o.title=l.path;o.dataset.steps="6";o.dataset.variant=l.variant;o.disabled=state.mode!=="ref2v";
+    $("loraSelect").append(o);
+  }
+}
+$("remixPreset").onclick = async () => {
+  try {
+    await refreshOptionalCatalog();
+    if (state.mode!=="ref2v") return;
+    const remix = state.models.find(m=>m.remix);
+    if (!remix || !state.loras.some(l=>l.pika)) return window.showModelPaths("downloads");
+    $("modelSelect").value=remix.name;
+    updateModelMeta();
+    toast("已选择 Remix Animate v2 + Pika · Euler 6 步","success");
+  } catch (err) {toast(err.message,"error")}
+};
+pathDialog.addEventListener("close",()=>{clearTimeout(optionalTimer);optionalSeq++});
 window.showModelPaths = async function (section) {
   if (pathDialog.open || pathBusy) return;
   try {
@@ -287,8 +398,22 @@ window.showModelPaths = async function (section) {
       for (const row of rows) buildPathRow(group, i, row, info.items[row[0]]);
       $("pathFields").appendChild(group);
     });
+    const tab = document.createElement("button");
+    tab.textContent = "模型下载";
+    tab.onclick = () => showPathSection(modelSections.length);
+    $("pathTabs").append(tab);
+    const extra = document.createElement("section");
+    extra.id = "weightDownloads";
+    extra.className = "path-group";
+    extra.innerHTML = '<div id="weightItems"></div><p id="weightStatus" role="status"></p>' +
+      '<button type="button" id="weightAction" disabled>读取进度…</button>' +
+      '<p>从 Hugging Face 下载到本机。支持暂停和断点续传，预留 12 GiB 可用空间。完成后自动校验，不替换已有模型。下载与路径设置分别生效。</p>' +
+      '<p>下载后，在专家模式的「参考生成」中选择 Remix Animate v2 + Pika。也可以在原版 Ref2VA 上单独选择 Pika。</p>';
+    $("pathFields").append(extra);
+    modelScan.build(info.items.models.path,modelSections.length+1);
+    $("weightAction").onclick = () => pollOptional($("weightAction").dataset.action);
     $("pathMessage").textContent = info.error || "";
-    showPathSection(pathEditors[section]?.index ?? 0);
+    showPathSection(section === "downloads" ? modelSections.length : pathEditors[section]?.index ?? 0);
     pathDialog.returnValue = "cancel";
     pathDialog.showModal();
   } catch (e) {
@@ -318,7 +443,7 @@ $("pathSave").onclick = async () => {
   };
   for (const [key, item] of Object.entries(pathEditors)) {
     const p = item.input.value.trim();
-    if (!p) {
+    if (!p && key!=="models") {
       error(item, "请选择文件或点击恢复默认");
       return;
     }
@@ -360,7 +485,7 @@ function restoreVideoMedia(draft) {
   }
   if (draft.mode === "ref2v" && draft.refs) {
     state.refAssets = {
-      images: draft.refs.images.map(asset),
+      images: draft.refs.images.map((id,i)=>({...asset(id),promptOnly:!!draft.prompt_only_images?.includes(i+1)})),
       videos: draft.refs.videos.map((v) => {
         const item = asset(v.video);
         if (v.audio) {
@@ -391,7 +516,7 @@ window.reopenVideo = async function () {
     if (
       $("prompt").value.trim() &&
       $("prompt").value.trim() !== job.prompt.trim() &&
-      !confirm("要用最近的视频任务替换当前提示词、参考素材和参数吗？")
+      !studioLocale.confirm("要用最近的视频任务替换当前提示词、参考素材和参数吗？")
     )
       return;
     reuseSettings(job);
@@ -400,3 +525,31 @@ window.reopenVideo = async function () {
     toast(e.message, "error");
   }
 };
+
+// Switching transport must keep the current model, acceleration and swap controls.
+async function refreshComputeCatalog(){
+  const ids=["modelSelect","sampler","steps","clipSelect","loraSelect","loraStrength","swPreset","swExtra","swStrength"];
+  const before=Object.fromEntries(ids.filter(k=>$(k)).map(k=>[k,$(k).value]));
+  const button=$("btnGenerate");
+  button.disabled=true;
+  try {
+    await loadLoras();
+    await loadSelects();
+    await loadModels();
+    showConfiguredNames();
+    for(const [id,value] of Object.entries(before)){
+      const el=$(id);
+      if(el.options && !Array.from(el.options).some(o=>o.value===value)){
+        if(value)toast("该模型在所选平台不可用，请核对参数","error");
+        continue;
+      }
+      el.value=value;
+      if(id==="modelSelect")updateModelMeta();
+    }
+    $("stepsVal").textContent=$("steps").value;
+    updateAdapters();
+    swapStudio.refresh();
+    if(window.stargateCompute.usesWorkbench())$("checkupBanner").style.display="none";
+    else await modelCheckup();
+  } finally {syncGenerateButton()}
+}

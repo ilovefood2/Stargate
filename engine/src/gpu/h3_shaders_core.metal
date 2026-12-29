@@ -324,6 +324,7 @@ struct qkv_args {
     uint rope_half;
     uint grouped;
     float epsilon;
+    uint head_major;
 };
 
 kernel void h3_rms_norm_f32(device const float *input [[buffer(0)]],

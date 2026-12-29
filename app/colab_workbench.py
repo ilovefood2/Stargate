@@ -1,0 +1,466 @@
+"""Resolve the actual Stargate job, keep local-only steps here and send a data-only plan to CUDA."""
+from pathlib import Path
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+
+import cuda_optim
+import pipeline as g
+import model_paths as mp
+from pipeline import require
+
+RES = Path(__file__).resolve().parent
+CATALOG = json.loads((RES/"colab_models.json").read_text())
+VIRTUAL = Path("/__stargate_colab__")
+DEFAULTS = {"clip":"default_clip","video":"minimax_h3_video_vae_fp16.safetensors",
+            "audio":"minimax_h3_audio_vae_fp32.safetensors","viggle":"viggle","relay":"relay","decoder":"decoder"}
+
+
+def virtual(key):
+    return VIRTUAL/key/Path(CATALOG[key]["file"]).name
+
+
+def is_virtual(p):
+    return Path(p).parent.parent==VIRTUAL and Path(p).parent.name in CATALOG
+
+
+def default_file(slot):
+    require(slot in DEFAULTS,"缺少可下载的模型 · "+slot)
+    return virtual(DEFAULTS[slot])
+
+
+def size(path):
+    return CATALOG[path.parent.name]["size"]
+
+
+def supplement(models,clips,vaes,loras):
+    import jobs as j
+    for k in [j.FL,j.REF,j.FL_INT8,j.REMIX_REF,*[name for name in CATALOG if "hyperflow" in name]]:
+        models.setdefault(k,virtual(k))
+    for k in [j.PI2,j.PI4,mp.T4,mp.T8,j.REF_TURBO,mp.PIKA,*[name for name in CATALOG
+            if "motion_transfer" in name or "character_swap" in name]]:
+        loras.setdefault(k,virtual(k))
+    clips.setdefault(j.CLIP,default_file("clip"))
+    vaes.setdefault(j.VIDEO,default_file("video"))
+    vaes.setdefault(j.AUDIO,default_file("audio"))
+
+
+def source_for(file):
+    p=Path(file)
+    if is_virtual(p):
+        return CATALOG[p.parent.name]
+    # An explicit local mapping may point to a private derivative's public
+    # release. Do not accept arbitrary URLs, shell commands or access tokens.
+    mapping = g.RUNTIME/"colab-sources.json"
+    if mapping.is_file():
+        require(not mapping.is_symlink() and mapping.stat().st_size<=256*1024,"云端模型清单无效")
+        custom=json.loads(mapping.read_text()).get(p.name)
+        if custom:
+            require(set(custom)=={"repo","revision","file","sha256"} and
+                re.fullmatch(r"[\w.-]+/[\w.-]+",custom["repo"],re.ASCII) and
+                re.fullmatch(r"[a-f0-9]{40}",custom["revision"]) and
+                re.fullmatch(r"[a-f0-9]{64}",custom["sha256"]) and
+                re.fullmatch(r"[\w./-]+\.(?:gguf|safetensors)",custom["file"],re.ASCII) and
+                all(x not in ("",".","..") for x in (custom["repo"]+"/"+custom["file"]).split("/")),
+                "自定义下载来源无效")
+            return dict(custom,size=p.stat().st_size)
+    candidates=[row for row in CATALOG.values() if row["size"]==p.stat().st_size and "sha256" in row]
+    if len(candidates)>1 and p==mp.DEFAULTS["ref2va"].resolve():
+        import jobs
+        return CATALOG[jobs.REF]
+    if len(candidates)>1:
+        named=[x for x in candidates if Path(x.get("file","")).name==p.name]
+        if named:candidates=named
+        elif "ref2va" in p.name.lower():candidates=[x for x in candidates if "ref2va" in x.get("file","")]
+        elif "fl2va" in p.name.lower():candidates=[x for x in candidates if "fl2va" in x.get("file","")]
+    require(len(candidates)==1,"没有匹配的云端下载来源 · "+p.name+"。请配置 colab-sources.json 或选择本机。")
+    return candidates[0]
+
+
+def models(s):
+    import image_models as im
+    selected,local={},{}
+    def add(field,p):
+        item=source_for(p)
+        selected[field]=item
+        if not is_virtual(p):local[str(p)]=item["sha256"]
+    mode=s["mode"]
+    if mode=="image" and s["image_engine"]!="h3":
+        require(Path(s["model"]).resolve()==im.STOCK.resolve(),"自定义 MLX 图片模型没有对应的 CUDA 权重，请切换到原版 Qwen-Image 2.1 或本地 Mac")
+        selected["qwen"]=CATALOG["qwen"]
+    elif mode=="metal_scale":
+        if s["slot"]=="seedvr2":selected.update(base=CATALOG["seed"],video=CATALOG["seed_vae"])
+        else:selected["swift"]=CATALOG["swift"]
+    elif mode=="viggle_2x":
+        add("base",s["relay"])
+        add("video",s["decoder"])
+    elif mode=="image":
+        import h3_stills
+        root=Path(s["model"])
+        if not root.is_dir():
+            selected.update(base=CATALOG["h3_still"],video=CATALOG["h3_still_vae"])
+        elif (root/"transformer").is_dir():
+            for field,part in (("base","transformer"),("video","vae")):
+                choices=list((root/part).glob("*.safetensors"))
+                require(len(choices)==1,"H3 Image 需要可识别的单文件权重或 ComfyUI 模型目录")
+                add(field,choices[0])
+        else:
+            dit,vae,_=h3_stills.comfy_parts(root)
+            add("base",dit)
+            add("video",vae)
+        clip=Path(s["clip"])
+        if clip.is_dir():
+            choices=[*clip.glob("*.gguf"),*clip.glob("*.safetensors")]
+            require(len(choices)==1,"H3 Image 编码器需要单文件格式")
+            clip=choices[0]
+        add("clip",clip if clip.exists() else default_file("clip"))
+    else:
+        for key,field in (("model","base"),("clip","clip"),("vae","video"),("audio_vae","audio"),
+                          ("lora","adapter"),("viggle","viggle")):
+            if s.get(key):add(field,s[key])
+        for i,(p,_) in enumerate(s.get("extra_loras",[])):add("extra%d"%i,p)
+        if s.get("control"):
+            p=s["control"]["model"]
+            add("control",p if Path(p).is_file() else virtual("control"))
+        if s.get("refine"):
+            p=s["refine"]["weights"]
+            add("refine",p if Path(p).is_file() else virtual("latent2x"))
+    for field,item in list(selected.items()):
+        if item.get("merge"):
+            for key in item["merge"]:selected[key]=CATALOG[key]
+    return selected,local
+
+
+def resolve(data,cfg):
+    import jobs,swap
+    p=data["params"]
+    require(p["mode"] in ("t2v","i2v","flf2v","ref2v","viggle","image","viggle_2x","metal_scale"),
+            "预览和本机工具请直接在工作台执行")
+    if p["mode"]=="viggle":require(p.get("swap_engine") in ("metal","viggle"),"请重新选择人物替换引擎")
+    s=jobs.resolve(dict(params=p,model=data.get("model",""),hosted=cfg["provider"]=="deepinfra"),remote=True)
+    local=s["backend"]
+    if s["mode"]=="viggle":
+        n=s["swap"]["count"]
+        s.update(width=s["swap"]["width"],height=s["swap"]["height"],frames=n+(5-n)%17,
+                 steps=6,sampler="euler",sounds=[],videos=[])
+    if s["mode"]=="viggle_2x":
+        info,length,track=g.probe(s["source"])
+        require(length<=120 and info and info["width"]*info["height"]<=1920*1080,"RelayVSR 最长 120 秒，成片上限 4K")
+        s.update(width=2*info["width"],height=2*info["height"],frames=round(length*24),
+                 fps="24",seconds=length,audio=track,slot="relay")
+    if s["mode"]=="metal_scale":s["seed"]=42
+    if s.get("swap") and s["mode"]!="viggle":
+        count=len(list(swap.windows(s["swap"]["count"],s["swap"]["window"])))
+    else:count=len(s["longform"]["parts"]) if s.get("longform") else 1
+    if cfg["provider"]=="deepinfra":
+        import deepinfra
+        weights,local_files=deepinfra.plan(s,data)
+    else:weights,local_files=models(s)
+    names={k:Path(row["file"]).name if "file" in row else row.get("repo",Path(s["clip"]).name if s.get("clip") else k)
+           for k,row in weights.items()}
+    if "adapter" in weights:
+        for pi in (jobs.PI2,jobs.PI4):
+            if weights["adapter"]["sha256"]==CATALOG[pi]["sha256"]:
+                s["pi"]=2 if pi==jobs.PI2 else 4
+                names["adapter"]=pi
+    if cfg["provider"] in ("colab","deepinfra_ssh"):
+        s["cuda"]=cuda_optim.for_gpu(cuda_optim.plan(s,p,weights,count),cfg["gpu"])
+    return dict(s,backend="cloud",local_backend=local,cloud=cfg,workbench=True,weights=weights,
+                weight_names=names,local_files=local_files,windows=count,auto_relay=bool(data.get("auto_relay")))
+
+
+def stamp(s):
+    # A reviewed choice includes the resolved files, even when the media ID
+    # or human-readable name stays the same. Never serialize paths to CUDA.
+    seen={}
+    def add(path):
+        if path and not is_virtual(path):
+            p=Path(path)
+            st=p.stat()
+            seen[str(p)]=[st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns]
+    for p in s["local_files"]:add(p)
+    for key in ("first","last","source","source_movie","soundtrack"):add(s.get(key))
+    for key in ("images","sources","sounds"):
+        for p in s.get(key,[]):add(p)
+    for pair in s.get("videos",[]):
+        for p in pair:add(p)
+    for key in ("source","mask"):add(s.get("swap",{}).get(key))
+    for key in ("source","hint","mask"):add(s.get("control",{}).get(key))
+    for item in s.get("guides",[])+s.get("dials",[]):add(item["path"])
+    for p,_,_ in s.get("refmods",[]):add(p)
+    add((s.get("composite") or {}).get("path"))
+    return dict(files=seen,weights=s["weights"],cuda=s.get("cuda"))
+
+
+def review(s):
+    swap=s.get("swap")
+    photos=[Path(p).name for p in [s.get("first"),s.get("last"),*s.get("images",[]),
+            *s.get("sources",[]),*[i["path"] for i in s.get("guides",[])]] if p]
+    uploads=[]
+    if swap:
+        uploads.append(f"源片选区 / Source · {swap['start']:.3f}–{swap['start']+swap['count']/24:.3f} s")
+        if swap.get("face_crop"):uploads.append("仅跟踪裁切画面 / Tracked crop only")
+        if swap["audio"]=="source":uploads.append("选区原声用于模型同步 / Selected audio for sync")
+    if s.get("source") and not swap:uploads.append("待放大视频（无声） / Video without audio")
+    if s.get("finish_op")=="extend":uploads.append("衔接片尾和声音 / Tail video and audio")
+    vids=s.get("videos",[])[1 if swap else 0:]
+    if vids:uploads.append("参考视频 / Video × "+str(len(vids)))
+    tracks=len(s.get("sounds",[]))+sum(bool(a) for _,a in vids)+bool(s.get("soundtrack"))
+    if tracks:uploads.append("参考或同步音轨 / Audio × "+str(tracks))
+    if s.get("control"):uploads.append("ControlNet · 引导素材及所选蒙版 / Controls and selected masks")
+    if s.get("refmods"):uploads.append("RefMod · 选中成员的潜变量 / Selected latents")
+    if s.get("dials"):uploads.append("Dial · 合成偏移向量 / Combined offsets")
+    if s.get("auto_relay"):uploads.append("另运行一次 RelayVSR，上传生成视频 / Additional RelayVSR job to upscale the result")
+    labels=s["weight_names"]
+    title=labels.get("base",labels.get("qwen",labels.get("swift")))
+    notes=[]
+    acceleration=None
+    if "cuda" in s:
+        acceleration={lang:cuda_optim.describe(s["cuda"],s.get("steps"),lang=="en") for lang in ("en","zh")}
+    if s["mode"]=="metal_scale" and s["slot"]=="seedvr2":notes.append("SeedVR2 3B · CUDA FP16")
+    if s.get("live_preview") and s["cloud"]["provider"]=="colab":
+        notes.append("逐步预览将通过 Colab 日志回传缩略图 / Previews appear in Colab session logs")
+    return dict(workbench=True,acceleration=acceleration,model=title,weights=labels,seconds=s.get("seconds"),seed=s.get("seed"),
+                width=s["width"],height=s["height"],sampler=s.get("sampler"),steps=s.get("steps"),
+                mode=s["mode"],windows=s["windows"],uploads=uploads,photos=photos,notes=notes,
+                download=round(sum(r["size"] for r in s["weights"].values() if not r.get("merge"))/1e9,2),
+                prompt=s.get("prompt",""),negative=s.get("negative_prompt",""),
+                loras=[s.get("strength")]+[v for _,v in s.get("extra_loras",[])])
+
+
+def verify_weights(s):
+    index=g.RUNTIME/"colab-verified.json"
+    try:
+        info=json.loads(index.read_text()) if not index.is_symlink() else {}
+        if not isinstance(info,dict):info={}
+    except (ValueError,OSError):info={}
+    for path,expected in s["local_files"].items():
+        key=hashlib.sha256(os.fsencode(path)).hexdigest()
+        st=Path(path).stat()
+        record=[st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns,expected]
+        if info.get(key)==record:continue
+        g.say("STAGE 本机校验权重 · "+Path(path).name)
+        digest=hashlib.sha256()
+        with open(path,"rb") as f:
+            while True:
+                g.check_stop()
+                block=f.read(8<<20)
+                if not block:break
+                digest.update(block)
+        require(digest.hexdigest()==expected,"模型和公开来源不一致，未启动 GPU · "+Path(path).name)
+        info[key]=record
+    try:
+        with tempfile.NamedTemporaryFile("w",dir=g.RUNTIME,delete=False) as f:json.dump(info,f)
+        os.replace(f.name,index)
+    except OSError:pass
+
+
+class Packet:
+    """Only normalized assets, pinned download descriptors and bundled worker code."""
+    def __init__(self,s,tmp,expected):
+        self.s,self.tmp,self.expected=s,tmp,expected
+        self.assets={}
+        self.outputs=[]
+        self.parts=[]
+
+    def asset(self,src,kind,limit=None,cap=0):
+        import jobs
+        if not src:return None
+        key=(str(src),kind,limit,cap)
+        if key in self.assets:return self.assets[key]
+        name=f"input{len(self.assets)}"
+        if kind=="auto":kind="image" if Path(src).suffix.lower() in (".jpg",".jpeg",".png",".webp",".bmp") else "video"
+        name+=dict(image=".png",video=".mp4",clip=".mp4",source=".mp4",audio=".wav",force=".wav",tail=".mp4")[kind]
+        out=self.tmp/name
+        args=["-protocol_whitelist","file,pipe"]
+        if kind=="tail":args+=["-sseof",str(-limit/24)]
+        args+=["-i",src,"-map_metadata","-1","-map_chapters","-1","-sn","-dn"]
+        if kind=="image":
+            args+=["-map","0:v:0","-frames:v","1","-an","-vf","format=rgba"]
+        elif kind in ("force","audio"):
+            args+=["-map","0:a:0","-vn","-ac","2","-ar","32000","-c:a","pcm_s16le"]
+            if kind=="audio":
+                args+=["-af",f"aresample=32000,apad,atrim=end_sample={limit}"]
+            else:args+=["-t",str(limit/24+.1)]
+        elif kind=="clip":
+            args+=["-map","0:v:0","-c:v","copy","-an"]
+        else:
+            args+=["-map","0:v:0","-c:v","libx264","-preset","fast","-crf","12","-pix_fmt","yuv420p"]
+            if kind=="video":
+                n=min(limit,jobs._visual_frames(src))
+                args+=["-frames:v",str(n),"-vf",jobs._reference_filter(cap)]
+            if kind=="source":
+                if self.s["mode"]=="viggle_2x":
+                    args+=["-vf","fps=24,tpad=stop_mode=clone:stop=2","-frames:v",str(self.s["frames"])]
+                else:args+=["-fps_mode","passthrough"]
+            if kind=="tail":
+                args+=["-vf","fps=24,tpad=stop_mode=clone:stop=2","-frames:v",str(limit),"-t",str(limit/24),
+                       "-map","0:a:0?","-c:a","aac","-ar","48000"]
+            else:args+=["-an"]
+        g.ff(*args,out)
+        self.assets[key]=name
+        return name
+
+    def member(self,path,index,strength):
+        import refmods
+        # A RefMod is a user asset. Send the selected latent only, never its
+        # bundle, filenames, source metadata or other members.
+        key=(path,index,"latent")
+        info=refmods.inspect(Path(path))[index]
+        name=self.assets.get(key)
+        with open(path,"rb") as f:
+            n=int.from_bytes(f.read(8),"little")
+            require(2<n<=16*1024**2,"RefMod 文件头无效")
+            table=json.loads(f.read(n))
+            row=table["latent" if index<0 else "ref_"+str(index)]
+            a,b=row["data_offsets"]
+            require(0<=a<b and b-a<=256*1024**2 and row["dtype"] in ("F32","BF16","F16"),"RefMod 数据无效")
+            if not name:
+                f.seek(8+n+a)
+                raw=f.read(b-a)
+                require(len(raw)==b-a,"RefMod 已改变")
+                name=f"input{len(self.assets)}.latent"
+                (self.tmp/name).write_bytes(raw)
+                self.assets[key]=name
+        return dict(file=name,shape=row["shape"],dtype=row["dtype"],kind=info["kind"],strength=strength)
+
+    def __call__(self,s,dest,work):
+        import jobs,image_models as im
+        keys=("mode","seed","width","height","frames","steps","prompt","cfg","negative_prompt",
+              "sampler","strength","full_ref","prompt_only_images","pi","flash","pika","sigmas",
+              "audio_shift","short_edge","overlap","slot","fps","window","live_preview")
+        part={k:s[k] for k in keys if k in s}
+        part["cuda"]=s["cuda"]
+        part["images"]=[self.asset(v,"image") for v in s.get("sources",s.get("images",[]))]
+        n=s.get("frames")
+        if s["mode"]=="image":
+            part.update({k:s[k] for k in im.IMAGE_FIELDS if k in s})
+        elif s["mode"] in ("metal_scale","viggle_2x"):
+            part["source"]=self.asset(s["source"],"source")
+        elif s["mode"]=="viggle":
+            part["pins"]=s["swap"]["pins"]
+            part["source"]=self.asset(s["source"],"clip")
+            if s["swap"]["audio"]=="source":part["forced"]=self.asset(s["source"],"force",n)
+        else:
+            for field in ("first","last"):
+                if s.get(field):part[field]=self.asset(s[field],"image")
+            if s.get("finish_op")=="extend":
+                part["tail"]=self.asset(s["source_movie"],"tail",s["overlap"])
+            def sound(p,k):
+                if p:return self.asset(p,"audio",min(jobs._audio_limit(n),s.get("reference_samples",{}).get(k,jobs._audio_limit(n))))
+            part["videos"]=[]
+            for i,(movie,a) in enumerate(s["videos"]):
+                cap=s["video_caps"][i] if s.get("video_caps") else 0
+                src=self.asset(movie,"clip" if s.get("swap") and not i else "video",n,cap)
+                part["videos"].append([src,sound(a,"BOUND"+str(i))])
+            part["sounds"]=[sound(a,"SOUND"+str(i)) for i,a in enumerate(s["sounds"])]
+            if s.get("soundtrack"):part["forced"]=self.asset(s["soundtrack"],"force",n)
+            part["extras"]=[strength for _,strength in s.get("extra_loras",[])]
+            part["refmods"]=[self.member(*x) for x in s.get("refmods",[])]
+            part["guides"]=[[x["frame"],self.asset(x["path"],"image")] for x in s.get("guides",[])]
+            if s.get("dials"):
+                import advanced
+                part["offsets"]=dict(advanced.dial_shifts(s["dials"]))
+            if s.get("control"):
+                ctrl=s["control"]
+                part["control"]={k:ctrl[k] for k in ("strength","start","end","edges")}
+                for k in ("mask","hint","source"):
+                    if k in ctrl:part["control"][k]=self.asset(ctrl[k],"auto",n)
+            if s.get("refine"):
+                part["refine"]={k:s["refine"][k] for k in ("width","height","strength")}
+        self.parts.append(part)
+        self.outputs.append(dest/("generated.png" if s["mode"]=="image" else "native.mp4"))
+
+    def write(self):
+        job=dict(schema=2,gpu=self.s["cloud"]["gpu"],weights=self.s["weights"],parts=self.parts)
+        require(self.parts and len(self.parts)==self.s["windows"],"窗口计数不一致")
+        require(stamp(self.s)==self.expected,"素材或权重在准备期间改变，请重新确认")
+        with zipfile.ZipFile(self.tmp/"input.zip","x",allowZip64=True) as z:
+            z.writestr("job.json",json.dumps(job,ensure_ascii=False,allow_nan=False))
+            for filename in ("cuda_worker.py","cuda_workbench.py","cuda_media.py","cuda_weights.py","cuda_optim.py","cuda_reuse.py","encoder_merge.py"):
+                z.write(RES/filename,"worker.py" if filename=="cuda_worker.py" else filename)
+            for name in self.assets.values():
+                g.check_stop()
+                z.write(self.tmp/name,name)
+        settings=self.s["cloud"].copy()
+        if settings["provider"]=="deepinfra_ssh":
+            import ssh_node
+            settings["link"]=ssh_node.lookup(settings)
+        (self.tmp/"options.json").write_text(json.dumps(settings))
+
+    def finish(self):
+        import cloud
+        self.write()
+        platform="DeepInfra SSH" if self.s["cloud"]["provider"]=="deepinfra_ssh" else "Colab"
+        g.say(f"STAGE {platform} · {len(self.parts)} 个窗口 · {(self.tmp/'input.zip').stat().st_size/1024**2:.1f} MiB")
+        g.run([cloud.BIN/"python","-IBu",RES/"cloud_bridge.py",self.tmp])
+        with zipfile.ZipFile(self.tmp/"result.zip") as z:
+            require(len(z.infolist())==len(self.parts),"云端返回窗口数量不符")
+            for i,(part,target) in enumerate(zip(self.parts,self.outputs)):
+                g.check_stop()
+                file=z.getinfo(f"result{i}"+target.suffix)
+                require(0<file.file_size<8*g.GIB and file.compress_type==zipfile.ZIP_STORED,"云端返回包格式无效")
+                g.room(self.tmp,file.file_size+g.GIB)
+                with z.open(file) as src,target.open("xb") as dst:shutil.copyfileobj(src,dst)
+                video,seconds,sound=g.probe(target)
+                dims=part.get("refine",part)
+                require((video.get("width"),video.get("height"))==(dims["width"],dims["height"]),"远端返回的画布尺寸不符")
+                if target.suffix==".png":
+                    require(target.read_bytes()[:8]==b"\x89PNG\r\n\x1a\n","云端返回的图片无效")
+                    continue
+                from fractions import Fraction
+                require(int(video["nb_frames"])==part["frames"] and
+                        Fraction(video["avg_frame_rate"])==Fraction(part.get("fps",24)),"云端视频的帧数或帧率不符")
+                if part["mode"] not in ("metal_scale","viggle_2x"):require(sound,"缺少云端音轨")
+
+
+def render(s,expected,dest):
+    import swap,longform,image_models as im,finishing
+    require(stamp(s)==expected,"素材或权重已变化，请重新确认")
+    verify_weights(s)
+    g.check_stop()
+    g.room(dest,4*g.GIB)
+    with tempfile.TemporaryDirectory(dir=dest,prefix=".cloud-") as scratch:
+        tmp=Path(scratch)
+        batch=Packet(s,tmp,expected)
+        mode=s["mode"]
+        if mode=="image":
+            mask=im.prepare_mask(s,tmp)
+            batch(s,tmp,tmp)
+            batch.finish()
+            im.composite_mask(tmp/"generated.png",s,mask).replace(dest/"image.png")
+            g.say("RESULT "+str(dest/"image.png"))
+            return
+        if mode in ("viggle_2x","metal_scale"):
+            batch(s,tmp,tmp)
+            batch.finish()
+            out=tmp/"restored.mp4"
+            g.ff("-i",tmp/"native.mp4","-i",s["source"],"-map","0:v:0","-map","1:a:0?",
+                 "-c:v","copy","-c:a","copy","-movflags","+faststart",out)
+            info,duration,sound=g.probe(out)
+            require(abs(duration-s["seconds"])<.065 and sound==s["audio"],"放大结果时长或声音不符")
+            out.replace(dest/"video.mp4")
+            return
+        if mode=="viggle":
+            guide=swap.prepare_source(s["swap"],tmp)
+            batch(dict(s,source=guide),tmp,tmp)
+            batch.finish()
+            swap.join(s["swap"],[(tmp/"native.mp4",s["swap"]["count"],0)],guide,dest/"native.mp4")
+        elif s.get("swap"):
+            swap.render(s,dest,tmp,batch,collect=True)
+        elif s.get("longform"):
+            longform.render(s,dest,tmp,batch,collect=True)
+        else:
+            batch(s,dest,tmp)
+            batch.finish()
+        g.check_stop()
+        finishing.complete(s,dest,tmp)
+        src=dest/"native.mp4"
+        if s.get("dub_copy"):os.link(src,dest/"video.mp4")
+        else:g.export(src,dest/"video.mp4",s["quality"],s["seconds"],s.get("soundtrack"),
+                      mute=s.get("mute",False),crf=s["crf"],keep_end=mode=="flf2v" and not s.get("longform"))

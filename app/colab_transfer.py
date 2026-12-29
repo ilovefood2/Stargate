@@ -1,0 +1,89 @@
+"""Split transfers below Jupyter's per-request limit. Never put user data into notebook code."""
+from pathlib import Path
+import hashlib
+import re
+import secrets
+
+CHUNK = 24*1024**2
+LIMIT = 16*1024**3
+
+
+async def transfer(call,cfg,stage,fail):
+    # Keep weights outside this per-job namespace. Even after an interrupted
+    # transfer a later job cannot read a previous upload or result.
+    prefix="sg-"+secrets.token_hex(8)
+    packet=Path("input.zip")
+    length=packet.stat().st_size
+    if not 0<length<=LIMIT:raise fail("Colab 传输包超出 16 GiB")
+    digest=hashlib.sha256()
+    count=(length+CHUNK-1)//CHUNK
+    block=Path("transfer.bin")
+    with packet.open("rb") as f:
+        for i in range(count):
+            stage(f"Colab · 上传 {i+1}/{count}")
+            data=f.read(CHUNK)
+            digest.update(data)
+            block.write_bytes(data)
+            await call("upload",str(block),f"{prefix}-in-{i}.bin")
+    block.unlink()
+    cache="/content/drive/MyDrive/Stargate-H3/models" if cfg["cache"] else "/content/sg-models"
+    stage("Colab · 检查权重并运行工作台")
+    code=f"""import hashlib, os, sys, zipfile, subprocess, pathlib, shutil
+root=next(p for p in map(pathlib.Path,['.','/content','/']) if (p/'{prefix}-in-0.bin').is_file()).resolve()
+work=root/'{prefix}-work'
+work.mkdir()
+pack=work/'input.zip'
+with pack.open('xb') as f:
+    for i in range({count}):
+        chunk=root/f'{prefix}-in-{{i}}.bin'
+        with chunk.open('rb') as src: shutil.copyfileobj(src,f)
+        chunk.unlink()
+with pack.open('rb') as f:
+    verify=hashlib.sha256()
+    while buf:=f.read(4194304): verify.update(buf)
+    if verify.hexdigest()!='{digest.hexdigest()}': raise RuntimeError('Upload checksum mismatch')
+with zipfile.ZipFile(pack) as z: z.extractall(work)
+pack.unlink()
+cache=pathlib.Path({cache!r})
+if {bool(cfg['cache'])} and not cache.parents[1].is_dir(): raise RuntimeError('Drive is unavailable')
+env=dict(os.environ,SG_MODEL_DIR=str(cache))
+subprocess.run([sys.executable,'-Iu','worker.py'],cwd=work,env=env,check=True)
+with (work/'result.zip').open('rb') as src:
+    md=hashlib.sha256()
+    n=0
+    while data:=src.read({CHUNK}):
+        md.update(data)
+        (root/f'{prefix}-out-{{n}}.bin').write_bytes(data)
+        n+=1
+shutil.rmtree(work)
+print('SG_RESULT_COUNT',n)
+print('SG_DIGEST',md.hexdigest())
+"""
+    # A persistent IPython kernel must not retain job variables or the last block.
+    out=await call("exec","--timeout","0",code=f"exec({code!r}, {{}})\n",stream=True)
+    n=re.search(r"SG_RESULT_COUNT\s+([0-9]+)",out)
+    sha=re.search(r"SG_DIGEST\s+([a-f0-9]{64})",out)
+    if not n or not sha or not 1<=int(n[1])<=(LIMIT+CHUNK-1)//CHUNK:
+        raise fail("Colab 未返回有效的视频或图片清单")
+    total=int(n[1])
+    digest=hashlib.sha256()
+    with Path("result.zip").open("xb") as f:
+        for i in range(total):
+            stage(f"Colab · 下载 {i+1}/{total}")
+            await call("download",f"{prefix}-out-{i}.bin",str(block))
+            if not block.is_file() or not 0<block.stat().st_size<=CHUNK:raise fail("下载分片无效")
+            data=block.read_bytes()
+            block.unlink()
+            f.write(data)
+            digest.update(data)
+    if digest.hexdigest()!=sha[1]:raise fail("Colab 返回文件校验失败")
+    if cfg.get("keep"):
+        stage("Colab · 清理本次素材和成片，保留模型缓存")
+        cleanup=f"""import pathlib
+root=next(p for p in map(pathlib.Path,['.','/content','/']) if (p/'{prefix}-out-0.bin').is_file()).resolve()
+for i in range({total}):
+    (root/f'{prefix}-out-{{i}}.bin').unlink()
+print('SG_CLEANED')
+"""
+        out=await call("exec","--timeout","120",code=f"exec({cleanup!r}, {{}})\n")
+        if "SG_CLEANED" not in out:raise fail("未确认远端任务文件已清理，将请求释放 Colab 环境")

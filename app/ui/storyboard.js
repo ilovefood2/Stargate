@@ -1,0 +1,978 @@
+// Shot files are plain text. No script, command or external path is executed.
+const stargateBoard = (() => {
+  const tr = (zh, en) => typeof document !== "undefined" && document.documentElement.lang === "en" ? en : zh;
+  const fail = (zh, en) => { throw Error(tr(zh, en)); };
+  const off = v => /^(?:off|false|0|no|none|-|无|关|不|不用|不送|否)$/i.test(v);
+  const aliases = new Map(Object.entries({
+    时间:"range", 时段:"range", 图片:"pictures", 参考图:"pictures", 视频:"video", 参考视频:"video",
+    原片:"passthrough", 原片直出:"passthrough", 直出:"passthrough", 声音:"sound", 音频输出:"sound",
+    首帧:"first", 首帧图:"first", 种子:"seed", 定格:"hold", 开头定格:"hold", 画幅:"aspect", 画幅比例:"aspect", 比例:"aspect",
+    aspect_ratio:"aspect", 分段:"segment", 分段方式:"segment", segmentation:"segment",
+    脸部模糊:"face_blur", 原片人脸:"face_mode", 人脸:"face_mode", 白模:"face_mode", 遮罩:"face_mask"
+  }));
+  const normalize = text => text
+    .replace(/(?:@\s*|<\s*)(图片|图像|picture|image|视频|video|音频|音乐|audio)\s*(\d+)(?:>|(?=\D|$))/gi,
+      (_, kind, num) => "<" + (/^(video|视频)$/i.test(kind) ? "Video" : /^(audio|音频|音乐)$/i.test(kind) ? "Audio" : "Picture") + " " + num + ">");
+  function seconds(value) {
+    const s = value.trim().replaceAll("：",":").replace(/(?:秒|s)$/i,"");
+    if (!/^(?:\d+:){0,2}\d+(?:\.\d+)?$/.test(s)) return NaN;
+    return s.split(":").reduce((t,n) => t*60 + Number(n), 0);
+  }
+  function shot(prompt = "") {
+    return {prompt, checked:true, duration:"", seed:"", title:"", start:null, video:null, pass:false, sound:""};
+  }
+  // Calculate in frame numbers so adjacent cuts share an exact boundary,
+  // even after dozens of fractional timestamps on a 24 fps timeline.
+  function segments(start,end,cuts,maxSeconds=15,minFrames=12) {
+    const a=Math.round(start*24), b=Math.round(end*24), limit=Math.floor(maxSeconds*24);
+    if (![a,b,limit].every(Number.isFinite) || a<0 || b<=a || b-a>14400 || b-a<minFrames ||
+        limit<minFrames || limit>2880)
+      fail("请检查起止点和分段上限，整段最长 600 秒","Check in/out points and clip limit. Up to 600 seconds.");
+    const marks=[a];
+    for (const n of cuts.map(t=>Math.round(t*24)).sort((l,r)=>l-r))
+      if (n-marks.at(-1)>=minFrames && b-n>=minFrames) marks.push(n);
+    marks.push(b);
+    const result=[];
+    for (let i=1;i<marks.length;i++) {
+      const from=marks[i-1], span=marks[i]-from, count=Math.ceil(span/limit);
+      if (span<count*minFrames) fail("请增大分段上限","Increase the maximum shot length");
+      if (result.length+count>128)
+        fail("超过 128 镜，请缩短范围、提高检测阈值或增大分段上限","Over 128 shots. Shorten range or increase threshold or maximum length.");
+      for (let k=0;k<count;k++) {
+        const left=from+Math.round(k*span/count), right=from+Math.round((k+1)*span/count);
+        result.push({start:+(left/24).toFixed(5),duration:+((right-left)/24).toFixed(5)});
+      }
+    }
+    return result;
+  }
+  function splitPrompt(text) {
+    if (text.includes("||")) return text.split("||").map(s=>s.trim());
+    const tags=[...text.matchAll(/^\s*\[(?:Shot|镜头)\s*\d+\]/gim)];
+    if (tags.length<2) return [text.trim()];
+    // Keep shared subject and environment descriptions in each generated shot.
+    const header=text.slice(0,tags[0].index).trim();
+    const last=text.slice(tags.at(-1).index);
+    const where=last.search(/^\s*(?:dialogue|overall_soundscape|non_diegetic_music)\s*:/im);
+    const end=where<0?text.length:tags.at(-1).index+where;
+    const footer=text.slice(end).trim();
+    return tags.map((tag,i)=>[header,text.slice(tag.index,tags[i+1]?.index??end).trim(),footer]
+      .filter(Boolean).join("\n"));
+  }
+  function sourceShots(cuts,text,source) {
+    const parts=splitPrompt(text);
+    if (parts.length!==1 && parts.length!==cuts.length)
+      fail("提示词分段数 "+parts.length+" 与镜头数 "+cuts.length+" 不同，请使用单条提示词或逐镜对应",
+           parts.length+" prompts for "+cuts.length+" shots. Use a single prompt or one per shot.");
+    return cuts.map((range,i)=>({...shot(parts[parts.length===1?0:i]),...range,video:true,source}));
+  }
+  function parse(text) {
+    const defaults = new Map(), warnings = new Set(), rows = [];
+    let part, body = [], options;
+    function finish() {
+      if (!part) return;
+      const row = shot(normalize(body.join("\n").trim()));
+      row.title = part.name;
+      const get = key => options.get(key);
+      if (part.md && !get("range"))
+        fail("分镜 " + row.title + " 缺少 @range", "Missing @range in shot " + row.title);
+      if (get("range")) {
+        const range = get("range").split(/[-–—~～至]/).map(seconds);
+        const hold = Number(get("hold") || 0);
+        if (range.length !== 2 || !range.every(Number.isFinite) || range[1] <= range[0] || !(hold >= 0))
+          fail("时间段无效 · " + row.title, "Invalid range · " + row.title);
+        row.start = Math.max(0, range[0] - hold);
+        row.duration = +(range[1]-range[0]).toFixed(4);
+        row.cutDuration = +(range[1]-hold-row.start).toFixed(4);
+      }
+      if (get("pictures") !== undefined) {
+        const list = get("pictures").trim();
+        row.pics = !list || off(list) ? [] : [...new Set(list.split(/[，,、；;\s]+/).map(Number))];
+        if (row.pics.some(n => !Number.isInteger(n) || n < 1 || n > 9))
+          fail("参考图编号无效 · " + row.title, "Invalid picture number · " + row.title);
+      }
+      row.video = options.has("video") ? !off(get("video")) : part.md ? true : null;
+      row.pass = options.has("passthrough") && !off(get("passthrough"));
+      row.seed = get("seed") ?? "";
+      if (get("first") && !off(get("first"))) {
+        row.first=Number(get("first"));
+        if (!Number.isInteger(row.first) || row.first<1 || row.first>9)
+          fail("无效首帧编号", "Invalid first picture number");
+      }
+      row.aspect = get("aspect");
+      row.sound = (get("sound") || "").toLowerCase();
+      if (row.sound && !["source","forced","原声","原声音频","generate","generated","生成","生成音频"].includes(row.sound)) {
+        warnings.add("@sound " + row.sound); row.sound = "";
+      }
+      if (get("face_mode") || get("face_blur")) {
+        const face = get("face_mode") || get("face_blur");
+        const match = /^(?:(?:white|白模)[:：]?)?([1-6])?$/i.exec(face);
+        if (off(face)) row.blur = 0;
+        else if (match) row.blur = Number(match[1] || 3);
+        else warnings.add("@face_mode " + face);
+      }
+      if (get("face_mask")) {
+        const mask = get("face_mask").split(/[,，]/).map(v=>Number(v.replace("%",""))/100);
+        if (mask[0]>=1 && mask[0]<=2.5 && (mask.length===1 || Math.abs(mask[1])<=.2)) row.mask = mask;
+        else warnings.add("@face_mask " + get("face_mask"));
+      }
+      if (get("segment") && !off(get("segment")) && !/^(whole|不分段|整段|关闭)$/i.test(get("segment"))) {
+        const window = /(?:window|length|窗口|长度)\s*[:：=]\s*(\d+)/i.exec(get("segment"));
+        if (window && [90,141,192,243,362].includes(+window[1])) row.window = +window[1];
+        else warnings.add("@segment " + get("segment"));
+        if (/overlap|重叠/i.test(get("segment"))) warnings.add("@overlap");
+      }
+      if (row.start !== null && (row.video || row.pass)) row.duration = row.cutDuration;
+      if (rows.length >= 128) fail("最多 128 个分镜", "Up to 128 shots");
+      rows.push(row);
+    }
+    const source = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+    const md = source.some(s => /^=+\s*FEIHOU_SHOT\s+\d+\s*=+$/i.test(s.trim()));
+    for (const line of source) {
+      const bare = line.trim();
+      const block = /^=+\s*FEIHOU_SHOT\s+(\d+)\s*=+$/i.exec(bare);
+      // Also accept the app's human-readable shooting plan: 01 Title ｜ 00:00 – 00:03 ｜ 3 秒.
+      const heading = !md && /^(?:#+\s*)?(\d+[^|｜]*?)[|｜]\s*([\d:.：]+\s*[-–—~～至]\s*[\d:.：]+)(?:\s*[|｜].*)?$/.exec(bare);
+      const section = !md && /^#{1,5}\s+(.+)$/.exec(bare);
+      if (block || heading || section) {
+        finish();
+        part = {name:(block || heading || section)[1].trim(), md:!!block};
+        body = [];
+        options = new Map(defaults);
+        if (heading) options.set("range", heading[2]);
+        continue;
+      }
+      if (!body.length && !bare) continue;
+      const field = !body.length && /^@([a-z_\u4e00-\u9fff]+)(?:\s*[:：=＝]\s*|\s+|$)(.*)$/i.exec(bare);
+      if (field && !/^(picture|image|音乐|图像)$/i.test(field[1]) &&
+          !/^@(audio|音频|video|视频|图片)\s+\d+\s*[^\s,，;；、\d]/i.test(bare)) {
+        const key = aliases.get(field[1]) || field[1].toLowerCase(), value = field[2].trim();
+        if (["range","pictures","video","sound","passthrough","seed","first","hold","aspect","face_mode","face_blur","face_mask","segment"].includes(key)) {
+          (part ? options : defaults).set(key, value);
+        } else if (!(key === "continue" && off(value)) && !(key === "segment" && /^(whole|off|不分段|整段|关|关闭)$/i.test(value))) {
+          warnings.add("@" + field[1]);
+        }
+      } else if (part && !/^检查点[\s：:]/.test(bare)) body.push(line);
+    }
+    finish();
+    if (!rows.length) {
+      if (/FEIHOU_SHOT/i.test(text)) fail("分隔行格式不正确", "Malformed shot header");
+      for (const paragraph of text.split(/^\s*---+\s*$/m)) {
+        if (paragraph.trim()) rows.push(shot(normalize(paragraph.trim())));
+      }
+    }
+    if (!rows.length || rows.length > 128) fail("请选择 1–128 个分镜", "Use 1–128 shots");
+    return {rows, warnings:[...warnings]};
+  }
+
+  // Work on a snapshot. The global controls, references and draft remain untouched.
+  function plan(row, base, seedOffset=0) {
+    const params = JSON.parse(JSON.stringify(base.params));
+    const p = params, mode = p.mode;
+    const time = row.duration === "" ? null : Number(row.duration);
+    const seed = row.seed === "" ? p.seed : Number(row.seed);
+    if (!Number.isInteger(seed) || seed < -1 || seed > 2147483647)
+      fail("种子超出范围", "Seed must be between -1 and 2147483647");
+    p.seed = row.seed === "" && seed >= 0 ? (seed + seedOffset) % 2147483648 : seed;
+    p.prompt = row.prompt.trim();
+    if (mode === "viggle") {
+      p.swap_draft=p.prompt;
+      p.swap_expand=false;
+    }
+    if (!row.pass && (!p.prompt || p.prompt.length > 8000))
+      fail("每个分镜需要 1–8000 字提示词", "Each shot needs a prompt of 1–8000 characters");
+    const source = mode === "viggle" ? p.source_video : p.refs?.videos?.[0]?.video;
+    if (row.source && source!==row.source)
+      fail("源视频已更换，请恢复原素材或重新拆分","Source video changed. Restore the original or split again.");
+    if (row.start!==null && (!Number.isFinite(row.start) || row.start<0))
+      fail("请填写有效入点","Invalid in point");
+    const cut = row.start !== null && (row.video ?? !!source);
+    if (!source && (row.pass || row.video || /^(source|forced|原声|原声音频)$/.test(row.sound)))
+      fail("先在工作台添加源视频，或在分镜里写 @video off", "Add a source video or use @video off");
+    if (!row.video && row.video !== null && mode === "viggle" && !row.pass)
+      fail("角色替换需要源视频", "Character swap needs a source video");
+    const limit = mode==="viggle" ? (p.swap_engine==="metal"?120:41.29) : 15;
+    const min = mode==="viggle" && p.swap_engine!=="metal" ? 3.75 : .2;
+    if (!row.pass && time !== null && !(time >= min && time <= limit))
+      fail("单镜超出范围，请调整时长或拆段", "Duration out of range. Shorten or split the shot.");
+    if (row.start!==null && time===null)
+      fail("指定时间范围的分镜需要时长", "Timed shots require a duration");
+    if (row.pass && (row.start === null || !time || time <= 0))
+      fail("原片直出需要时间段", "A passthrough shot needs a time range");
+    if (time !== null) {
+      const frames = Math.round(time * 24);
+      p.seconds = time;
+      p.length = frames + (22 - (frames % 17)) % 17;
+      p.duration_mode = "manual";
+      delete p.duration_plan;
+    }
+    if (row.aspect && !row.pass) {
+      const m = /^(\d+)\s*[:：xX×/]\s*(\d+)$/.exec(row.aspect);
+      if (!m || !Number(m[1]) || !Number(m[2]) || mode === "viggle")
+        fail("画幅无效或换人模式不支持指定画幅", "Invalid aspect ratio or unsupported for swap");
+      [p.width,p.height] = calcDims(p.width*p.height/1e6, m[1]+":"+m[2]);
+    }
+    if (mode === "ref2v" && row.video === false) {
+      if (p.refs.videos.some(v=>v.video===p.soundtrack)) delete p.soundtrack;
+      p.refs.videos = [];
+    }
+    if (!row.pass && row.first) {
+      const path=p.refs?.images?.[row.first-1];
+      if (mode!=="ref2v" || !path || /remix|hyperflow/i.test(base.model) || /pika/i.test(p.lora_name))
+        fail("@first 需使用普通 H3 参考生成、对应的参考图与 MPS", "@first requires standard H3 References, the designated picture and MPS");
+      p.guides=[{frame:0,path},...(p.guides||[]).filter(item=>item.frame!==0)];
+    }
+    if (!row.pass && row.pics) {
+      const images = p.refs?.images || p.ref_images || [];
+      if (!["ref2v","viggle"].includes(mode) || row.pics.some(i=>i>images.length))
+        fail("缺少指定的参考图", "Missing requested pictures");
+      const selected = images.filter((_,i)=>row.pics.includes(i+1));
+      if (mode==="viggle" && !selected.length)
+        fail("角色替换至少需要一张参考图", "Character swap requires at least one picture");
+      if (p.prompt_only_images) {
+        const kept=images.map((_,i)=>i+1).filter(n=>row.pics.includes(n));
+        p.prompt_only_images=kept.flatMap((n,i)=>p.prompt_only_images.includes(n)?[i+1]:[]);
+      }
+      if (mode === "ref2v") p.refs.images = selected;
+      else p.ref_images = selected;
+    }
+    if (mode === "ref2v" && !row.pass) {
+      const r = p.refs;
+      if (!r.images.length && !r.videos.length && !r.audios.length)
+        fail("缺少参考素材", "No reference media");
+      const counts = {Picture:r.images.length, Video:r.videos.length, Audio:r.audios.length+r.videos.filter(v=>v.audio).length};
+      for (const mod of p.refmods||[]) {
+        const kind={image:"Picture",video:"Video",audio:"Audio"}[mod.kind];
+        if (kind) counts[kind]++;
+      }
+      for (const tag of p.prompt.matchAll(/<(Picture|Video|Audio)\s+(\d+)>/g)) {
+        if (+tag[2] < 1 || +tag[2] > counts[tag[1]])
+          fail("分镜内的素材编号越界 " + tag[0], "Unknown tag within this shot " + tag[0]);
+      }
+    }
+    if (!row.pass && (row.blur!=null || row.mask || row.window)) {
+      if (mode!=="viggle" || p.swap_engine!=="metal") fail("人脸或窗口指令需要 Metal 角色替换", "Face or window directives require Metal swap");
+      if (row.blur!=null) p.face_blur=row.blur;
+      if (row.mask) [p.face_scale,p.face_rise=0]=row.mask;
+      if (row.window) p.swap_window=row.window;
+    }
+    if (!row.pass && mode === "viggle") {
+      const original=p.swap_start||0;
+      p.swap_start = row.start ?? original;
+      p.swap_end = p.swap_start + (time??p.seconds);
+      if (p.swap_mask==="file" && row.start!==null && /\.(mp4|m4v|mov|webm|mkv|avi)$/i.test(p.mask_file)) {
+        const offset=row.start-original;
+        if (offset<0) fail("蒙版视频起点不能早于换人选区","A video mask starts at the swap trim point");
+        params.segment_mask={start:offset,end:offset+time};
+      }
+      if (p.swap_audio==="part" && row.start!==null && !row.sound) {
+        p.audio_in=Math.max(0,original+Number(p.audio_in)-p.swap_start);
+        p.audio_out=Math.min(time,original+Number(p.audio_out)-p.swap_start);
+        if (p.audio_in>=p.audio_out) p.swap_audio="generate";
+      }
+      const videoCount=1+(p.swap_videos||[]).length+(p.refmods||[]).filter(m=>m.kind==="video").length;
+      if ([...p.prompt.matchAll(/<Video\s+(\d+)>/gi)].some(m=>Number(m[1])<1 || Number(m[1])>videoCount))
+        fail("请检查视频编号","Check video reference numbers");
+      if (!p.ref_images?.length || [...p.prompt.matchAll(/<Picture\s+(\d+)>/gi)]
+          .some(m=>Number(m[1])<1 || Number(m[1])>p.ref_images.length+(p.refmods||[]).filter(r=>r.kind==="image").length))
+        fail("缺少指定的角色参考图","Missing picture for character swap");
+      const chunks=p.swap_engine==="metal"?Math.max(1,Math.ceil((Math.round((time??p.seconds)*24)-5)/((p.swap_window||141)-5))):1;
+      const parts=p.prompt.split("||");
+      if (parts.length>1 && (parts.length!==chunks || parts.some(x=>!x.trim())))
+        fail("请为每个换人窗口填写一段提示词","Use one prompt for each swap window");
+    }
+    if (!row.pass && !base.model) fail("请先选择模型", "Select a model");
+    return {params, model:base.model, source, slice:row.pass || (cut && mode==="ref2v"),
+            range:{start:row.start, end:row.start + time}, pass:row.pass, sound:row.sound};
+  }
+  function exportMd(rows,base={}) {
+    const source=base.source_video || base.refs?.videos?.length;
+    let cursor=0;
+    return rows.map((r,i)=>{
+      const span=Number(r.duration || base.seconds);
+      if (!(span>0)) fail("自动时长请先为每镜填写秒数","Enter a duration for every automatic shot before exporting");
+      const start=r.start??cursor;
+      cursor=+(start+span).toFixed(4);
+      const lines=["===== FEIHOU_SHOT "+(i+1)+" =====","@range "+start+"-"+cursor];
+      if (!(r.video??source)) lines.push("@video off");
+      if (r.pass) lines.push("@passthrough on");
+      if (r.pics) lines.push("@pictures "+(r.pics.join(",") || "none"));
+      if (r.first) lines.push("@first "+r.first);
+      if (r.sound) lines.push("@sound "+r.sound);
+      if (r.seed!=="") lines.push("@seed "+r.seed);
+      if (r.aspect) lines.push("@aspect "+r.aspect);
+      if (r.blur!=null) lines.push("@face_blur "+r.blur);
+      if (r.mask) lines.push("@face_mask "+r.mask.map(v=>Math.round(v*100)).join(","));
+      if (r.window) lines.push("@segment window="+r.window);
+      return [...lines,r.prompt].join("\n");
+    }).join("\n\n");
+  }
+  // Use median throughput from comparable completed clips. Do not guess
+  // during automatic timing or for dimensions determined by a source video.
+  function estimate(rows,base,history,timings) {
+    const p=base.params;
+    const total=rows.reduce((t,r)=>r.pass?t:t+Number(r.duration || p.seconds || NaN),0);
+    if (!(total>0 && p.width>0 && p.height>0 && p.steps>0)) return 0;
+    const rates=[];
+    for (const {name,settings:q} of history) {
+      if (!timings[name] || q.model!==base.model || q.mode!==p.mode || q.sampler_name!==p.sampler_name ||
+          (q.lora_name||"")!==(p.lora_name||"") || !(q.steps*q.seconds*q.width*q.height>0)) continue;
+      rates.push(timings[name]/(q.steps*q.seconds*q.width*q.height));
+    }
+    rates.sort((a,b)=>a-b);
+    if (!rates.length) return 0;
+    const median=(rates[Math.floor(rates.length/2)] + rates[Math.floor((rates.length-1)/2)])/2;
+    return Math.ceil(total*p.width*p.height*p.steps*median/60);
+  }
+  if (typeof document === "undefined") return {parse, shot, plan, exportMd, estimate, segments, splitPrompt, sourceShots};
+
+  const dialog = document.createElement("dialog");
+  dialog.id = "sgBoard";
+  dialog.setAttribute("translate", "no");
+  dialog.setAttribute("aria-labelledby", "sbTitle");
+  document.body.append(dialog);
+  const board = document.createElement("button"), gallery = document.createElement("button");
+  board.type = gallery.type = "button";
+  board.id = "sgBoardOpen"; gallery.id = "sgHistoryOpen";
+  board.className = "inspiration-btn"; gallery.className = "text-btn";
+  $("charCount").before(board);
+  $("histCount").after(gallery);
+  function localize() {
+    board.textContent = tr("分镜与预设","Shots & presets");
+    gallery.textContent = tr("查找与合并","Browse & join");
+  }
+  localize();
+  new MutationObserver(localize).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
+
+  const json = data => ({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+  const post = data => api("/api/storyboard",json(data));
+  const views = {shots:["分镜批量","Storyboard"], presets:["我的预设","Presets"], gallery:["作品管理","Gallery"]};
+  let timings = {}, draft, rows = [], selected = [], tab, stars = new Set(), presets = [], warning = "", query = "", filter = "", starred = false;
+  let folders={}, folder="", checking=false;
+  let merge = true, relay = false, vary = false, batch = null, working = false, result = "";
+  const message = (text,bad=false) => {
+    const status = $("sbNote");
+    if (status) {status.textContent = text; status.classList.toggle("bad", bad);}
+    if (!dialog.open && bad) toast(text,"error");
+  };
+  const safe = fn => async (...args) => {
+    try { await fn(...args); }
+    catch (error) { message(error.message,true); }
+  };
+  const button = (id,zh,en,primary=false) =>
+    '<button type="button" id="'+id+'"'+(primary?' class="sbPrimary"':'')+'>'+tr(zh,en)+'</button>';
+  const check = (id,on,zh,en) =>
+    '<label><input id="'+id+'" type="checkbox" '+(on?'checked':'')+'>'+tr(zh,en)+'</label>';
+  const itemName = p => [p.mode?.toUpperCase(), p.width && p.height ? p.width+" × "+p.height : "",
+    p.seconds && Number(p.seconds).toFixed(2)+"s", p.steps && p.steps+tr(" 步"," steps"), p.sampler_name,
+    p.seed != null ? "Seed " + p.seed : ""].filter(Boolean).join(" · ");
+  const preview = name => {
+    const player = $("resultVideo");
+    player.src = API+"/api/output/"+encodeURIComponent(name);
+    player.style.display="block"; $("emptyState").style.display="none";
+  };
+  function pick(data) {
+    if (!state.models.some(m=>m.name===data.model && m.available) ||
+        data.lora_name && !state.loras.some(l=>l.name===data.lora_name))
+      fail("原来的模型或 LoRA 不可用，请先检查模型路径", "Check the original model and LoRA paths first");
+    if (data.board && (batch || checking)) fail("请等待当前分镜结束","Wait for the active storyboard");
+    if (data.board && !confirm(tr("加载此项目并替换当前分镜和参数？","Load this project and replace the current shots and settings?"))) return;
+    reuseSettings(data);
+    if (data.mode === "ref2v") renderRefs();
+    if (data.duration_mode === "auto" && !data.seconds) {
+      $("duration").value = "auto"; scheduleTiming();
+    }
+    if (data.board) {
+      const copy=JSON.parse(JSON.stringify(data.board));
+      rows=copy.rows.map(r=>({...r,prompt:copy.prompts[r.prompt]}));relay=!!copy.relay;merge=!!copy.merge;vary=!!copy.vary;
+      result="";warning=copy.warning||"";
+      show("shots");
+    } else dialog.close();
+  }
+  function show(view) {
+    cameraStop();
+    tab = view;
+    dialog.innerHTML = '<header><h2 id="sbTitle">'+tr("分镜工作台","Storyboard studio")+'</h2><nav>'+
+      Object.entries(views).map(([k,t])=>'<button data-tab="'+k+'" aria-pressed="'+(k===tab)+'">'+tr(...t)+'</button>').join("")+
+      '</nav>'+button("sbClose","关闭","Close")+'</header><div id="sbTools"></div><div id="sbList"></div>'+
+      '<footer><span id="sbNote" role="status"></span><div id="sbActions"></div></footer>';
+    $("sbClose").onclick = ()=>dialog.close();
+    for (const b of dialog.querySelectorAll("[data-tab]")) b.onclick = ()=>show(b.dataset.tab);
+    if (view === "shots") edit();
+    if (view === "gallery") browse();
+    if (view === "presets") saved();
+  }
+  async function open(view="shots") {
+    if (!rows.length) rows.push(shot(currentPrompt()));
+    show(view);
+    if (!dialog.open) dialog.showModal();
+    const [list,stats,groups] = await Promise.all([post({op:"list"}),post({op:"timings"}),post({op:"folders"})]);
+    folders=groups.folders||{};
+    timings=stats.timings || {};
+    presets=list.presets; stars=new Set(list.stars);
+    if (tab==="gallery") {
+      await loadHistory();
+      if (tab==="gallery") {fillFolders();drawGallery();}
+    } else if (tab==="presets") drawPresets();
+    else if (!batch) updateCount();
+  }
+  board.onclick = safe(()=>open());
+  gallery.onclick = safe(()=>open("gallery"));
+  window.openStoryboard = safe(open);
+  function saved() {
+    $("sbTools").innerHTML = '<input type="text" id="sbTitleField" maxlength="60" placeholder="'+tr("预设名称","Preset name")+'">'+
+      button("sbSave","保存工作台","Save setup")+button("sbSaveBoard","保存分镜项目","Save project",true)+
+      '<p>'+tr("分镜项目会额外保存镜头顺序、选区和逐镜提示词，按原编号引用本机素材。","Projects also save shot order, selection, prompts and local media references.")+'</p>';
+    $("sbSaveBoard").disabled=!!batch;
+    $("sbSaveBoard").onclick = $("sbSave").onclick = safe(async e=>{
+      const saveProject=e.currentTarget.id==="sbSaveBoard";
+      const title = $("sbTitleField").value.trim();
+      if (!title) return message(tr("请输入名称","Enter a name"),true);
+      if (presets.some(p=>p.title===title) && !confirm(tr("替换同名预设？","Replace this preset?"))) return;
+      const {model,params} = videoDraft(saveProject);
+      if (!model) fail("请选择模型","Select a model");
+      if (params.mode==="ref2v" && !params.refs) params.refs={images:[],videos:[],audios:[]};
+      const data={...params,model};
+      if (saveProject) {
+        if (rows.some(r=>r.start!==null && !Number.isFinite(r.start))) fail("请先修正入点","Correct invalid in points first");
+        // Keep repeated long prompts once on disk and on the wire.
+        const prompts=[...new Set(rows.map(r=>r.prompt))];
+        data.board={merge,relay,vary,warning,prompts,rows:rows.map(({prompt,note,...r})=>({...r,prompt:prompts.indexOf(prompt)}))};
+      }
+      const payload={op:"save",title,data};
+      if (new Blob([JSON.stringify(payload)]).size>=120*1024) fail("分镜项目超过 120 KiB，请拆分保存","Project exceeds 120 KiB. Save smaller groups.");
+      presets=(await post(payload)).presets;
+      if (tab==="presets") { $("sbTitleField").value=""; drawPresets(); }
+      message(tr("已保存","Saved"));
+    });
+    drawPresets();
+  }
+  function drawPresets() {
+    const list=$("sbList");
+    list.innerHTML = presets.map(({title,data:p},i) =>
+      '<article><section><b>'+escapeHtml(title)+'</b><small>'+(p.board?p.board.rows.length+tr(" 个分镜 · "," shots · "):"")+escapeHtml(itemName(p))+'</small><small>'+
+      escapeHtml([p.model,p.lora_name].filter(Boolean).join(" · "))+'</small><p>'+escapeHtml(p.prompt)+'</p></section>'+
+      '<button data-use="'+i+'">'+tr("载入","Load")+'</button><button data-remove="'+i+'">'+tr("移除","Remove")+'</button></article>'
+    ).join("") || '<p>'+tr("把常用的生成设置保存在这里。","Save your favorite setups here.")+'</p>';
+    for (const b of list.querySelectorAll("[data-use]")) b.onclick=safe(()=>pick(presets[b.dataset.use].data));
+    for (const b of list.querySelectorAll("[data-remove]")) b.onclick=safe(async()=>{
+      const title=presets[b.dataset.remove].title;
+      if (!confirm(tr("删除预设？素材和作品将保留。","Remove preset? Your media and videos stay intact."))) return;
+      presets=(await post({op:"remove",title})).presets;
+      if (tab==="presets") drawPresets();
+    });
+  }
+
+  function fillFolders(){
+    const sel=$("sbFolder"), list=$("sbGroups");
+    if (!sel || !list) return;
+    sel.replaceChildren(new Option(tr("全部项目","All projects"),""));
+    list.replaceChildren();
+    const names=[...new Set(state.history.map(i=>folders[i.name]).filter(Boolean))].sort();
+    if (!names.includes(folder))folder="";
+    for (const name of names){
+      sel.add(new Option(name,name));list.append(new Option(name,name));
+    }
+    sel.value=folder;
+  }
+  function reviewTrash() {
+    if (batch || working || !selected.length) return;
+    const names=selected.slice();
+    if (names.some(n=>!/^\d{8}-\d{6}-[0-9a-f]{8}\.mp4$/.test(n)))
+      fail("无效作品名称，请刷新作品库","Invalid work name. Refresh the gallery.");
+    const review=document.createElement("dialog");
+    review.id="sbReview";review.translate=false;review.setAttribute("aria-labelledby","sbTrashTitle");
+    review.innerHTML='<h3 id="sbTrashTitle">'+tr("移到废纸篓","Move to Trash")+" · "+names.length+'</h3><p>'+
+      tr("请核对全部已选作品，包括筛选后隐藏的条目。每件作品的整个文件夹（成片、中间文件和参数）都会移到访达废纸篓，可在其中放回。上传素材和模型会保留。",
+         "Review all selected works, including filtered items. Each folder with its video, intermediate files and settings will move to Finder Trash. Use Put Back there to restore. Uploads and models stay in place.")+
+      '</p><ol>'+names.map(n=>'<li>'+escapeHtml(n)+'</li>').join("")+'</ol><footer>'+
+      button("sbKeep","取消","Cancel")+button("sbConfirmTrash","确认移到废纸篓","Move to Trash")+'</footer>';
+    document.body.append(review);
+    review.onclose=()=>review.remove();
+    review.oncancel=e=>{if(working)e.preventDefault();};
+    $("sbKeep").onclick=()=>review.close();
+    $("sbConfirmTrash").onclick=safe(async()=>{
+      if (working || batch) return;
+      working=true;review.inert=true;
+      const moved=new Set(), failures=[];
+      try {
+        for (const name of names) {
+          try {await api("/api/history/trash",json({name}));moved.add(name);}
+          catch(error) {failures.push(name+" · "+error.message);}
+        }
+        selected=selected.filter(n=>!moved.has(n));
+        state.history=state.history.filter(r=>!moved.has(r.name));
+        const player=$("resultVideo");
+        if (player.src && moved.has(player.src.split("/").pop().split(/[?#]/)[0])) {
+          player.pause();player.removeAttribute("src");player.load();player.style.display="none";
+          if (!state.activeJobs.length) $("emptyState").style.display="flex";
+        }
+        await loadHistory();
+      } finally {
+        working=false;review.close();
+        if (tab==="gallery") {fillFolders();drawGallery();}
+      }
+      message(tr("已移到废纸篓 ","Moved to Trash ")+moved.size+" / "+names.length+
+        (failures.length?tr(" · 未移走的作品仍选中 · "," · Failed works remain selected · ")+failures[0]:""),!!failures.length);
+    });
+    review.showModal();$("sbKeep").focus();
+  }
+  function browse() {
+    $("sbTools").innerHTML = '<input type="search" id="sbSearch" placeholder="'+tr("提示词、模型、种子或文件名","Prompt, model, seed or file")+'">'+
+      '<select id="sbType"><option value="">'+tr("全部模式","All modes")+'</option></select>'+
+      '<select id="sbFolder"></select>'+
+      check("sbStarred",starred,"只看收藏","Favorites") + button("sbReset","清除选择","Clear selection")+
+      '<div class="sbLine"><input type="text" id="sbAssignName" list="sbGroups" maxlength="60" placeholder="'+tr("新建或选择作品分组","Create or choose a group")+'"><datalist id="sbGroups"></datalist>'+
+      button("sbAssign","移入分组","Assign selection")+ button("sbUnassign","移出分组","Ungroup")+'</div>';
+    fillFolders();
+    $("sbFolder").onchange=e=>{folder=e.target.value;drawGallery();};
+    $("sbAssign").onclick=$("sbUnassign").onclick=safe(async e=>{
+      if (!selected.length) return;
+      const remove=e.currentTarget.id==="sbUnassign";
+      const title=$("sbAssignName").value.trim();
+      if (!remove && !title) fail("请输入或选择分组名称","Enter a group name");
+      const assigned=remove?"":title;
+      folders=(await post({op:"assign",names:selected.slice(),folder:assigned})).folders;
+      folder=assigned;selected=[];
+      if (tab==="gallery") {fillFolders();drawGallery();}
+    });
+    $("sbSearch").value=query;
+    const modes=[...new Set(state.history.map(r=>r.settings?.mode).filter(Boolean))];
+    for (const mode of modes) $("sbType").add(new Option(mode.toUpperCase(), mode));
+    if (!modes.includes(filter)) filter="";
+    $("sbType").value=filter;
+    $("sbSearch").oninput=e=>{query=e.target.value;drawGallery();};
+    $("sbType").onchange=e=>{filter=e.target.value;drawGallery();};
+    $("sbStarred").onchange=e=>{starred=e.target.checked;drawGallery();};
+    $("sbReset").onclick=()=>{selected=[];drawGallery();};
+    $("sbActions").innerHTML=button("sbTrash","移到废纸篓…","Trash…")+button("sbMerge","按选择顺序合并","Join in selection order",true);
+    $("sbTrash").onclick=safe(reviewTrash);
+    $("sbMerge").onclick=safe(async()=>{
+      if (working || selected.length < 2) return;
+      working=true; $("sbTrash").disabled=$("sbMerge").disabled=true;
+      message(tr("合并中，原片保留…","Joining clips. Originals will be kept…"));
+      try {
+        const {name}=await post({op:"merge",names:selected.slice()});
+        selected=[]; await loadHistory(); preview(name);
+        if (tab==="gallery") drawGallery();
+        message(tr("已合并到作品库","Joined video in gallery")+" · "+name);
+      } finally {
+        working=false;
+        if ($("sbMerge")) $("sbMerge").disabled=selected.length<2;
+        if ($("sbTrash")) $("sbTrash").disabled=!!batch || !selected.length;
+      }
+    });
+    drawGallery();
+  }
+  function drawGallery() {
+    const list=$("sbList"), history=state.history;
+    selected=selected.filter(n=>history.some(r=>r.name===n));
+    const names=history.filter(({name,settings:p})=>
+      (!starred || stars.has(name)) && (!filter || p.mode===filter) && (!folder || folders[name]===folder) &&
+      [name,folders[name],p.prompt,p.model,p.seed,p.lora_name,p.sampler_name].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+    list.innerHTML=names.map(({name,settings:p},i)=>{
+      const selectedAt=selected.indexOf(name);
+      const canReuse=!p.finish_op && p.model && ["t2v","i2v","flf2v","ref2v","viggle"].includes(p.mode);
+      return '<article data-i="'+i+'"><button data-act="pick" aria-label="'+tr("选择","Select")+'" aria-pressed="'+(selectedAt!==-1)+'">'+
+        (selectedAt===-1?"+":selectedAt+1)+'</button><video muted playsinline controls preload="metadata" src="'+escapeHtml(API+"/api/output/"+encodeURIComponent(name))+'#t=0.1"></video>'+
+        '<section><b>'+escapeHtml([folders[name],name].filter(Boolean).join(" · "))+'</b><small>'+escapeHtml(itemName(p))+
+        (timings[name]?tr(" · 渲染 "," · Render ")+timings[name]+"s":"")+'</small><small>'+escapeHtml([p.model,p.lora_name,p.backend].filter(Boolean).join(" · "))+'</small>'+
+        '<p>'+escapeHtml(p.prompt || p.sources?.join(" · ") || "")+'</p></section><aside>'+
+        '<button data-act="star" aria-pressed="'+stars.has(name)+'">'+(stars.has(name)?"★ ":"☆ ")+tr("收藏","Favorite")+'</button>'+
+        '<button data-act="preview">'+tr("预览","View")+'</button>'+
+        (canReuse ? '<button data-act="reuse">'+tr("复用参数","Reuse")+'</button><button data-act="again">'+tr("换种子生成","New seed")+'</button>':"")+
+        '</aside></article>';
+    }).join("") || '<p>'+tr("没有匹配的作品","No matching videos")+'</p>';
+    function count() {
+      $("sbTrash").disabled=working || !!batch || !selected.length;
+      $("sbAssign").disabled=$("sbUnassign").disabled=!selected.length;
+      $("sbMerge").disabled=working || selected.length<2;
+      message(names.length+" / "+history.length+" · "+tr("已选 ","Selected ")+selected.length+" / 128 · "+
+        tr("沿用首条作品画幅与帧率，保留原件","First clip sets size and rate. Originals are kept."));
+    }
+    count();
+    for (const b of list.querySelectorAll("[data-act]")) b.onclick=safe(async()=>{
+      const {name,settings:p}=names[b.closest("article").dataset.i];
+      switch (b.dataset.act) {
+        case "pick":
+          if (selected.includes(name)) selected=selected.filter(v=>v!==name);
+          else if (selected.length<128) selected.push(name);
+          else fail("一次最多合并 128 条","Select up to 128 clips");
+          for (const btn of list.querySelectorAll('[data-act="pick"]')) {
+            const rank=selected.indexOf(names[btn.closest("article").dataset.i].name);
+            btn.textContent=rank===-1?"+":rank+1;
+            btn.setAttribute("aria-pressed",String(rank!==-1));
+          }
+          count(); break;
+        case "star": {
+          const on=!stars.has(name); b.disabled=true;
+          try {
+            await post({op:"star",name,on});
+            if (on) stars.add(name); else stars.delete(name);
+            if (tab==="gallery") drawGallery();
+          } finally {b.disabled=false;}
+          break;
+        }
+        case "preview": preview(name); dialog.close(); break;
+        case "reuse": pick(p); break;
+        case "again": {
+          if (!confirm(tr("按原参数和素材，用随机种子加入队列？","Queue this setup with a random seed?"))) return;
+          const {model,...params}=p;
+          params.seed=-1;
+          if (params.seconds) params.duration_mode="manual";
+          b.disabled=true;
+          try {await submit({model,params});message(tr("已排队","Queued"));}
+          finally {b.disabled=false;}
+          break;
+        }
+      }
+    });
+  }
+  dialog.addEventListener("close",()=>{
+    cameraStop();
+    dialog.querySelectorAll("video").forEach(v=>v.pause());
+  });
+
+  function currentPrompt() {
+    return state.mode==="viggle" ? swapStudio.prompt() : $("prompt").value;
+  }
+  function sourceTools() {
+    const source=state.mode==="viggle"?state.viggle?.source?.path:
+      state.mode==="ref2v"?state.refAssets?.videos?.[0]?.path:null;
+    if (!source) return;
+    const legacy=state.mode==="viggle" && $("swEngine")?.value==="viggle";
+    const from=Number($("swStart")?.value||0), to=Number($("swEnd")?.value||0);
+    const tools=document.createElement("details");
+    tools.id="sbScene";
+    tools.innerHTML='<summary>'+tr("从源视频拆分","Split source video")+'</summary>'+
+      '<div class="sbLine"><label>'+tr("入点 (秒)","In (s)")+'<input type="number" min="0" step="any" id="sbFrom" value="0"></label>'+
+      '<label>'+tr("出点","Out")+'<input type="number" min="0" step="any" id="sbTo" placeholder="'+tr("到片尾","End")+'"></label>'+
+      '<label>'+tr("每段上限","Max (s)")+'<input type="number" id="sbMax" value="15" step=".5" min="'+(legacy?7.5:1)+'" max="'+(state.mode==="viggle"?(legacy?41:120):15)+'"></label>'+
+      '<select id="sbDetect"><option value=".29">'+tr("按镜头 · 标准","Scene cuts")+'</option><option value=".17">'+tr("按镜头 · 灵敏","Sensitive cuts")+
+      '</option><option value=".46">'+tr("按镜头 · 保守","Hard cuts")+'</option><option value="0">'+tr("平均分段","Even split")+'</option></select>'+
+      (state.mode==="viggle"?button("sbTrim","使用换人选区","Swap range"):"")+
+      button("sbFull","全片","Full video")+button("sbGuess","拆成分镜","Create shots",true)+'</div><p>'+
+      tr("时间基准 24 fps。短镜头自动归并，超长镜头均分。采用工作台的提示词和素材，使用 || 或 [Shot 1] 分隔时需与镜头数量一致。仅生成列表，确认后才排队。",
+         "24 fps timeline. Short cuts merge and long takes split evenly. Uses current prompt and media. Separate one prompt per shot with || or [Shot 1]. Review before queueing.")+'</p>';
+    $("sbTools").insertBefore(tools,$("sbTools").querySelector("details"));
+    if ($("sbTrim")) {
+      $("sbTrim").onclick=()=>{$("sbFrom").value=from;$("sbTo").value=to;};
+      $("sbTrim").onclick();
+    }
+    $("sbFull").onclick=()=>{$("sbFrom").value=0;$("sbTo").value="";};
+    const detect=$("sbGuess");
+    detect.onclick=safe(async()=>{
+      const start=+$("sbFrom").value, stop=$("sbTo").value, limit=+$("sbMax").value, threshold=+$("sbDetect").value;
+      if (!$("sbMax").checkValidity() || !limit) fail("请检查每段时长","Check maximum length");
+      const prompt=currentPrompt();
+      detect.disabled=true; message(tr("本机分析镜头中…","Analyzing the video locally…"));
+      try {
+        const response=await post({op:threshold?"detect":"probe",path:source,threshold});
+        if (!tools.isConnected || batch || !dialog.open) return;
+        const end=stop===""?(response.seconds || response.cuts.at(-1)):+stop;
+        if (end>(response.seconds || response.cuts.at(-1))+.045)
+          fail("出点超出视频长度","Out point exceeds video length");
+        const cuts=segments(start,end,response.cuts||[],limit,legacy?90:12);
+        const shots=sourceShots(cuts,prompt,source);
+        if ((rows.length>1 || rows[0]?.prompt && rows[0].prompt!==prompt) &&
+            !confirm(tr("用 "+shots.length+" 镜替换当前分镜？","Replace this storyboard with "+shots.length+" shots?"))) return;
+        result="";warning="";rows=shots;relay=false;merge=true;
+        edit();$("sbList").scrollTop=0;
+      } finally {detect.disabled=false;}
+    });
+  }
+  function showRange(row,source) {
+    const player=$("sbWatch");
+    if (!player || !/^[a-f0-9]{32}\.[a-z0-9]{2,6}$/.test(source)) return;
+    const url=API+"/api/asset/"+encodeURIComponent(source);
+    cameraStop();
+    player.hidden=false;
+    const play=()=>{
+      player.currentTime=row.start;
+      player.ontimeupdate=()=>{if(player.currentTime>=row.start+Number(row.duration))player.pause();};
+      player.play().catch(()=>{});
+    };
+    player.onloadedmetadata=play;
+    player.src=url;
+    player.parentNode.scrollTop=player.offsetTop;
+  }
+  function cameraStop(){
+    const player=$("sbWatch");
+    if (!player || player.hidden) return;
+    player.pause();player.onloadedmetadata=player.ontimeupdate=null;
+    player.removeAttribute("src");player.hidden=true;
+  }
+  function edit() {
+    let summary; draft=null;
+    try {
+      const base=draft=videoDraft(true);
+      summary=[itemName(base.params),base.model].filter(Boolean).join(" · ");
+    } catch(e) { summary=e.message; }
+    $("sbTools").innerHTML='<input hidden type="file" id="sbFile" accept=".md,.markdown,.txt">'+
+      button("sbRead","导入分镜…","Import shots…") + button("sbCopy","复制 MD","Copy MD")+ button("sbAdd","＋ 新分镜","＋ New")+
+      button("sbCapture","＋ 当前提示词","＋ Current prompt")+button("sbParts","拆提示词","Split prompt")+
+      button("sbAll","全选","All")+button("sbInvert","反选","Invert")+
+      '<details><summary>'+tr("格式与用法","Format & tips")+'</summary><p>'+
+      tr("可拖入 MD / TXT。支持时间轴标题、分镜块和用独占一行的 --- 分隔的多段提示词。分镜默认共用当前工作台的模型和素材，时长、种子可逐镜更改。@range 从第一条参考视频截取，@video off 仅用图和独立音频。@pictures 按原顺序选择图片，提示词内从 1 重新编号。@passthrough on 直接截取原片。", "Drop MD / TXT, use timed headings, shot blocks or separate prompts by a line containing ---. Shots share the current model and media. @range trims the first reference video. @video off uses images and standalone audio. @pictures selects images in original order. Tags in each prompt start at 1. @passthrough on copies the source range.")+
+      '</p><pre>===== FEIHOU_SHOT 1 =====\n@range 00:00–00:03\n@pictures 1,2\n@video off\n'+
+      tr("让 @图片1 的人物走进 @图片2 的场景。","Move the actor in @Picture1 into the setting of @Picture2.")+'</pre></details>'+
+      '<p>'+escapeHtml(summary)+'</p><video id="sbWatch" hidden controls playsinline></video>'+
+      '<strong id="sbWarning"></strong>';
+    sourceTools();
+    $("sbWarning").textContent=warning;
+    $("sbActions").innerHTML=check("sbVary",vary,"种子递增","Increment seeds")+
+      (["ref2v","i2v","flf2v"].includes(state.mode) ? check("sbRelay",relay,"接上镜尾帧","Chain last frame") : "") +
+      check("sbJoin",merge,"自动合并","Auto-join")+
+      button("sbSubmit","加入队列","Queue shots",true);
+    $("sbVary").onchange=e=>vary=e.target.checked;
+    if ($("sbRelay")) {
+      $("sbRelay").onchange=e=>relay=e.target.checked;
+      $("sbRelay").parentElement.title=tr("参考模式会把上一镜尾帧追加到最后一张参考图，首帧模式会替换起始图。","Append the previous frame as the last picture in References, or replace the start frame in frame modes.");
+    } else relay=false;
+    $("sbJoin").onchange=e=>merge=e.target.checked;
+    $("sbSubmit").onclick=safe(async()=>{
+      if (batch || checking) return;
+      checking=true;
+      try { await run(); } finally {checking=false;}
+    });
+    $("sbCopy").onclick=safe(async()=>{
+      const chosen=rows.filter(r=>r.checked);
+      if (!chosen.length) fail("请选择分镜","Select shots");
+      const text=exportMd(chosen,draft?.params);
+      try { await navigator.clipboard.writeText(text); }
+      catch {
+        const field=document.createElement("textarea");
+        field.rows=4;field.value=text;field.readOnly=true;
+        $("sbTools").append(field);field.select();
+        if (!document.execCommand("copy")) return message(tr("请按 ⌘C 复制","Press ⌘C to copy"));
+        field.remove();
+      }
+      message(tr("已复制分镜 MD","Shot list copied"));
+    });
+    $("sbRead").onclick=()=>$("sbFile").click();
+    $("sbFile").onchange=safe(async e=>{
+      const file=e.target.files[0];
+      e.target.value="";
+      if (file) await readFile(file);
+    });
+    $("sbAdd").onclick=()=>append(shot());
+    $("sbParts").onclick=safe(()=>{
+      const parts=splitPrompt(currentPrompt());
+      if (parts.length<2 || parts.length>128 || parts.some(s=>!s))
+        fail("用 || 或 [Shot 1] 和 [Shot 2] 分隔工作台提示词","Separate workbench prompts with || or [Shot 1] and [Shot 2]");
+      if (!confirm(tr("按提示词拆成 "+parts.length+" 镜，替换当前列表？","Replace the list with "+parts.length+" prompts?"))) return;
+      rows=parts.map(shot);warning="";result="";edit();
+    });
+    $("sbCapture").onclick=()=>append(shot(currentPrompt()));
+    $("sbAll").onclick=()=>{rows.forEach(r=>r.checked=true);drawRows();};
+    $("sbInvert").onclick=()=>{rows.forEach(r=>r.checked=!r.checked);drawRows();};
+    drawRows();
+  }
+  function append(row) {
+    if (rows.length>=128) return message(tr("分镜数量已达上限","Shot limit reached"),true);
+    rows.push(row); drawRows(); $("sbList").lastElementChild.querySelector("textarea").focus();
+  }
+  async function readFile(file) {
+    if (!/\.(md|markdown|txt)$/i.test(file.name) || file.size>1024*1024)
+      fail("请选择不超过 1 MiB 的 MD 或 TXT","Choose a .md or .txt up to 1 MiB");
+    const data=parse(await file.text());
+    if (batch || tab!=="shots" || !dialog.open) return;
+    if ((rows.length>1 || rows[0]?.prompt.trim()) && !confirm(tr("替换当前分镜列表？工作台草稿会保留。","Replace the shot list? Your workbench draft will be kept."))) return;
+    rows=data.rows;result="";
+    warning=data.warnings.length?tr("将忽略未支持的指令 · ","Unsupported directives ignored · ")+data.warnings.join(", "):"";
+    edit(); $("sbList").scrollTop=0;
+  }
+  dialog.ondragover=e=>e.preventDefault();
+  dialog.ondrop=safe(async e=>{
+    e.preventDefault();
+    if (tab==="shots" && !batch && e.dataTransfer.files.length) await readFile(e.dataTransfer.files[0]);
+  });
+  function updateCount() {
+    const picked=rows.filter(r=>r.checked);
+    const total=picked.every(r=>Number(r.duration)>0) ? " · "+(+picked.reduce((n,r)=>n+Number(r.duration),0).toFixed(2))+"s" : "";
+    const eta=draft && estimate(picked,draft,state.history,timings);
+    message(tr("已选 ","Selected ")+picked.length+" / "+rows.length+total+
+      (eta?tr(" · 按历史估算约 "+eta+" 分钟"," · Est. "+eta+" min based on history"):"")+
+      (result?" · "+result:" · "+tr("留空沿用工作台设置","Leave fields blank to inherit current settings")));
+    $("sbSubmit").disabled=!picked.length || !!batch;
+  }
+  function drawRows() {
+    const list=$("sbList");
+    const source=draft?.params.source_video || draft?.params.refs?.videos?.[0]?.video;
+    list.innerHTML=rows.map((r,i)=>{
+      const info=[r.title || tr("分镜 ","Shot ")+(i+1),r.start!==null?tr("起点 ","Start ")+r.start+"s":"",
+        r.pass?tr("原片直出","Source excerpt"):r.video===false?tr("无视频","No video"):"",
+        r.pics?tr("参考图 ","Pictures ")+r.pics.join(","):"",r.first?tr("首帧图 ","First picture ")+r.first+" · MPS":"",r.sound||""].filter(Boolean).join(" · ");
+      return '<article class="sbShot"><section><div class="sbLine">'+check("sbCheck"+i,r.checked,escapeHtml(info),escapeHtml(info))+
+        '<span class="sbStage"></span></div>'+
+        (source && r.start!==null && (r.pass || r.video!==false)?
+        '<div class="sbLine"><label>'+tr("入点","In")+'<input class="sbIn" type="number" step="any" min="0"></label>'+
+        check("sbPass"+i,r.pass,"原片直出","Use original")+button("sbWatch"+i,"预览原片","View source")+'</div>':"")+
+        '<textarea rows="3" maxlength="8000" placeholder="'+tr("描述这一镜的动作和画面…","Describe the action in this shot…")+'"></textarea></section>'+
+        '<aside><label>'+tr("时长 (秒)","Seconds")+'<input type="number" step="any" min=".2" max="'+(r.pass?600:15)+'" class="sbDuration"></label>'+
+        '<label>'+tr("种子","Seed")+'<input type="number" min="-1" max="2147483647" class="sbSeed"></label>'+
+        '<div class="sbLine"><button data-up title="'+tr("上移","Move up")+'">↑</button><button data-copy title="'+tr("复制分镜","Duplicate")+'">＋</button><button data-down title="'+tr("下移","Move down")+'">↓</button>'+
+        '<button data-drop title="'+tr("移除分镜","Remove shot")+'">×</button></div></aside></article>';
+    }).join("");
+    Array.from(list.children).forEach((article,i)=>{
+      const r=rows[i], field=q=>article.querySelector(q);
+      if (state.mode==="viggle" && !r.pass) field(".sbDuration").max=120;
+      field(".sbStage").textContent=r.note || "";
+      const start=field(".sbIn");
+      if (start) {
+        start.value=r.start;
+        start.oninput=()=>{r.start=start.value===""?NaN:Number(start.value);};
+        $("sbPass"+i).onchange=e=>{r.pass=e.target.checked;drawRows();};
+        $("sbWatch"+i).onclick=()=>{if (Number.isFinite(r.start)) showRange(r,r.source||source);};
+      }
+      const area=field("textarea");
+      area.value=r.prompt; area.disabled=r.pass;
+      area.oninput=e=>r.prompt=e.target.value;
+      field("input[type=checkbox]").onchange=e=>{r.checked=e.target.checked; updateCount();};
+      for (const [key,cls] of [["duration",".sbDuration"],["seed",".sbSeed"]]) {
+        const input=field(cls);input.value=r[key];input.placeholder=tr("跟随工作台","Use current");
+        input.oninput=e=>{r[key]=e.target.value;updateCount();};
+      }
+      const move=delta=>{rows.splice(i,1); rows.splice(i+delta,0,r); drawRows();};
+      field("[data-up]").disabled=!i;
+      field("[data-down]").disabled=i===rows.length-1;
+      field("[data-up]").onclick=()=>move(-1); field("[data-down]").onclick=()=>move(1);
+      field("[data-drop]").onclick=()=>{rows.splice(i,1); if (!rows.length) rows.push(shot());drawRows();};
+      field("[data-copy]").disabled=rows.length>=128;
+      field("[data-copy]").onclick=()=>{rows.splice(i+1,0,{...r,title:"",note:""});drawRows();};
+    });
+    $("sbList").inert=$("sbTools").inert=!!batch;
+    if (batch) {
+      $("sbActions").innerHTML=button("sbPause","停止后续分镜","Stop after current shot");
+      $("sbPause").onclick=()=>{batch.stop=true; $("sbPause").disabled=true;message(tr("本镜结束后停止","Stopping after current shot"));};
+      $("sbPause").disabled=batch.stop;
+      message(tr("按顺序生成，请保持工作台开启。","Rendering in order. Keep the app open."));
+    } else updateCount();
+  }
+  async function submit(body) {
+    if (!state.serviceReady) fail("本机服务未就绪","Local renderer is offline");
+    const response=await videoCloud.submit(body);
+    if (!response.job_id) throw Error(response.error || tr("提交失败","Submit failed"));
+    state.currentJob=response.job_id;
+    state.activeJobs.push(response.job_id);
+    addGenPlaceholder(response.job_id,body.params.prompt);
+    startJobPolling(); syncGenerateButton();
+    return response.job_id;
+  }
+  async function completed(id, progress) {
+    for (;;) {
+      const poll=await api("/api/job/"+id);
+      if (poll.status==="done") {
+        if (state.activeJobs.includes(id)) {forgetVideoJob(id);syncGenerateButton();}
+        return id+".mp4";
+      }
+      if (!["running","queued"].includes(poll.status)) throw Error(poll.error || poll.status);
+      progress(poll.status==="queued"?tr("排队中","Queued"):(poll.note || "")+" "+(poll.progress||0)+"%");
+      await new Promise(resolve=>setTimeout(resolve,2000));
+    }
+  }
+  async function prepare(plan, previous) {
+    const {model,params:p,source,range}=plan;
+    if (plan.pass) return (await post({op:"excerpt",path:source,...range})).name;
+    if (plan.slice) {
+      const v=p.refs.videos[0];
+      v.video=(await post({op:"slice",path:source,...range})).path;
+      if (p.soundtrack===source) p.soundtrack=v.video;
+      if (v.audio) v.audio=(await post({op:"slice",path:v.audio,...range})).path;
+    }
+    if (p.segment_mask) {
+      p.mask_file=(await post({op:"slice",path:p.mask_file,...p.segment_mask})).path;
+      delete p.segment_mask;
+    }
+    if (plan.sound) {
+      const sourceAudio=/^(source|forced|原声|原声音频)$/.test(plan.sound);
+      if (p.mode==="viggle") p.swap_audio=sourceAudio?"source":"generate";
+      else {
+        p.mute=false;
+        if (sourceAudio) {
+          p.soundtrack=p.refs?.videos?.[0]?.video;
+          if (!p.soundtrack || !(await post({op:"probe",path:p.soundtrack})).audio)
+            fail("原片没有可用的声音","Source has no audio");
+        } else delete p.soundtrack;
+      }
+    }
+    if (previous) {
+      const asset=await api("/api/last-frame",json({name:previous}));
+      if (p.mode==="ref2v") {
+        p.refs.images.push(asset.path);
+        const tag="<Picture "+p.refs.images.length+">";
+        p.prompt=tr("承接 "+tag+" 画面，以它作为起始构图。","Begin with the composition in "+tag+". ")+p.prompt;
+      } else p.image_path=asset.path;
+    }
+    if (batch.stop) return null;
+    return completed(await submit({model,params:p}),batch.progress);
+  }
+  async function run() {
+    if (batch) return;
+    const chosen=rows.filter(r=>r.checked);
+    if (!chosen.length) return;
+    const base=videoDraft(true);
+    if (merge && chosen.reduce((n,r)=>n+Math.round(Number(r.duration||base.params.seconds||0)*24),0)>14400)
+      fail("自动合并最长 600 秒","Auto-join supports up to 600 seconds");
+    const jobs=chosen.map((r,i)=>{
+      try {
+        const job=plan(r,base,vary?i:0);
+        if (relay && i && job.params.refs?.images.length>=9 && !job.pass)
+          fail("接上镜尾帧需要留一个参考图位置","Reserve an image slot for the previous frame");
+        return job;
+      } catch(e) {throw Error("#"+(rows.indexOf(r)+1)+" · "+e.message);}
+    });
+    const ranges=jobs.filter(j=>j.source && (j.slice || j.params.mode==="viggle"));
+    if (ranges.length) {
+      const view=$("sbTools"),shots=$("sbList");
+      view.inert=shots.inert=true;
+      let seconds;
+      try {({seconds}=await post({op:"probe",path:ranges[0].source}));}
+      finally {view.inert=shots.inert=false;}
+      if (!view.isConnected) return;
+      if (ranges.some(j=>(j.slice?j.range.end:j.params.swap_end)>seconds+.045))
+        fail("分镜超出原片时长，请调整起止时间","A shot extends beyond the source. Check in/out times.");
+      if (!dialog.open || tab!=="shots") return;
+    }
+    if (!confirm(tr("将依次处理 "+chosen.length+" 个分镜。请保持工作台开启。遇到失败或取消将停止后续分镜。","Process "+chosen.length+" shots in order? Keep the app open. Cancellation or failure stops the remaining shots."))) return;
+    cameraStop();
+    const outputs=[];
+    batch={stop:false};
+    result="";
+    rows.forEach(r=>r.note=r.checked?tr("待处理","Pending"):"");
+    drawRows();
+    let error;
+    try {
+      for (const [i,entry] of jobs.entries()) {
+        if (batch.stop) break;
+        const row=chosen[i];
+        batch.progress=note=>{
+          row.note=note;
+          if (tab==="shots") $("sbList").children[rows.indexOf(row)].querySelector(".sbStage").textContent=note;
+        };
+        batch.progress(tr("准备中","Preparing"));
+        const name=await prepare(entry,relay && outputs.at(-1));
+        if (!name) break;
+        outputs.push(name);
+        row.checked=false;
+        batch.progress(tr("完成","Done"));
+      }
+      if (merge && outputs.length>1 && !batch.stop) {
+        if (tab==="shots") message(tr("合并中…","Joining clips…"));
+        const joined=await post({op:"merge",names:outputs});
+        preview(joined.name);
+      } else if (outputs.length) preview(outputs.at(-1));
+      result=tr("完成 ","Completed ")+outputs.length+" / "+jobs.length;
+    } catch(e) {error=e;}
+    finally {
+      batch=null;
+      if (tab==="shots") edit();
+      await loadHistory();
+      if (tab==="gallery") {fillFolders();drawGallery();}
+    }
+    if (error) {
+      result=error.message;
+      if (tab==="shots" && dialog.open) message(result,true); else toast(result,"error");
+    } else toast(result,"success");
+  }
+  return {parse, shot, plan};
+})();

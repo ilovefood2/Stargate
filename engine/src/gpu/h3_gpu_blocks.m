@@ -521,7 +521,7 @@ int h3_gpu_qkv_rope_f32(h3_gpu *opaque, h3_gpu_tensor *query,
         !h3_gpu_require_elements(gpu, key, count, @"key") ||
         !h3_gpu_require_elements(gpu, value, count, @"value") ||
         rope_half * 2 > head_dim) return 0;
-    qkv_args args = {sequence, heads, head_dim, rope_half, 0, epsilon};
+    qkv_args args = {sequence, heads, head_dim, rope_half, 0, epsilon, 0};
     return h3_gpu_dispatch_3d(gpu, @"h3_qkv_rope_f32",
         MTLSizeMake(head_dim, heads, sequence),
         ^(id<MTLComputeCommandEncoder> encoder) {
@@ -670,7 +670,7 @@ int h3_gpu_video_qkv_rope_f32(h3_gpu *opaque, h3_gpu_tensor *query,
         TENSOR(key).dtype != H3_GPU_F32 ||
         !h3_gpu_require_elements(gpu, value, count, @"video value") ||
         TENSOR(value).dtype != H3_GPU_F32 || rope_half * 2 > head_dim) return 0;
-    qkv_args args = {sequence, heads, head_dim, rope_half, 0, epsilon};
+    qkv_args args = {sequence, heads, head_dim, rope_half, 0, epsilon, 0};
     return h3_gpu_dispatch_3d(gpu, @"h3_video_qkv_rope_f32",
         MTLSizeMake(head_dim, heads, sequence),
         ^(id<MTLComputeCommandEncoder> encoder) {
@@ -794,7 +794,7 @@ int h3_gpu_vision_qkv_rope_bf16(
         !h3_gpu_require_bf16(gpu, key, count, @"vision key") ||
         !h3_gpu_require_bf16(gpu, value, count, @"vision value") ||
         rope_half * 2 != head_dim) return 0;
-    qkv_args args = {sequence, heads, head_dim, rope_half, 0, 0.0f};
+    qkv_args args = {sequence, heads, head_dim, rope_half, 0, 0.0f, 0};
     return h3_gpu_dispatch_3d(gpu, @"h3_vision_qkv_rope_bf16",
         MTLSizeMake(head_dim, heads, sequence),
         ^(id<MTLComputeCommandEncoder> encoder) {
@@ -1139,7 +1139,8 @@ static int h3_gpu_qkv_rope_bf16_layout(h3_gpu *opaque, h3_gpu_tensor *query,
                                        const h3_gpu_tensor *rope_sin,
                                        uint32_t sequence, uint32_t heads,
                                        uint32_t head_dim, uint32_t rope_half,
-                                       uint32_t grouped, float epsilon) {
+                                       uint32_t grouped, float epsilon,
+                                       int prefer_head_major) {
     H3GPU *gpu = GPU(opaque);
     size_t inner = (size_t)heads * head_dim;
     size_t count = (size_t)sequence * inner;
@@ -1153,10 +1154,14 @@ static int h3_gpu_qkv_rope_bf16_layout(h3_gpu *opaque, h3_gpu_tensor *query,
         !h3_gpu_require_bf16(gpu, key, count, @"key") ||
         !h3_gpu_require_bf16(gpu, value, count, @"value") ||
         rope_half * 2 > head_dim) return 0;
-    qkv_args args = {sequence, heads, head_dim, rope_half, grouped, epsilon};
+    qkv_args args = {sequence, heads, head_dim, rope_half, grouped, epsilon, 0};
     if (head_dim == 128 && !(heads % 4) &&
         !h3_option("H3_DISABLE_COOP_QKV")) {
         if (!h3_gpu_require_command(gpu)) return 0;
+        args.head_major = prefer_head_major && gpu.tensorOpsEnabled &&
+                          h3_gpu_sdpa_effective_mode(opaque) == H3_GPU_SDPA_FULL &&
+                          !h3_option("H3_DISABLE_CACHED_QKV") &&
+                          !h3_option("H3_DISABLE_HEAD_MAJOR_SDPA");
         NSString *pipeline_name = h3_option("H3_DISABLE_CACHED_QKV") ?
             @"h3_qkv_rope_bf16_coop_uncached" :
             @"h3_qkv_rope_bf16_coop";
@@ -1187,6 +1192,7 @@ static int h3_gpu_qkv_rope_bf16_layout(h3_gpu *opaque, h3_gpu_tensor *query,
         h3_gpu_stats stats = gpu.stats;
         stats.direct_dispatches++;
         gpu.stats = stats;
+        gpu.headMajorSDPAInputs = args.head_major != 0;
         return 1;
     }
     return h3_gpu_dispatch_3d(gpu, @"h3_qkv_rope_bf16",
@@ -1204,6 +1210,60 @@ static int h3_gpu_qkv_rope_bf16_layout(h3_gpu *opaque, h3_gpu_tensor *query,
         });
 }
 
+/* Small deterministic probe before enabling the optional long-sequence
+ * layout. Verify both the RoPE stores (undoing the permutation) and the
+ * actual MPSGraph consumer. No model data or global settings are changed. */
+int h3_gpu_verify_head_major(h3_gpu *opaque) {
+    H3GPU *gpu = GPU(opaque);
+    if (!gpu.tensorOpsEnabled || h3_gpu_command_open(opaque) ||
+        h3_gpu_sdpa_effective_mode(opaque) != H3_GPU_SDPA_FULL ||
+        h3_option("H3_DISABLE_COOP_QKV") || h3_option("H3_DISABLE_CACHED_QKV") ||
+        h3_option("H3_DISABLE_HEAD_MAJOR_SDPA")) return 0;
+    enum { rows = 17, heads = 8, dim = 128, half = 48, n = rows * heads * dim };
+    uint16_t *ref = malloc(5 * n * sizeof(*ref));
+    if (!ref) return 0;
+    uint16_t *scratch = ref + 4 * n;
+    for (unsigned i = 0; i < 3 * n; ++i)
+        ref[i] = (uint16_t)(0x3e00 + (i * 37u + i / 7u) % 512 + ((i % 3u == 0) ? 0x8000u : 0));
+    h3_gpu_tensor *input = h3_gpu_tensor_from_bf16(opaque, ref, 3 * n);
+    h3_gpu_tensor *norm = h3_gpu_tensor_from_bf16(opaque, ref, dim);
+    h3_gpu_tensor *cosine = h3_gpu_tensor_from_bf16(opaque, ref + dim, rows * half);
+    h3_gpu_tensor *sine = h3_gpu_tensor_from_bf16(opaque, ref + 2 * dim, rows * half);
+    h3_gpu_tensor *out[4] = {0};
+    int ok = input && norm && cosine && sine;
+    for (unsigned i = 0; ok && i < 4; ++i) {
+        out[i] = h3_gpu_tensor_new_bf16(opaque, n);
+        ok = out[i] != NULL;
+    }
+    for (int mode = 0; ok && mode < 2; ++mode) {
+        if (!h3_gpu_begin(opaque)) { ok = 0; break; }
+        ok = h3_gpu_qkv_rope_bf16_layout(opaque, out[0], out[1], out[2],
+                 input, norm, norm, cosine, sine, rows, heads, dim, half,
+                 1, 1e-5f, mode) && h3_gpu_head_major_sdpa_inputs(opaque) == mode &&
+             h3_gpu_sdpa_bf16(opaque, out[3], out[0], out[1], out[2],
+                              rows, heads, dim, 1.0f / sqrtf((float)dim));
+        if (!h3_gpu_submit(opaque)) ok = 0;
+        gpu.headMajorSDPAInputs = NO;
+        for (unsigned i = 0; ok && i < 4; ++i) {
+            uint16_t *baseline = ref + i * n;
+            ok = h3_gpu_tensor_read_bf16(out[i], mode ? scratch : baseline, n);
+            if (!mode || !ok) continue;
+            if (i == 3) ok = !memcmp(baseline, scratch, n * sizeof(*ref));
+            else for (unsigned r = 0; ok && r < rows; ++r)
+                for (unsigned h = 0; ok && h < heads; ++h)
+                    ok = !memcmp(baseline + (r * heads + h) * dim,
+                                 scratch + (h * rows + r) * dim, dim * sizeof(*ref));
+        }
+    }
+    for (unsigned i = 0; i < 4; ++i) h3_gpu_tensor_free(out[i]);
+    h3_gpu_tensor_free(sine);
+    h3_gpu_tensor_free(cosine);
+    h3_gpu_tensor_free(norm);
+    h3_gpu_tensor_free(input);
+    free(ref);
+    return ok;
+}
+
 int h3_gpu_qkv_rope_bf16(h3_gpu *opaque, h3_gpu_tensor *query,
                          h3_gpu_tensor *key, h3_gpu_tensor *value,
                          const h3_gpu_tensor *qkv,
@@ -1215,7 +1275,7 @@ int h3_gpu_qkv_rope_bf16(h3_gpu *opaque, h3_gpu_tensor *query,
                          uint32_t rope_half, float epsilon) {
     return h3_gpu_qkv_rope_bf16_layout(
         opaque, query, key, value, qkv, q_norm, k_norm, rope_cos, rope_sin,
-        sequence, heads, head_dim, rope_half, 0, epsilon);
+        sequence, heads, head_dim, rope_half, 0, epsilon, 0);
 }
 
 int h3_gpu_grouped_qkv_rope_bf16(h3_gpu *opaque, h3_gpu_tensor *query,
@@ -1230,7 +1290,7 @@ int h3_gpu_grouped_qkv_rope_bf16(h3_gpu *opaque, h3_gpu_tensor *query,
                                  float epsilon) {
     return h3_gpu_qkv_rope_bf16_layout(
         opaque, query, key, value, qkv, q_norm, k_norm, rope_cos, rope_sin,
-        sequence, heads, head_dim, rope_half, 1, epsilon);
+        sequence, heads, head_dim, rope_half, 1, epsilon, 0);
 }
 
 int h3_gpu_grouped_qkv_linear_rope_bf16(
@@ -1247,7 +1307,8 @@ int h3_gpu_grouped_qkv_linear_rope_bf16(
                                  const h3_gpu_tensor *rope_sin,
                                  uint32_t rows, uint32_t input_dim,
                                  uint32_t heads, uint32_t head_dim,
-                                 uint32_t rope_half, float epsilon) {
+                                 uint32_t rope_half, float epsilon,
+                                 int prefer_head_major) {
     H3GPU *gpu = GPU(opaque);
     gpu.headMajorSDPAInputs = NO;
     uint32_t inner = heads * head_dim;
@@ -1261,9 +1322,10 @@ int h3_gpu_grouped_qkv_linear_rope_bf16(
     if (!candidate) {
         return h3_gpu_linear_bf16(opaque, qkv, input, weight, NULL, rows,
                                   input_dim, inner * 3) &&
-            h3_gpu_grouped_qkv_rope_bf16(
+            h3_gpu_qkv_rope_bf16_layout(
                 opaque, query, key, value, qkv, q_norm, k_norm, rope_cos,
-                rope_sin, rows, heads, head_dim, rope_half, epsilon);
+                rope_sin, rows, heads, head_dim, rope_half, 1, epsilon,
+                prefer_head_major);
     }
     size_t projected = (size_t)rows * inner;
     size_t rope_count = (size_t)rows * rope_half;
@@ -1543,7 +1605,7 @@ int h3_gpu_qk_rope_split_bf16(h3_gpu *opaque, h3_gpu_tensor *query,
         !h3_gpu_require_command(gpu)) return 0;
     /* The outputs are the ordinary row-major attention inputs. */
     gpu.headMajorSDPAInputs = NO;
-    qkv_args args = {sequence, heads, head_dim, rope_half, 0, epsilon};
+    qkv_args args = {sequence, heads, head_dim, rope_half, 0, epsilon, 0};
     id<MTLComputePipelineState> pipeline = h3_gpu_pipeline(
         gpu, @"h3_qk_rope_split_bf16_coop");
     if (!pipeline || pipeline.maxTotalThreadsPerThreadgroup < head_dim) {

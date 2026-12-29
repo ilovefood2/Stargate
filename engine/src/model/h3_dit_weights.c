@@ -807,7 +807,7 @@ int h3_dit_allocate_attention_slot(h3_dit *dit, h3_dit_attention_slot *slot,
     slot->out_scales = h3_gpu_tensor_new_f32(dit->gpu, HIDDEN);
     int ok = slot->qkv_int8 && slot->qkv_scales && slot->out_int8 &&
              slot->out_scales;
-    if (ok && dit->mlp_stream) {
+    if (ok && (dit->mlp_stream || dit->stream.int8)) {
         slot->fc1_int8 = h3_gpu_tensor_new_i8(dit->gpu, (size_t)FFN * 2 * HIDDEN);
         slot->fc1_scales = h3_gpu_tensor_new_f32(dit->gpu, FFN * 2);
         slot->fc2_int8 = h3_gpu_tensor_new_i8(dit->gpu, (size_t)HIDDEN * FFN);

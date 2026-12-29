@@ -941,8 +941,11 @@ kernel void h3_qkv_rope_bf16_coop(
             q0 = q0 * c + q1 * s;
             k0 = k0 * c + k1 * s;
         }
-        uint output_index =
-            (row * args.heads + head) * args.head_dim + dimension;
+        // The long-sequence DiT can write the native SDPA layout here,
+        // folding three feed transposes into the existing RoPE stores.
+        uint position = args.head_major ? head * args.sequence + row
+                                        : row * args.heads + head;
+        uint output_index = position * args.head_dim + dimension;
         query[output_index] = h3_f32_to_bf16(q0);
         key[output_index] = h3_f32_to_bf16(k0);
         value[output_index] = qkv[v_base + dimension];

@@ -83,7 +83,7 @@ def source_seconds(params,media):
     refs=params.get("refs",{})
     require(isinstance(refs,dict),"参考素材格式错误")
     videos,audios=refs.get("videos",[]),refs.get("audios",[])
-    require(isinstance(videos,list) and isinstance(audios,list) and len(videos)<=3 and
+    require(isinstance(videos,list) and isinstance(audios,list) and len(videos)<=4 and
             len(audios)<=3 and all(isinstance(item,dict) for item in videos),"参考素材数量或格式不符")
     sources=[item.get("video") for item in videos]+[item["audio"] for item in videos if item.get("audio")]+audios
     lengths=[]

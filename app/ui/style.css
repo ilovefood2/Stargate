@@ -335,7 +335,7 @@ body {
 /* Segmented */
 .segmented {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 5px;
   background: var(--bg-2);
   padding: 4px;
@@ -1723,40 +1723,6 @@ body.simple .sec-num {
   color: var(--dim);
 }
 
-/* ---------- 运行日志控制台（专家模式） ---------- */
-.log-console {
-  margin-top: 10px;
-  height: 220px;
-  overflow-y: auto;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 12px;
-  font-family: Consolas, "Courier New", monospace;
-  font-size: 11px;
-  line-height: 1.5;
-  color: #9fd3a8;
-  white-space: pre-wrap;
-  word-break: break-all;
-  cursor: text;
-}
-.log-console::-webkit-scrollbar {
-  width: 8px;
-}
-.log-console::-webkit-scrollbar-thumb {
-  background: #202636;
-  border-radius: 4px;
-}
-#logSection .section-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-#logSection .text-btn {
-  font-size: 11px;
-  padding: 2px 8px;
-}
-
 .topbar {
   gap: 8px;
 }
@@ -2143,12 +2109,12 @@ body.simple .sec-num {
   color: #99a6c5;
   font-size: 12px;
 }
-#imageStudio header #imageTaskLog {
+#imageStudio header #imClose {
   margin-left: auto;
 }
 #imageStudio .im-body {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: clamp(340px, 36%, 404px) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -2163,7 +2129,134 @@ body.simple .sec-num {
 #imageStudio .im-controls {
   background: var(--panel);
   border-right: 1px solid var(--border);
+  gap: 0;
+  padding: 0;
+  min-width: 0;
+}
+#imageStudio .im-scroll {
+  min-height: 0;
   overflow-y: auto;
+  flex: 1;
+  padding: 16px 20px;
+  scrollbar-gutter: stable;
+}
+#imageStudio .im-scroll > * + * {
+  margin-top: 15px;
+}
+#imageStudio .im-footer {
+  display: grid;
+  gap: 8px;
+  padding: 10px 20px 16px;
+  border-top: 1px solid var(--border);
+}
+#imageStudio .im-field,
+#imageStudio .im-pair label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+#imageStudio .im-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+#imageStudio .im-pair label {
+  gap: 5px;
+}
+#imageStudio .im-help {
+  font-size: 11px;
+  line-height: 1.55;
+  color: #a3aec7;
+}
+#imageStudio .im-controls button:not(#imRun, #imStop) {
+  padding: 6px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#imageStudio summary {
+  cursor: pointer;
+}
+#imageStudio .im-model {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#imageStudio .im-modes {
+  display: flex;
+  margin: 12px 0 7px;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 10px;
+  background: #0d101a;
+}
+#imageStudio .im-modes label {
+  flex: 1;
+  position: relative;
+  cursor: pointer;
+}
+#imageStudio .im-modes input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  opacity: 0;
+}
+#imageStudio .im-modes span {
+  display: block;
+  text-align: center;
+  padding: 7px 0;
+  color: #b5bfd5;
+  border-radius: 7px;
+}
+#imageStudio .im-modes input:checked + span {
+  background: #383367;
+  color: #e3dfff;
+  box-shadow: inset 0 0 0 1px #7368dd;
+}
+#imageStudio .im-modes input:focus-visible + span {
+  outline: 2px solid #ada5ff;
+}
+#imageStudio .im-command {
+  font-size: 11px;
+  color: #aca4ff;
+}
+#imageStudio .im-command code {
+  font-family: ui-monospace, monospace;
+  color: #bac3d9;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#imageStudio .im-details {
+  border-top: 1px solid var(--border-light);
+  padding-top: 12px;
+}
+#imageStudio .im-details summary {
+  font-weight: 600;
+}
+#imageStudio .im-details summary span {
+  float: right;
+  font-weight: normal;
+}
+#imageStudio .im-details .im-field {
+  gap: 10px;
+}
+#imageStudio .im-details > .im-field {
+  margin-top: 14px;
+}
+#imageStudio .im-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+#imageStudio .im-check input {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  accent-color: var(--accent);
+}
+#imageStudio .im-check:has(:disabled),
+#imageStudio select:disabled {
+  opacity: 0.65;
 }
 #imageStudio .im-controls .im-row {
   justify-content: space-between;
@@ -2182,26 +2275,70 @@ body.simple .sec-num {
   line-height: 1.45;
   user-select: text;
   -webkit-user-select: text;
-  margin-top: -8px;
+  margin-top: 6px;
 }
 #imageStudio textarea {
   resize: vertical;
-  min-height: 100px;
-  flex: 1;
+  min-height: 84px;
+  width: 100%;
   background: #0e111b;
-  line-height: 1.62;
-  padding: 11px;
-  margin-top: -5px;
+  line-height: 1.5;
+  padding: 9px 11px;
+}
+#imageStudio #imNegative {
+  min-height: 62px;
 }
 #imageStudio input {
   width: 100px;
 }
-#imageStudio #imSteps {
-  width: 64px;
+#imageStudio .im-pair input,
+#imageStudio .im-pair select,
+#imageStudio #imMask {
+  width: 100%;
 }
+#imageStudio .im-controls select,
+#imageStudio input[type="number"] {
+  padding: 7px 9px;
+}
+#imageStudio .im-task {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#imageStudio .im-controls #imageTaskLog {
+  color: #c5bdff;
+  flex: none;
+  padding: 5px 10px;
+}
+#imageStudio #imTiming {
+  font-size: 12px;
+  color: #aab7d4;
+  margin: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#imageStudio #imProgress {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 5px;
+  border: none;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #31374e;
+  accent-color: var(--accent);
+}
+#imProgress::-webkit-progress-bar { background: #31374e; }
+#imProgress::-webkit-progress-value { background: #8c80ff; border-radius: 4px; }
 #imageStudio #imStatus {
   font-size: 12px;
-  color: #9aa8c6;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  max-height: 72px;
+  overflow-y: auto;
+  color: #bfcbe4;
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
@@ -2221,11 +2358,30 @@ body.simple .sec-num {
 #imageStudio #imStop {
   background: #522732;
 }
-#imageStudio #imThumb {
-  width: 44px;
-  height: 44px;
+#imageStudio #imRefs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#imageStudio .im-controls #imRefs button {
+  overflow: hidden;
+  position: relative;
+  padding: 0;
+}
+#imageStudio #imRefs img {
+  display: block;
+  width: 54px;
+  height: 54px;
   object-fit: cover;
-  border-radius: 5px;
+}
+#imageStudio #imRefs button:is(:hover, :focus-visible)::after {
+  content: "移除";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: #160c1bbf;
 }
 #imageStudio .im-view {
   padding: 18px;
@@ -2331,12 +2487,15 @@ body.simple .sec-num {
   }
 }
 @media (max-height: 770px) {
-  #imageStudio .im-controls {
-    gap: 10px;
-    padding: 15px;
+  #imageStudio .im-scroll,
+  #imageStudio .im-footer {
+    padding: 10px 15px;
   }
-  #imageStudio textarea {
-    min-height: 86px;
+  #imageStudio .im-scroll > * + * {
+    margin-top: 10px;
+  }
+  #imageStudio #imPrompt {
+    height: 84px;
   }
   #imageStudio header {
     padding: 8px 18px;
@@ -2346,3 +2505,126 @@ body.simple .sec-num {
 .topbar .brand-text h1 {
   letter-spacing: 0.012em;
 }
+
+/* Keep the language picker accessible at the minimum window width. */
+#interfaceLanguage {
+  width: 98px;
+  flex: none;
+  font: 12px -apple-system, sans-serif;
+  cursor: pointer;
+}
+:lang(en) #imageStudio #imRefs button:is(:hover, :focus-visible)::after {
+  content: "Remove";
+  font-size: 11px;
+}
+html:lang(en) #modeGroup {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+html:lang(en) #modeGroup .seg span {
+  display: grid;
+  place-content: center;
+  min-height: 2.35em;
+  line-height: 1.15;
+  font-size: 10.5px;
+  white-space: normal;
+}
+html:lang(en) .hist-card .hist-actions button { font-size: 10px; padding: 3px 5px; }
+html:lang(en) .preview-head { height: auto; min-height: 48px; gap: 8px; }
+html:lang(en) #imageStudio .im-row { flex-wrap: wrap; }
+html:lang(en) #imageStudio .im-controls .im-row label { white-space: normal; }
+html:lang(en) #maGroups .maRow { flex-wrap: wrap; }
+html:lang(en) #maToGroup { min-width: 0; }
+html:lang(en) .vg-skel { flex-wrap: wrap; }
+@media (max-width: 1630px) {
+  .topbar .brand-text span { display: none; }
+}
+@media (max-width: 1490px) {
+  .topbar #gpuChip { display: none; }
+}
+@media (max-width: 1370px) {
+  .topbar #ramChip { display: none; }
+}
+@media (max-width: 1230px) {
+  .topbar #statusChip { display: none; }
+  .topbar :is(#imageStudioButton,#mediaBrowse,#modelPathsButton,#taskLogButton) { padding-inline: 7px; }
+}
+@media (max-width: 1090px) {
+  .topbar { padding-inline: 12px; }
+  .topbar button svg { display: none; }
+  .topbar #macExport { width: 112px !important; }
+  .topbar .res-clear { padding-inline: 6px; }
+}
+
+/* Compute selection stays visible above the video action in both modes. */
+#computeButton{display:flex;align-items:center;gap:8px;color:var(--text);cursor:pointer;
+  background:none;border:0;width:100%;padding:0 2px 11px;font:inherit;font-size:12px}
+#computeButton .sgComputeDot{width:7px;height:7px;border-radius:50%;background:var(--green)}
+#computeButton.remote .sgComputeDot{background:var(--amber)}
+#computeValue{margin-left:auto;color:var(--muted)}
+#computeButton.remote #computeValue,#computeButton:hover #computeValue{color:var(--text)}
+#computeButton span:last-child{font-size:18px;line-height:12px;color:var(--muted)}
+#colabIndicator{color:var(--amber);font:inherit;font-size:12px;text-align:left;cursor:pointer;
+  background:var(--bg-2);border:1px solid var(--border-light);border-radius:7px;padding:7px 10px;width:100%;margin:0 0 9px}
+#colabIndicator[hidden],#colabReleaseInfo:empty{display:none}
+#colabSession{margin-bottom:12px;border-left:3px solid var(--amber)}
+#colabSession p{margin:5px 0}
+#colabRelease{color:var(--amber);padding-left:0}
+#colabRelease:disabled{opacity:.5;cursor:default}
+#colabReleaseInfo{color:var(--text)}
+#colabGPUHint{color:var(--amber);margin-top:-6px}
+.sgCompute{margin:auto;padding:22px;width:min(460px,94vw);max-height:90vh;overflow:auto;
+  color:var(--text);background:var(--panel);border:1px solid var(--border-light);border-radius:15px;
+  box-shadow:0 18px 65px #0005;line-height:1.5}
+.sgCompute::backdrop{background:#050914b0}
+.sgCompute [hidden]{display:none!important}
+.sgCompute header,.sgComputeRow{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sgCompute header{margin-bottom:16px}
+.sgCompute h2{font-size:17px}
+.sgCompute h3,.sgCompute strong{font-size:13px}
+.sgCompute h3{margin-top:18px}
+.sgCompute label{display:block;flex:1;font-weight:500;min-width:0}
+.sgCompute .select{width:100%;display:block;margin:5px 0 12px;background-color:var(--bg-2);color:var(--text);font-size:13px}
+.sgCompute p,.sgCompute output{display:block;color:var(--muted);font-size:12px;line-height:1.55;margin:0 0 12px}
+.sgCompute label.sgComputeCheck{display:flex;align-items:center;gap:7px;margin:3px 0}
+.sgComputeCheck input{accent-color:var(--accent)}
+.sgCompute .generate-btn{margin-top:16px}
+.sgComputeBox,.sgCompute pre{background:var(--bg-2);padding:12px;border-radius:9px}
+.sgComputeBox p,.sgComputeBox output{margin:0}
+.sgComputeBox textarea,.sgCompute pre{white-space:pre-wrap;overflow-wrap:anywhere;
+  font:12px/1.6 ui-monospace,monospace;margin:7px 0;max-height:130px;overflow:auto;user-select:text}
+.sgComputeBox textarea{width:100%;border:0;resize:none;color:var(--text);background:none}
+#reviewPrice{color:var(--text)}
+.sgCompute input.select{background-image:none;cursor:text}
+#reviewPhotos{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+#reviewPhotos img{width:72px;height:72px;object-fit:contain;border-radius:5px;background:var(--bg-2)}
+#reviewFiles{white-space:pre-line;margin:10px 0;color:var(--text);font-size:12px}
+#reviewModels summary{cursor:pointer;color:var(--accent-2);font-weight:500}
+#reviewModels pre{max-height:175px}
+#computeAccount{color:var(--text);margin-top:6px}
+#computeAccount:empty{display:none}
+#computeEligibility,#reviewColab{color:var(--amber)}
+#computeLogin,#computeBalance,#computeSwitch{margin:8px 10px 0 0;padding:5px 0;color:var(--accent-2)}
+.sgCompute strong{display:block;overflow-wrap:anywhere}
+#computeDialog label[hidden],#computeDialog [hidden]{display:none!important}
+#reviewCUDA{background:var(--bg-2);padding:12px 14px;margin:12px 0;border-radius:9px}
+#reviewCUDA h3{margin:0 0 6px}
+#reviewCUDA ul{font-size:12px;color:var(--text);padding-left:16px;line-height:1.6}
+#reviewCUDA li::marker{color:var(--accent-2)}
+#sshPanel .sshAddress{align-items:end}
+#sshPanel .sshAddress label:last-child{max-width:88px}
+#sshPanel input{background-image:none;cursor:text;padding-right:9px}
+#sshAddress{font:12px ui-monospace,monospace}
+#sshPanel .sshActions{display:flex;align-items:center;gap:12px}
+#sshConnect{cursor:pointer;border:1px solid var(--border-light);border-radius:7px;color:var(--text);background:var(--panel-2);padding:7px 12px;font:inherit}
+#sshConnect:disabled{opacity:.55;cursor:default}
+#sshStatus{color:var(--text);margin:8px 0;overflow-wrap:anywhere}
+#sshStatus:empty{display:none}
+#sshTrust{border-left:2px solid var(--amber);padding:0 0 2px 10px;margin-bottom:10px}
+#sshTrust p{margin-bottom:4px}
+#sshFingerprint{user-select:text;display:block;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}
+#sshPanel .sshRates{margin:12px 0}
+#sshPanel .sshRates b{font-size:12px}
+#sshPrices{font-size:12px;font-variant-numeric:tabular-nums;color:var(--text);margin:4px 0}
+#sshPanel .sshRates p{margin:4px 0}
+#sshPanel #sshEstimate{color:var(--green);margin:0}
+#sshPanel:not([hidden])~#computeBilling{color:var(--amber)}

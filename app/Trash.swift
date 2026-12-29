@@ -1,12 +1,30 @@
 import Foundation
 
-// Only accept a single completed job ID in the gallery working directory.
+// The caller chooses a completed job or a recognized, rebuildable cache file.
 let fm = FileManager.default
 let gallery = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
 let args = CommandLine.arguments
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(1)
+}
+if args.count == 3, args[1] == "--cache" {
+    let root = gallery.deletingLastPathComponent()
+    let runtime = ProjectFolders(root).runtime
+    guard ["swiftvr.h3vc","swiftvr.h3vc.partial"].contains(args[2]),
+          [runtime.path,root.appendingPathComponent("StargateCache").path].contains(gallery.path)
+    else { fail("无效的缓存目录。") }
+    do {
+        let url = gallery.appendingPathComponent(args[2])
+        let flags = try url.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey])
+        guard flags.isRegularFile == true, flags.isSymbolicLink == false else { fail("无效的缓存文件。") }
+        let handle = try FileHandle(forReadingFrom:url)
+        let magic = handle.readData(ofLength:12)
+        try handle.close()
+        guard magic == Data([72,51,86,67,1,0,0,0,1,0,0,0]) else { fail("缓存标头不符。") }
+        try fm.trashItem(at:url,resultingItemURL:nil)
+        exit(0)
+    } catch { fail("无法将缓存移至废纸篓。") }
 }
 guard args.count == 2, args[1].utf8.count == 24,
       args[1].range(of: #"^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$"#, options: .regularExpression) != nil,

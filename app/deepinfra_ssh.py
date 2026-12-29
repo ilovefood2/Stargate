@@ -1,0 +1,201 @@
+"""One pinned SSH connection per job, using only Stargate's DeepInfra key."""
+import asyncio
+import contextlib
+import hashlib
+import json
+from pathlib import Path
+import re
+import shlex
+import socket
+import sys
+import threading
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import ssh_node
+
+BLOCK=1<<20
+LIMIT=16<<30
+ERRORS={
+    "python":"远端需要支持安全解压的 Python 3.10+，建议 Python 3.12",
+    "venv":"远端 Python 无法创建独立环境，请检查 python3-venv",
+    "linux":"需要 x86-64 Linux GPU 节点",
+    "driver":"请检查节点的 NVIDIA 驱动及 nvidia-smi",
+    "gpu":"节点没有可用的 H200、B200、B300、H100 或 A100",
+    "changed":"远端 GPU 编号、型号或设备标识已变化，请重新验证",
+    "busy":"同一远端账号已有 Stargate 任务，请稍后重试",
+    "disk":"远端磁盘空间不足，请检查模型缓存和工作目录",
+    "directory":"请检查节点用户目录下 Stargate 缓存的权限",
+    "checksum":"远端上传校验失败",
+    "torch":"远端 PyTorch 安装失败，请检查网络、磁盘和 Python 版本",
+    "inference":"远端推理失败，请检查上一个阶段和可用显存",
+    "timeout":"远端任务超时或会话中断",
+    "output":"远端输出文件无效",
+    "disconnect":"渲染控制连接中断",
+}
+
+
+class Error(Exception):
+    """User-visible messages never contain remote stderr, commands or credentials."""
+
+
+def command(operation):
+    if operation not in ("probe","render"):raise Error("SSH 操作无效")
+    # All source is part of the signed app. Endpoint, prompt and job data
+    # are never interpolated into the remote shell command.
+    code=Path(__file__).with_name("ssh_runner.py").read_text()
+    return "python3 -IBu -c "+shlex.quote(code)+" "+operation
+
+
+def message(line):
+    if line.startswith(b"SG_ERROR "):
+        reason=line.split(b" ",1)[1].decode("ascii","ignore").strip()
+        raise Error(ERRORS.get(reason,"远端任务失败，请检查节点环境与磁盘空间"))
+    if not line or not line.endswith(b"\n"):raise Error("SSH 中断或远端 Python 未启动，请检查节点和任务日志")
+    return line.strip()
+
+
+def digest(path):
+    sha=hashlib.sha256()
+    with path.open("rb") as f:
+        while data:=f.read(BLOCK):sha.update(data)
+    return sha.hexdigest()
+
+
+class Connection:
+    def __init__(self):
+        self.transport=None
+        self.channel=None
+        self.cancel=threading.Event()
+
+    def close(self):
+        self.cancel.set()
+        if self.channel:
+            with contextlib.suppress(Exception):self.channel.shutdown_write()
+            with contextlib.suppress(Exception):self.channel.close()
+        if self.transport:
+            with contextlib.suppress(Exception):self.transport.close()
+
+    @contextlib.contextmanager
+    def connect(self,endpoint):
+        try:
+            import paramiko
+        except ImportError:
+            raise Error("缺少 Paramiko，请运行 setup_cloud.sh 更新客户端") from None
+        user,host=endpoint["address"].split("@",1)
+        try:
+            with contextlib.ExitStack() as resources:
+                sock=resources.enter_context(socket.create_connection((host.strip("[]"),endpoint["port"]),timeout=10))
+                conn=self.transport=paramiko.Transport(sock,default_window_size=8<<20)
+                resources.callback(self.close)
+                conn.auth_timeout=12
+                conn.banner_timeout=10
+                conn.start_client(timeout=12)
+                fingerprint=conn.get_remote_server_key().fingerprint
+                if not endpoint["fingerprint"]:
+                    yield fingerprint
+                    return
+                if fingerprint!=endpoint["fingerprint"]:
+                    raise Error("SSH 主机指纹不匹配。已停止连接，请向 DeepInfra 核对服务器身份")
+                if self.cancel.is_set():raise Error("SSH 已取消")
+                if not ssh_node.key_ready():raise Error("DeepInfra 密钥不可用或权限过宽")
+                key=paramiko.Ed25519Key.from_private_key_file(str(ssh_node.IDENTITY))
+                conn.auth_publickey(user,key)
+                if not conn.is_authenticated():raise Error("节点未接受公钥，请检查 SSH 用户名")
+                conn.set_keepalive(15)
+                self.channel=conn.open_session(timeout=12)
+                self.channel.settimeout(90)
+                yield None
+        except paramiko.AuthenticationException:
+            raise Error("SSH 公钥认证失败，请核对节点用户名和已添加的公钥") from None
+        except (OSError,EOFError,paramiko.SSHException):
+            raise Error("SSH 连接失败或超时，请检查主机、端口和节点状态") from None
+        finally:self.close()
+
+    def probe(self,endpoint):
+        with self.connect(endpoint) as challenge:
+            if challenge:return {"fingerprint":challenge}
+            self.channel.exec_command(command("probe"))
+            with self.channel.makefile("rb") as stream:
+                line=message(stream.readline(32768))
+                if not line.startswith(b"SG_INFO "):raise Error("无法读取节点信息")
+                info=json.loads(line[8:])
+                return ssh_node.normalize(dict(info,target=endpoint))
+
+    def transfer(self,cfg,stage,event,report):
+        link=cfg["link"]
+        if not link["target"]["fingerprint"]:raise Error("缺少已确认的服务器指纹")
+        src=Path("input.zip")
+        size=src.stat().st_size
+        if not 0<size<=LIMIT:raise Error("SSH 传输包须在 16 GiB 以内")
+        req=dict(size=size,digest=digest(src),cache=cfg["cache"],seconds=cfg["minutes"]*60,
+                 index=cfg["index"],uuid=link["uuid"],gpu=cfg["gpu"])
+        if self.cancel.is_set():raise Error("已取消")
+        with self.connect(link["target"]):
+            stage(f"DeepInfra SSH · 检查 {cfg['gpu']} #{cfg['index']}")
+            self.channel.exec_command(command("render"))
+            self.channel.sendall(json.dumps(req).encode()+b"\n")
+            with self.channel.makefile("rb") as stream:
+                if message(stream.readline(256))!=b"SG_READY":raise Error("远端工作目录未就绪")
+                self.exchange(stream,src,size,stage,event)
+                report["remote_cleanup"]="confirmed"
+
+    def exchange(self,stream,src,size,stage,event):
+        step=-1
+        with src.open("rb") as f:
+            while buf:=f.read(BLOCK):
+                self.channel.sendall(buf)
+                pct=int(100*f.tell()/size)
+                if pct//10!=step:
+                    stage(f"DeepInfra SSH · 上传 {pct}%")
+                    step=pct//10
+        while True:
+            line=message(stream.readline(65552))
+            if line==b"SG_PING":
+                self.channel.sendall(b"+")
+            elif line.startswith((b"SG_STAGE ",b"SG_PREVIEW ")):event(line,"DeepInfra SSH")
+            else:break
+        match=re.fullmatch(rb"SG_RESULT ([0-9]{1,11}) ([0-9a-f]{64})",line)
+        if not match or not 0<int(match[1])<=LIMIT:raise Error("SSH 返回的文件清单无效")
+        size=left=int(match[1])
+        sha=hashlib.sha256()
+        step=-1
+        temp=Path("result.part")
+        with temp.open("xb") as f:
+            while left:
+                buf=stream.read(min(BLOCK,left))
+                if not buf:raise Error("SSH 下载中断")
+                f.write(buf)
+                sha.update(buf)
+                left-=len(buf)
+                pct=int(100*(size-left)/size)
+                if pct//10!=step:
+                    stage(f"DeepInfra SSH · 下载 {pct}%")
+                    step=pct//10
+        if sha.hexdigest()!=match[2].decode("ascii"):raise Error("SSH 返回文件校验失败")
+        if message(stream.readline(256))!=b"SG_DONE":raise Error("未收到远端清理确认")
+        temp.replace("result.zip")
+
+
+async def render(cfg,stage,event,report,failure):
+    client=Connection()
+    report.update(remote_cleanup="unknown",gpu_index=cfg["index"],rental_managed=False)
+    work=asyncio.create_task(asyncio.to_thread(client.transfer,cfg,stage,event,report))
+    try:
+        await asyncio.shield(work)
+    except asyncio.CancelledError:
+        client.close()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(asyncio.shield(work),12)
+        raise
+    except Error as exc:
+        raise failure(str(exc)) from None
+    finally:
+        client.close()
+
+
+if __name__=="__main__":
+    try:
+        if sys.argv[1:]!=["probe"]:raise Error("SSH 操作无效")
+        print(json.dumps(Connection().probe(ssh_node.endpoint(json.load(sys.stdin)))))
+    except Error as exc:print(json.dumps(dict(error=str(exc))))
+    except Exception:print(json.dumps(dict(error="验证失败，请检查云端客户端和 SSH 节点配置")))

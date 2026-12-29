@@ -2,6 +2,8 @@
 #include "h3_memory.h"
 
 #include <libproc.h>
+#include <mach/mach.h>
+#include <sys/sysctl.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -25,6 +27,27 @@ uint64_t h3_memory_footprint(void) {
     if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&info))
         return 0;
     return info.ri_phys_footprint;
+}
+
+int h3_memory_cache_room(uint64_t additional) {
+    uint32_t pressure = 0;
+    size_t len = sizeof(pressure);
+    if (sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &len,
+                     NULL, 0) || len != sizeof(pressure) || pressure != 1)
+        return 0;
+    vm_statistics64_data_t vm = {0};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    host_t host = mach_host_self();
+    kern_return_t result = host_statistics64(host, HOST_VM_INFO64,
+        (host_info64_t)&vm, &count);
+    mach_port_deallocate(mach_task_self(), host);
+    if (result != KERN_SUCCESS || count < HOST_VM_INFO64_COUNT) return 0;
+    /* Limit inactive credit to file-backed pages. Anonymous dirty pages
+     * would require compression or swap before they could be reused. */
+    uint64_t credit = vm.inactive_count < vm.external_page_count ?
+                      vm.inactive_count : vm.external_page_count;
+    uint64_t available = ((uint64_t)vm.free_count + credit) * (uint64_t)getpagesize();
+    return available >= (6ull << 30) + additional;
 }
 
 static void raise_peak(uint64_t now) {

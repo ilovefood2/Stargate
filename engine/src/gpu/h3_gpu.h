@@ -738,7 +738,8 @@ int h3_gpu_grouped_qkv_linear_rope_bf16(
                                  const h3_gpu_tensor *rope_sin,
                                  uint32_t rows, uint32_t input_dim,
                                  uint32_t heads, uint32_t head_dim,
-                                 uint32_t rope_half, float epsilon);
+                                 uint32_t rope_half, float epsilon,
+                                 int prefer_head_major);
 int h3_gpu_grouped_qkv_linear_rope_int8(
                                  h3_gpu *gpu,
                                  h3_gpu_tensor *query,
@@ -770,6 +771,7 @@ int h3_gpu_sdpa_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
  * by that SDPA call), rather than the [rows, heads, head_dim] layout a raw
  * capture of those tensors would otherwise assume. */
 int h3_gpu_head_major_sdpa_inputs(h3_gpu *gpu);
+int h3_gpu_verify_head_major(h3_gpu *gpu);
 
 /* How the dense (non-causal, batch 1) SDPA calls below are executed.
  * FULL hands MPSGraph the whole [heads, sequence, sequence] problem in one

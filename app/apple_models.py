@@ -63,8 +63,9 @@ def vae(p,part=None):
     return model
 def getmodel(p):
     return comfy.sd.load_diffusion_model(str(p),model_options={},disable_dynamic=True)
-def solve(model,pos,latent,noise,method,sigmas):
-    guider=sample.BasicGuider.execute(model,pos)[0]
+def solve(model,pos,latent,noise,method,sigmas,negative=None,cfg=1.):
+    guider=(sample.CFGGuider.execute(model,pos,negative,cfg)[0] if negative is not None
+            else sample.BasicGuider.execute(model,pos)[0])
     sampler=sample.KSamplerSelect.execute(method)[0]
     return sample.SamplerCustomAdvanced.execute(noise,guider,sampler,sigmas,latent)[0]
 def relay(image, model, decoder,seed):
@@ -313,11 +314,25 @@ def prepare_vig(s):
     clip=OnePassText(s['clip'])
     v=LazyEncoder(s['vae'],'视频及参考图编码')
     a=LazyEncoder(s['audio_vae'],'音频编码',v)
-    pos,latent=vg['RemakeConditioning']().run(clip,v,a,x,s['prompt'],pics[0],"",nf,s['short_edge'],sound(path,n/24),*pics[1:4])
+    pos,latent=vg['RemakeConditioning']().run(clip,v,a,x,s['prompt'],pics[0],s.get("swap",{}).get("pins",""),nf,s['short_edge'],sound(path,n/24),*pics[1:4])
     return pos,latent,n
 
 def prepare_h3(s):
     clip=loadclip(Path(s['clip']))
+    pos,z=condition_h3(s,clip)
+    if s.get("guides"):
+        enc=vae(s["vae"],"encode")
+        for item in s["guides"]:
+            pos=h3.MiniMaxH3AddGuide.execute(pos,z,item["frame"],vae=enc,image=image(item["path"]))[0]
+    neg=None
+    if s.get("cfg",1)>1:
+        neg=clip.encode_from_tokens_scheduled(clip.tokenize(s["negative_prompt"] or " "))
+        for entry in neg:
+            for key in ("minimax_refs","minimax_keyframes"):
+                if key in pos[0][1]:entry[1][key]=pos[0][1][key]
+    return (pos,neg),z
+
+def condition_h3(s,clip):
     v=vae(s['vae'],'encode')
     w,h,f=s['width'],s['height'],s['frames']
     if s['mode']!='ref2v':
@@ -328,6 +343,31 @@ def prepare_h3(s):
     bound={f'ref_video_audio_{i}':sound(k,f/24) for i,(_,k) in enumerate(s['videos']) if k}
     audios={str(i):sound(k,f/24) for i,k in enumerate(s['sounds'])}
     return h3.MiniMaxH3ReferenceToVideo.execute(clip,s['prompt'],w,h,f,'match',v,a,imgs,videos,bound,audios).result
+
+def apply_control(s,model):
+    import folder_paths
+    from comfy_extras.nodes_model_patch import ModelPatchLoader
+    ctrl=s["control"]
+    path=Path(ctrl["model"])
+    folder_paths.folder_names_and_paths["model_patches"]=([str(path.parent)],{".safetensors"})
+    patch=ModelPatchLoader().load_model_patch(path.name)[0]
+    def read(key):
+        f=ctrl.get(key)
+        if not f:return None
+        if Path(f).suffix.lower() in (".png",".webp",".jpg",".jpeg",".bmp",".tiff"):return image(f)
+        return footage(f,s["frames"])
+    mask=read("mask")
+    hint=read("hint")
+    if ctrl.get("edges"):
+        from comfy_extras.nodes_canny import Canny
+        print("STAGE H3 · Canny")
+        # Bound intermediate GPU memory independently of clip length.
+        for i in range(0,len(hint),2):
+            part=hint[i:i+2]
+            part.copy_(Canny.execute(part,.4,.8)[0].to(part))
+    return h3.MiniMaxH3FunControlNetApply.execute(model,patch,vae(s["vae"],"encode"),
+             ctrl["strength"],ctrl["start"],ctrl["end"],control_video=hint,
+             mask=None if mask is None else mask.mean(-1),source_video=read("source"))[0]
 
 def sample_h3(s,pos,latent):
     if s['mode']=='viggle':
@@ -351,7 +391,17 @@ def sample_h3(s,pos,latent):
             weights=comfy.utils.load_torch_file(s['lora'],safe_load=True)
             model=comfy.sd.load_bypass_lora_for_models(model,None,weights,s['strength'],0.)[0]
         sigmas=sample.BasicScheduler.execute(model,'simple',s['steps'],1.)[0]
-    return solve(model,pos,latent,sample.RandomNoise.execute(s['seed'])[0],s['sampler'],sigmas)
+    positive,negative=pos
+    if s.get("control"):
+        print("STAGE H3 Fun ControlNet · MPS")
+        model=apply_control(s,model)
+    def generate():
+        return solve(model,positive,latent,sample.RandomNoise.execute(s['seed'])[0],s['sampler'],sigmas,negative,s.get("cfg",1.))
+    if s.get("dials"):
+        import advanced
+        print("STAGE H3 Dial · MPS · "+str(len(s["dials"])))
+        return advanced.with_dials(model,s["dials"],torch,generate)
+    return generate()
 
 def audio_out(s,samples,path):
     latent=samples['samples']

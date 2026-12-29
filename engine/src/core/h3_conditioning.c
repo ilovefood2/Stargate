@@ -416,8 +416,8 @@ char *h3_conditioning_key(const char *prompt, const h3_params *params,
         goto failed;
     for (size_t index = 0; index < params->reference_count; index++) {
         const h3_reference *reference = &params->references[index];
-        if (!h3_key_append(&key, "|ref=%d:%d", reference->kind,
-                           reference->include_embedded_audio) ||
+        if (!h3_key_append(&key, "|ref=%d:%d:%d", reference->kind,
+                           reference->include_embedded_audio, reference->prompt_only) ||
             !h3_key_file(&key, "media", reference->path) ||
             !h3_key_file(&key, "audio", reference->audio_path)) goto failed;
         if (reference->kind == H3_REFERENCE_REFMOD &&
@@ -457,7 +457,7 @@ char *h3_prepared_key(const char *conditioning,
     if (!h3_key_append(
             &key,
             "%s|shape=%dx%dx%d|steps=%d|layers=%d|order=%d|reuse-core=%d|reduce=%d"
-            "|row-fc2=%d|reference-rope=%d|ssd-streaming=%d"
+            "|row-fc2=%d|reference-rope=%d|ssd-streaming=%d|block-cache=%u|stream-int8=%d|head-major=%d"
             "|slow=%d%d%d%d%d%d%d%d%d%d|audio-shift=%.6g|clean-audio=%d",
             conditioning, render_width, render_height, params->frames,
             params->steps, params->dit_layers,
@@ -465,7 +465,8 @@ char *h3_prepared_key(const char *conditioning,
             params->core_reuse,
             params->token_reduction, params->use_int8_row_fc2,
             params->use_reference_rope,
-            params->ssd_streaming,
+            params->ssd_streaming, params->stream.cache_blocks, params->stream.int8,
+            params->stream.head_major,
             params->use_slower_bf16_mlp,
             params->use_slower_bf16_qkv,
             params->use_slower_bf16_attention_output,
@@ -662,6 +663,7 @@ int h3_augment_conditions(const h3_params *params, int ref2va,
     }
     for (size_t index = 0; index < params->reference_count; index++) {
         const h3_layout_ref *reference = &references[index];
+        if (params->references[index].prompt_only) continue;
         if (reference->kind != H3_LAYOUT_REF_AUDIO) {
             size_t span = (size_t)reference->latent_t *
                 (size_t)reference->latent_h * (size_t)reference->latent_w /

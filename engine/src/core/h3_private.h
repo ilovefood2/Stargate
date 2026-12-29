@@ -204,6 +204,16 @@ int h3_pooled_audio_encode(const char *audio_vae_path,
 int h3_refmod_reference(const h3_reference *reference, size_t index,
                                h3_layout_ref *layout, h3_refmod_member *member,
                                char *error, size_t error_size);
+/* Compact in place only after multimodal encoding, caching, and noise
+ * augmentation, which all use the original request's reference indices. */
+static inline size_t h3_pack_dit_references(const h3_params *params,
+                                            h3_layout_ref *refs) {
+    size_t kept = 0;
+    for (size_t i = 0; i < params->reference_count; ++i)
+        if (!params->references[i].prompt_only) refs[kept++] = refs[i];
+    return kept;
+}
+
 int h3_reference_limits(const h3_params *params,
                                const h3_layout_ref *layout_references,
                                char *error, size_t error_size);

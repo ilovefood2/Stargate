@@ -229,8 +229,9 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                 reference->kind == H3_REFERENCE_IMAGE ?
                     H3_LAYOUT_REF_IMAGE : H3_LAYOUT_REF_VIDEO,
                 h3_video_encoder_latent_t(frames), height / 16, width / 16, 0};
-            reference_rows += (size_t)layout_references[index].latent_t *
-                              (size_t)(height / 32) * (size_t)(width / 32);
+            if (!reference->prompt_only)
+                reference_rows += (size_t)layout_references[index].latent_t *
+                                  (size_t)(height / 32) * (size_t)(width / 32);
         }
         if (samples > 0) {
             if ((uint64_t)samples > (uint64_t)32000 * 15 - audio_samples_total) {
@@ -339,7 +340,8 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
     h3_layout_spec spec = {(int)text_tokens, temporal.video_t, latent_h,
                            latent_w, temporal.audio_t, temporal.frame_count,
                            keyframes, keyframe_count, layout_references,
-                           reference_count, continuation.audio_t,
+                           reference_count ? h3_pack_dit_references(params, layout_references) : 0,
+                           continuation.audio_t,
                            continuation.audio_start};
     if (!h3_layout_build(&spec, &layout, detail, sizeof(detail))) {
         snprintf(message, message_size, "%s", detail);
@@ -417,6 +419,9 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
         }
         lora_bytes += (uint64_t)((double)factors * 1.3);
     }
+    /* Keep the BF16 activation estimate for streamed INT8 as well. A
+     * device can fall back at runtime if its tensor kernels fail to load. */
+    resident += h3_stream_storage(params->stream);
     h3_plan_input input = {
         h3_device(ctx)->physical_memory, params->ssd_streaming,
         h3_plan_full_sdpa(ctx), prefetch_depth, resident + lora_bytes,

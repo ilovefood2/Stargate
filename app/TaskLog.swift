@@ -34,14 +34,15 @@ struct LogSnapshot {
 final class TaskLog: NSObject, NSWindowDelegate {
     let dir:URL
     private let window=NSWindow(contentRect:NSRect(x:0,y:0,width:760,height:500),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-    private let stage=NSTextField(labelWithString:"等待任务")
+    private let stage=NSTextField(labelWithString:"")
     private let info=NSTextField(labelWithString:"")
     private let text=NSTextView()
     private let bar=NSProgressIndicator()
-    private let follow=NSButton(checkboxWithTitle:"跟随最新日志",target:nil,action:nil)
-    private let auto=NSButton(checkboxWithTitle:"自动滚动",target:nil,action:nil)
-    private let copyButton=NSButton(title:"复制日志",target:nil,action:nil)
-    private let reveal=NSButton(title:"在访达显示",target:nil,action:nil)
+    private lazy var closeButton=NSButton(title:"",target:window,action:#selector(NSWindow.performClose(_:)))
+    private let follow=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private let auto=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private let copyButton=NSButton(title:"",target:nil,action:nil)
+    private let reveal=NSButton(title:"",target:nil,action:nil)
     private var timer:Timer?
     private var current:URL?
     private var previous=""
@@ -55,7 +56,7 @@ final class TaskLog: NSObject, NSWindowDelegate {
     init(_ history:URL) {
         self.dir=history
         super.init()
-        window.title="Stargate  ·  任务日志"
+        updateLanguage()
         window.isReleasedWhenClosed=false
         window.minSize=NSSize(width:600,height:380)
         window.setFrameAutosaveName("StargateTaskLog")
@@ -89,10 +90,8 @@ final class TaskLog: NSObject, NSWindowDelegate {
         copyButton.target=self;copyButton.action = #selector(copyAll)
         reveal.target=self;reveal.action = #selector(locate)
         let top=NSStackView(views:[menu,follow])
-        let closeButton=NSButton(title:"关闭",target:window,action:#selector(NSWindow.performClose(_:)))
         closeButton.keyEquivalent="w"
         closeButton.keyEquivalentModifierMask = .command
-        closeButton.toolTip="关闭任务日志（⌘W），生成会继续运行"
         let bottom=NSStackView(views:[auto,NSView(),reveal,copyButton,closeButton])
         for stack in [top,bottom] {stack.orientation = .horizontal;stack.spacing=12}
         let base=window.contentView!
@@ -109,9 +108,22 @@ final class TaskLog: NSObject, NSWindowDelegate {
         bottom.bottomAnchor.constraint(equalTo:base.bottomAnchor,constant:-16).isActive=true
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:120).isActive=true
     }
-    func show() {
+    func updateLanguage() {
+        window.title="Stargate  ·  " + uiText("任务日志")
+        stage.stringValue=uiText("等待任务")
+        follow.title=uiText("跟随最新日志")
+        auto.title=uiText("自动滚动")
+        copyButton.title=uiText("复制日志")
+        reveal.title=uiText("在访达显示")
+        closeButton.title=uiText("关闭")
+        closeButton.toolTip=uiText("关闭任务日志（⌘W），生成会继续运行")
+        for (item,path) in zip(menu.itemArray,paths) {item.title=caption(path)}
+        if window.isVisible {update()}
+    }
+    func show(job:String?=nil) {
         window.makeKeyAndOrderFront(nil)
-        update()
+        follow.state = job == nil ? .on:.off
+        refreshLog(preferred:job)
         if timer==nil {
             timer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){[weak self] _ in self?.update()}
         }
@@ -156,9 +168,10 @@ final class TaskLog: NSObject, NSWindowDelegate {
                   "viggle":"角色替换","viggle_2x":"视频放大","test_viggle":"模型测试"][k] ?? "任务"
         }
         let date=(try? path.resourceValues(forKeys:[.creationDateKey]).creationDate).map{Self.date.string(from:$0)} ?? ""
-        return "\(date)   ·   \(mode)   ·   \(name.suffix(8))"
+        return "\(date)   ·   \(uiText(mode))   ·   \(name.suffix(8))"
     }
-    @objc private func update() {
+    @objc private func update() {refreshLog(preferred:nil)}
+    private func refreshLog(preferred:String?) {
         if menu.isHighlighted {return}
         let selected=paths.indices.contains(menu.indexOfSelectedItem) ? paths[menu.indexOfSelectedItem]:nil
         let fm=FileManager.default
@@ -173,14 +186,28 @@ final class TaskLog: NSObject, NSWindowDelegate {
                   attr.isRegularFile==true,attr.isSymbolicLink != true,let date=attr.creationDate else {continue}
             logs.append((p,date))
         }
-        let list=logs.sorted{$0.1>$1.1}.prefix(40).map{$0.0}
+        let sorted=logs.sorted{$0.1>$1.1}.map{$0.0}
+        var list=Array(sorted.prefix(40))
+        let focus:URL?
+        if let job=preferred {
+            focus=sorted.first{$0.deletingLastPathComponent().lastPathComponent==job}
+        } else {
+            focus=follow.state == .on ? nil:selected
+        }
+        if let target=focus,!list.contains(target),sorted.contains(target){list.append(target)}
         if list != paths {
             menu.removeAllItems();paths=list
             for p in paths {menu.addItem(withTitle:caption(p))}
         }
-        let index=follow.state == .on ? 0 : (selected.flatMap{paths.firstIndex(of:$0)} ?? 0)
+        let index=focus.flatMap{paths.firstIndex(of:$0)} ?? 0
+        if (preferred != nil || (follow.state == .off && selected == nil)) && focus == nil {
+            stage.stringValue=uiText("这张图片暂无日志");info.stringValue=uiText("可从上方列表选择其他任务")
+            menu.select(nil);text.string="";previous="";current=nil;bar.doubleValue=0
+            reveal.isEnabled=false;copyButton.isEnabled=false
+            return
+        }
         guard paths.indices.contains(index) else {
-            stage.stringValue="暂无任务日志";info.stringValue="开始生成后会在这里显示进度"
+            stage.stringValue=uiText("暂无任务日志");info.stringValue=uiText("开始生成后会在这里显示进度")
             text.string="";previous="";current=nil;bar.doubleValue=0;reveal.isEnabled=false;copyButton.isEnabled=false
             return
         }
@@ -193,12 +220,12 @@ final class TaskLog: NSObject, NSWindowDelegate {
         let snap=LogSnapshot.parse(content,result:result,cancelled:valid(folder.appendingPathComponent(".cancelled")))
         let age=Int(max(0,(snap.ended ? last:Date()).timeIntervalSince(start)))
         let time=String(format:"%02d:%02d:%02d",age/3600,age/60%60,age%60)
-        let pct=snap.fraction.map{"    ·    本阶段 \(Int(($0*100).rounded()))%"} ?? ""
-        stage.stringValue=snap.stage+pct
+        let pct=snap.fraction.map{"    ·    \(uiText("本阶段")) \(Int(($0*100).rounded()))%"} ?? ""
+        stage.stringValue=InterfaceLanguage.current.stage(snap.stage)+pct
         stage.toolTip=stage.stringValue
         bar.doubleValue=snap.fraction ?? 0
-        let stale = !snap.ended && Date().timeIntervalSince(last)>300 ? "    ·    已超过 5 分钟无新日志" : ""
-        info.stringValue="用时 \(time)    ·    最后更新 \(Self.date.string(from:last))\(stale)"
+        let stale = !snap.ended && Date().timeIntervalSince(last)>300 ? "    ·    "+uiText("已超过 5 分钟无新日志") : ""
+        info.stringValue="\(uiText("总用时")) \(time)    ·    \(uiText("最后更新")) \(Self.date.string(from:last))\(stale)"
         reveal.isEnabled=true;copyButton.isEnabled = !content.isEmpty
         if file != current || previous != content {
             let offset=scroll.contentView.bounds.origin

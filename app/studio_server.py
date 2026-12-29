@@ -9,57 +9,224 @@ import jobs as j
 import model_paths as mp
 import image_models as im
 import duration
+import cloud
+import colab_lease
+import materials
+import optional_weights
+import storyboard, model_scan, finishing, mcp_local, refmods
 from jobs import ROOT,RT,UPLOADS,HISTORY,require,GIB
 from webui import page
 os.umask(0o077)
 prefix="/"+secrets.token_urlsafe(32)+"/"
 guard=threading.RLock()
+assets=materials.Library(UPLOADS)
 logs=collections.deque(maxlen=500)
 tasks={}
 waiting=queue.Queue()
 running={}
 source_of={}
+releasing_colab=False
+
+def colab_busy():
+    with guard:
+        return releasing_colab or any(tasks[k].get("colab") for k in set(active())|set(running) if k in tasks)
+
+def release_colab(body):
+    global releasing_colab
+    require(set(body)=={"name"} and type(body["name"]) is str,"请指定当前 Colab 环境")
+    with guard:
+        require(not colab_busy(),"有 Colab 任务正在运行或排队，请等待完成后再释放")
+        releasing_colab=True
+    try:
+        result=cloud.release_colab(body["name"])
+        note("Colab · "+body["name"]+(" · 当前账号已无此环境" if result["absent"] else " · 已释放"))
+        return result
+    finally:
+        with guard:releasing_colab=False
+
 def active():
     with guard:return [k for k,t in tasks.items() if t["status"] in ("queued","running")]
 def note(line):
     with guard:logs.append(time.strftime("%H:%M:%S ")+line[:650]+"\n")
+def image_progress(line):
+    # Both Qwen 2.1 entry points use a bare tqdm(range(...)). Ignore file downloads.
+    clean=re.sub(r"\x1b\[[0-9;]*[A-Za-z]","",line).strip()
+    m=re.match(r"^(?:[^|]*?(?:steps?|sampling|denoising)\s*:?\s*)?\d{1,3}%\s*\|[^|]*\|\s*(\d+)\s*/\s*(\d+)\s*\[",clean,re.I)
+    if m and 0<=int(m[1])<=int(m[2]) and int(m[2])>0:
+        return f"PROGRESS 图片采样 {m[1]}/{m[2]}"
+    return clean
+
+def stage(t,line):
+    m=re.match(r'PROGRESS (.+) (\d+)/(\d+)',line)
+    if m and int(m[3])>0:
+        current,total=int(m[2]),int(m[3])
+        t.update(note=m[1],step=current,total=total,progress=min(99,(200*current+total)//(2*total)))
+        if m[1]=="图片采样" and current<total:
+            t.setdefault("sampling",time.monotonic())
+            t.setdefault("first_step",current)
+        return True
+    if line.startswith(("STAGE ","Metal ·","PLAN ","Apple backend")):
+        t.update(note=line.removeprefix("STAGE ")[:88],step=None,total=None,progress=0)
+    return False
+
+def waiting_detail(k):
+    ids=active()
+    ahead=ids.index(k)
+    if not ahead:return 0,"等待启动"
+    other=tasks[ids[0]]
+    if other["status"]!="running":return ahead,"等待前方任务启动"
+    label="图片" if other["image"] else "视频"
+    name=other["note"]
+    desc={"denoise enqueue":"采样已提交","denoise":"采样","text encoder":"提示词编码",
+          "precompute AdaLN":"预计算","Qwen vision":"参考图编码","video VAE encoder":"视频编码",
+          "load transformer core":"加载主模型","audio VAE":"音频解码","encode":"封装"}.get(name,name)
+    counts=f' {other["step"]}/{other["total"]}' if other.get("total") else ""
+    return ahead,label+" · "+desc+counts
+
+def update_waiting_logs():
+    # Called under guard. A queued image has its own log even while video owns the GPU.
+    for k,t in tasks.items():
+        if not t.get("image") or t["status"]!="queued":continue
+        ahead,detail=waiting_detail(k)
+        value=f"排队中 · 前方 {ahead} 项 · {detail}"
+        if t.get("waiting_line")==value:continue
+        t["waiting_line"]=value
+        try:
+            with (HISTORY/k/"render.log").open("a",encoding="utf8") as log:
+                print("STAGE "+value,file=log)
+        except OSError:pass
+
+def job_status(k):
+    with guard:
+        t=tasks.get(k)
+        if not t:return dict(status="error",error="任务不存在")
+        data=t.copy()
+        if t["status"]=="running" and t.get("live_preview"):
+            try:data["preview_version"]=str((HISTORY/k/"preview.jpg").stat().st_mtime_ns)
+            except OSError:pass
+        data.pop("waiting_line",None)
+        end=data.pop("finished",time.monotonic())
+        queued=data.pop("queued_at",end)
+        start=data.pop("started",None)
+        sample=data.pop("sampling",None)
+        first=data.pop("first_step",0)
+        data["elapsed"]=max(0,int(end-(start if start is not None else queued)))
+        if t["status"]=="queued":
+            data["ahead"],data["waiting_for"]=waiting_detail(k)
+        if t["status"]=="running" and t.get("note")=="图片采样" and sample is not None:
+            done=t["step"]-first
+            if done>=2 and t["step"]<t["total"]:
+                data["sampling_left"]=max(1,round((end-sample)*(t["total"]-t["step"])/done))
+        return data
+
 def cancel(k):
     with guard:
         t=tasks.get(k)
-        if not t or t["status"] not in ("queued","running"):return
-        t.update(status="cancelled",error="已取消")
+        if not t or t["status"] not in ("queued","running"):return False
+        (HISTORY/k/".cancelled").touch(exist_ok=True)
+        t.update(status="cancelled",error="已取消",finished=time.monotonic())
+        note(k+" · 已取消")
+        update_waiting_logs()
         proc=running.get(k)
         if proc and proc.poll() is None:
-            try:os.killpg(proc.pid,signal.SIGTERM)
+            # The cloud bridge owns cleanup. Forward exactly one termination
+            # through jobs.py and give the provider time to release the GPU.
+            try:
+                if t.get("cloud"):proc.terminate()
+                else:os.killpg(proc.pid,signal.SIGTERM)
             except ProcessLookupError:pass
             def force():
                 if proc.poll() is None:
                     try:os.killpg(proc.pid,signal.SIGKILL)
                     except ProcessLookupError:pass
-            timer=threading.Timer(4,force)
+            timer=threading.Timer(190 if t.get("cloud") else 4,force)
             timer.daemon=True
             timer.start()
-def submit(body):
+        return True
+def submit(body,*,ticket=None):
     # Do not hold the queue lock while the local planner reads a clip or runs.
-    timing=duration.apply(body["params"],j.media)
+    if ticket is not None:
+        body,timing=cloud.consume(ticket)
+    else:
+        require(isinstance(body,dict) and "cloud" not in body,"云端任务需要逐次确认")
+        timing=duration.apply(body["params"],j.media)
     with guard:
+        require(not refmods.busy(),"RefMod 正在提取，请稍后提交生成任务")
+        # One-shot request, deliberately absent from reusable job.json/presets.
+        relay=body.get("auto_relay",False)
         spec=j.resolve(body)
+        if spec.get("cloud",{}).get("provider")=="colab":
+            require(not releasing_colab,"Colab 正在释放，请稍后重新提交")
+            colab_lease.match(spec["cloud"])
+        if not spec.get("workbench"):body.pop("auto_relay",None)
+        if spec.get("workbench"):
+            require(cloud.hashes(spec)==body["_photos"],"待上传内容或模型发生变化，请重新确认")
+        require(type(relay) is bool and (not relay or
+                (spec.get("local_backend",spec["backend"])=="metal" and spec.get("refine") and not spec.get("finish_op"))),
+                "自动超分需要启用潜空间二采")
         require(spec["backend"]!="mps" or j.PY.is_file(),"没有找到 PyTorch 环境")
         require(len(active())<8,"队列已满")
-        image=spec["backend"]=="mlx"
+        image=spec["mode"]=="image"
         if image:require(not any(tasks[k].get("image") for k in active()),"已有图片任务，请等待完成")
         k=time.strftime("%Y%m%d-%H%M%S-")+uuid.uuid4().hex[:8]
         dest=HISTORY/k
         dest.mkdir()
         settings=dict(body["params"],model=body.get("model",""),backend=spec["backend"])
-        if image:settings.update(image_label=im.label(Path(spec["model"])),image_path=spec["model"])
+        if spec["backend"]=="cloud":
+            if spec.get("workbench"):
+                settings["cloud_render"]=dict(spec["cloud"],steps=spec.get("steps"),sampler=spec.get("sampler"),
+                    weights=spec["weight_names"],windows=spec["windows"])
+                if "cuda" in spec:settings["cloud_render"]["cuda"]=spec["cuda"]
+            else:settings["cloud_render"]=dict(spec["cloud"],steps=4,sampler="euler")
+        if image:
+            settings.update(image_label=spec["weight_names"]["base"] if spec.get("api_kind") else "MiniMax H3 Image" if spec.get("local_backend",spec["backend"])=="h3_image" else im.label(Path(spec["model"])),image_path=spec["model"])
+            settings.update({key:spec[key] for key in im.IMAGE_FIELDS if key in spec})
         if spec.get("clip"):settings["encoder_path"]=spec["clip"]
+        for field in ("model","vae","audio_vae","lora"):
+            if spec.get(field):settings[field+"_file"]=Path(spec[field]).name
         (dest/"job.json").write_text(json.dumps(settings,ensure_ascii=False,indent=2))
-        tasks[k]=dict(image=image,status="queued",note="排队中",progress=0)
-        if spec["mode"]=="viggle_2x":source_of[k]=body["params"]["source_video"]
+        tasks[k]=dict(image=image,live_preview=bool(spec.get("live_preview")),status="queued",note="排队中",progress=0,queued_at=time.monotonic())
+        if spec["backend"]=="cloud":
+            tasks[k].update(cloud=True,colab=spec["cloud"]["provider"]=="colab",cloud_rate=spec["cloud"]["rate"],
+                            cloud_unit="CU" if spec["cloud"]["provider"]=="colab" else "USD")
+        if relay:
+            tasks[k]["auto_relay"]=True
+            if spec.get("workbench"):tasks[k]["relay_cloud"]=spec["cloud"]
+        if image:update_waiting_logs()
+        if spec["mode"] in ("viggle_2x","metal_scale"):source_of[k]=body["params"]["source_video"]
+        if spec.get("finish_op"):source_of[k]=body["params"]["finish_source"]
         waiting.put((k,body))
         note(k+" · "+spec["mode"]+" · "+spec["backend"])
         return dict(job_id=k,duration_plan=timing)
+def queue_relay(k):
+    """Consume a successful refinement's one-shot request under the queue lock."""
+    with guard:
+        t=tasks[k]
+        if t["status"]!="done" or not t.pop("auto_relay",False):return
+        # Admission follows completion in the same critical section. Existing
+        # jobs keep their FIFO position. The child owns its own cancel token.
+        try:
+            request=dict(params=dict(mode="viggle_2x",source_video=k+".mp4",seed=-1))
+            if "relay_cloud" in t:
+                # Parent review explicitly covers this derivative and its compute charge.
+                request["cloud"]=t["relay_cloud"]
+                review=cloud.prepare(request,j.media)
+                child=submit(None,ticket=review["ticket"])["job_id"]
+            else:child=submit(request)["job_id"]
+        except Exception as exc:
+            message="二采成片已保留，RelayVSR 2× 未排队 · "+str(exc)[:240]
+            t["relay_error"]=message
+        else:
+            t["relay_job"]=child
+            tasks[child]["relay_source"]=k
+            message="二采成片已保留，RelayVSR 2× 已排队 · "+child
+        note(k+" · "+message)
+        try:
+            with (HISTORY/k/"render.log").open("a",encoding="utf8") as log:
+                print("STAGE "+message,file=log)
+        except OSError:pass
+
+
 def worker():
     while True:
         k,body=waiting.get()
@@ -68,7 +235,11 @@ def worker():
         try:
             with guard:
                 if t['status']=="cancelled":continue
-                t.update(status="running",note="启动中")
+                t.update(status="running",note="启动中",started=time.monotonic())
+                update_waiting_logs()
+                if t["image"]:
+                    with (dest/"render.log").open("a",encoding="utf8") as log:
+                        print("STAGE 检查图片模型",file=log)
                 proc=sp.Popen([sys.executable,"-ISBu",j.__file__,dest],cwd=ROOT,env=j.g.CLEAN,start_new_session=True,stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.STDOUT,encoding="utf8",errors="replace")
                 running[k]=proc
             with proc,(dest/"render.log").open("a",encoding="utf8") as log:
@@ -77,32 +248,41 @@ def worker():
                 last=""
                 for line in proc.stdout:
                     line=line.strip()
-                    if t.get("image"):
-                        progress=re.search(r"(\d+)%.*?\|\s*(\d+)/(\d+)\s*\[",line)
-                        if progress:
-                            line="PROGRESS 图片采样 "+progress[2]+"/"+progress[3]
+                    if t["image"]:line=image_progress(line)
                     if not line or "it/s]" in line or "s/block]" in line:continue
                     print(line,file=log,flush=True)
-                    m=re.match(r'PROGRESS (.+) (\d+)/(\d+)',line)
                     with guard:
-                        if m and int(m[3])>0:t.update(note=m[1],progress=min(99,round(100*int(m[2])/int(m[3]))))
-                        else:
-                            if line.startswith(("STAGE ","Metal ·","PLAN ","Apple backend")):t.update(note=line.removeprefix('STAGE ')[:88])
+                        if t["image"] and line.startswith("MEMORY "):
+                            t["memory"]=line[7:100]
+                            continue
+                        if not stage(t,line):
                             last=line
                             note(line)
+                        elif t["note"]=="图片采样" and t["step"]==t["total"]:
+                            line="STAGE 解码图片"
+                            print(line,file=log,flush=True)
+                            stage(t,line)
+                        if not t["image"] and line.startswith(("PROGRESS ","STAGE ")):update_waiting_logs()
             with guard:
+                if t.get("cloud"):
+                    try:
+                        report=json.loads((dest/"cloud-usage.json").read_text())
+                        t["release_warning"]=report.get("released") is False and not report.get("retained") and not report.get("no_active_sessions")
+                    except (OSError,ValueError):
+                        pass
                 if t['status']=="cancelled":
                     (dest/".cancelled").touch(exist_ok=True)
                     continue
                 output="image.png" if t["image"] else "video.mp4"
                 if proc.returncode or not (dest/output).is_file():raise ValueError(last or f"Worker exit {proc.returncode}")
                 result=dict(image=k+".png") if t["image"] else dict(videos=[dict(filename=k+".mp4")])
-                t.update(status="done",progress=100,result=result)
+                t.update(status="done",progress=100,result=result,finished=time.monotonic())
+                if t.get("auto_relay"):queue_relay(k)
         except Exception as e:
             with guard:
                 note(str(e))
                 if t["status"]!="cancelled":
-                    t.update(status="error",error=str(e)[:400])
+                    t.update(status="error",error=str(e)[:400],finished=time.monotonic())
                     # Handle failures before the worker can emit an ERROR line.
                     try:
                         with (dest/"render.log").open("a",encoding="utf8") as log:
@@ -111,7 +291,12 @@ def worker():
         finally:
             with guard:
                 running.pop(k,None)
+                if t.get("live_preview"):
+                    for file in ("preview.jpg","preview.jpg.part"):
+                        try:(dest/file).unlink(missing_ok=True)
+                        except OSError:pass
                 source_of.pop(k,None)
+                update_waiting_logs()
             waiting.task_done()
 
 def release_memory():
@@ -167,25 +352,56 @@ def trash_work(name):
 def history():
     items=[]
     allowed=j.catalog()[0]
+    with guard:busy=set(active()) | set(running)
     for path in sorted(HISTORY.glob("*/video.mp4"),reverse=True):
+        if path.parent.name in busy:continue
         name=path.parent.name+".mp4"
         try:
             j.video_file(name)
             data=json.loads((path.parent/"job.json").read_text())
             if data.get("mode")=="test-pattern":continue
-            if not isinstance(data,dict) or data.get("model") not in allowed:data={"mode":data.get("mode","")} if isinstance(data,dict) else {}
+            if not isinstance(data,dict) or (data.get("model") not in allowed and data.get("backend")!="cloud" and data.get("mode") not in ("montage","excerpt","finish","metal_scale","face_preview")):data={"mode":data.get("mode","")} if isinstance(data,dict) else {}
             items.append(dict(name=name,settings=data))
         except Exception:continue
     return dict(items=items)
+def templates(body=None):
+    file=RT/"prompt-templates.json"
+    require(not file.is_symlink(),"模板路径无效")
+    if body is None:
+        if not file.is_file():return {"items":[]}
+        require(file.stat().st_size<=128*1024,"模板过大")
+        body=json.loads(file.read_text("utf8"))
+        save=False
+    else:save=True
+    values=body.get("items") if isinstance(body,dict) else None
+    require(isinstance(values,list) and len(values)<=100,"最多 100 个模板")
+    seen=set()
+    for row in values:
+        require(isinstance(row,dict) and set(row)=={"name","prompt"} and
+                all(isinstance(row[k],str) and row[k].strip() and len(row[k])<=n and
+                    "\0" not in row[k] for k,n in (("name",60),("prompt",8000))),"模板格式无效")
+        require(row["name"] not in seen,"模板名称重复")
+        seen.add(row["name"])
+    result={"items":values}
+    if save:
+        raw=json.dumps(result,ensure_ascii=False).encode()
+        require(len(raw)<=128*1024,"本机提示词模板总大小上限 128 KiB")
+        scratch=file.with_suffix("."+uuid.uuid4().hex+".tmp")
+        with scratch.open("xb") as f:f.write(raw)
+        scratch.replace(file)
+    return result
+
 def latest_video():
     for record in sorted(HISTORY.glob("*/job.json"),reverse=True):
         if record.is_symlink() or record.parent.is_symlink():continue
         if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{8}",record.parent.name):continue
         try:
             job=im.json_file(record)
-            if job.get("diagnostic") or job.get("mode") not in ("t2v","ref2v","i2v","flf2v"):continue
+            if job.get("diagnostic") or job.get("finish_op") or job.get("mode") not in ("t2v","ref2v","i2v","flf2v","viggle"):continue
             if not isinstance(job.get("prompt"),str):continue
-            j.resolve(dict(model=job["model"],params=job.copy()))
+            if job.get("backend")=="cloud" and job.get("cloud_render",{}).get("profile") in ("workbench","hosted"):
+                j.resolve(dict(model=job["model"],params=job.copy()),remote=True)
+            else:j.resolve(dict(model=job["model"],params=job.copy()))
             return job
         except (KeyError,AttributeError,OSError,TypeError,ValueError) as e:
             raise ValueError("最近一次任务的模型或素材不可用，请检查路径。") from e
@@ -267,19 +483,43 @@ class Handler(BaseHTTPRequestHandler):
         if self.command=="POST":
             size=int(self.headers.get("Content-Length","0"))
             if key=="upload":
-                ext=params.get("ext",[""])[0]
-                require(ext in "jpg jpeg heic png bmp tiff webp gif mp4 m4v mov avi webm mkv mp3 flac ogg wav aac m4a aiff".split(),"不支持的媒体类型")
-                require(0<size<=2*GIB,"文件为空或超过 2 GiB")
-                j.g.room(UPLOADS,size+4*GIB)
-                name=uuid.uuid4().hex+"."+ext
-                with (UPLOADS/name).open("xb") as f:
-                    while size:
-                        buf=self.rfile.read(min(1<<20,size))
-                        require(buf,"素材传输中断")
-                        size-=len(buf)
-                        f.write(buf)
-                return dict(path=name)
+                group=params.get("group",[""])[0]
+                return assets.receive(self.rfile,size,params.get("ext",[""])[0],
+                                      params.get("name",[""])[0],int(group) if group else None)
             require(0<=size<128*1024,"请求过大")
+            if key in ("materials","last-frame"):
+                require(self.headers.get_content_type()=="application/json","请求格式无效")
+                payload=json.loads(self.rfile.read(size))
+                if key=="materials":return assets.change(payload)
+                name=payload["name"]
+                video=j.video_file(name)
+                require(name[:-4] not in active(),"作品仍在生成，请稍后再试")
+                return assets.last_frame(video,name[:-4]+" · 尾帧.png")
+            if key=="optional-weights":
+                require(self.headers.get_content_type()=="application/json" and size<256,"下载请求无效")
+                return optional_weights.control(json.loads(self.rfile.read(size)).get("action"))
+            if key in ("model-scan","storyboard","finish","assistant","refmods","templates"):
+                require(self.headers.get_content_type()=="application/json","请求格式无效")
+                body=json.loads(self.rfile.read(size))
+                require(isinstance(body,dict),"请求格式无效")
+                if key=="templates":
+                    with guard:return templates(body)
+                if key=="refmods":
+                    with guard:return refmods.handle(body,j.media,active)
+                if key=="assistant":return mcp_local.panel(body,sys.modules[__name__])
+                if key=="model-scan":return model_scan.scan(body)
+                if key=="storyboard":return storyboard.handle(body, assets)
+                return finishing.handle(body, assets)
+            if key=="cache":
+                require(self.headers.get_content_type()=="application/json" and 0<size<512,"缓存请求无效")
+                import scale
+                body=json.loads(self.rfile.read(size))
+                with guard:
+                    require(isinstance(body,dict),"缓存请求无效")
+                    if body:
+                        require(not active() and not running,"请等待队列完成后再处理缓存")
+                        with j.g.model_lock():return scale.manage_cache(body)
+                    return scale.manage_cache({})
             if key=="model-paths":
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 data=json.loads(self.rfile.read(size))
@@ -294,8 +534,33 @@ class Handler(BaseHTTPRequestHandler):
             if key=="duration":
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 return duration.plan(json.loads(self.rfile.read(size)),j.media)
+            if key in ("cloud/prepare","cloud/confirm","cloud/discard","cloud/usage","cloud/deepinfra","cloud/switch","cloud/ssh-probe","cloud/release"):
+                require(self.headers.get_content_type()=="application/json","请求格式无效")
+                body=json.loads(self.rfile.read(size))
+                require(isinstance(body,dict),"云端请求无效")
+                if key=="cloud/usage":return cloud.check_colab()
+                if key=="cloud/release":return release_colab(body)
+                if key=="cloud/ssh-probe":
+                    import ssh_node
+                    return ssh_node.probe(body)
+                if key=="cloud/deepinfra":
+                    import deepinfra
+                    return deepinfra.check()
+                if key=="cloud/switch":
+                    with guard:
+                        require(not active() and not running,"请等队列清空后切换账号")
+                        if body.get("provider")!="deepinfra":
+                            require(not releasing_colab and not colab_lease.read(),"请先手动释放 Colab 环境再切换账号")
+                    return dict(ok=True)
+                if key=="cloud/prepare":return cloud.prepare(body,j.media)
+                ticket=body.get("ticket")
+                require(isinstance(ticket,str) and set(body)=={"ticket"},"云端确认无效")
+                if key=="cloud/discard":
+                    cloud.consume(ticket)
+                    return dict(ok=True)
+                return submit(None,ticket=ticket)
             if key=="generate":return submit(json.loads(self.rfile.read(size)))
-            if key.startswith("cancel/"):cancel(key[7:]);return dict(ok=True)
+            if key.startswith("cancel/"):return dict(ok=cancel(key[7:]))
             if key=="clear_vram":return release_memory()
             if key=="test_relay":return sample()
             if key=="test_viggle":return submit(dict(params=dict(mode="test_viggle",seed=42)))
@@ -307,24 +572,31 @@ class Handler(BaseHTTPRequestHandler):
                 adapter=None if cfg.get("fl2va",{}).get("flash") else j.PI4
                 return submit(dict(model=model,params=dict(mode="t2v",diagnostic=True,prompt="Morning sun shines through golden ginkgo leaves. A gentle breeze moves the leaves. Soft rustling sounds.",width=672,height=384,seconds=1,length=39,steps=4,sampler_name="euler",lora_name=adapter,lora_strength=1.,seed=42,quality="native")))
         else:
+            if key=="cloud":return dict(cloud.status(),colab_busy=colab_busy())
             if key=="model-paths":
                 try:return dict(items=mp.describe(mp.read()))
                 except ValueError as e:return dict(items=mp.describe({}),error=str(e))
-            if key=="health":return dict(comfy_connected=j.g.BIN.is_file() and (j.BASE/"tokenizer").exists(),active=[k for k in active() if not tasks[k].get("image")])
+            if key=="health":return dict(colab_runtime=colab_lease.public(),colab_busy=colab_busy(),comfy_connected=j.g.BIN.is_file() and (j.BASE/"tokenizer").exists(),active=[k for k in active() if not tasks[k].get("image")])
+            if key=="materials":return assets.list()
+            if key=="optional-weights":return optional_weights.status()
+            if key=="templates":return templates()
             if key=="last-video":return latest_video()
             if key=="images":
-                return dict(items=im.gallery(),model=mp.describe(mp.read())["image"],
-                            active=next((k for k in active() if tasks[k].get("image")),None))
+                with guard:current=next((k for k in active() if tasks[k].get("image")),None)
+                config=mp.describe(mp.read())
+                return dict(items=im.gallery(),model=config["image"],h3=config.get("h3image"),
+                            active=current,unfinished=None if current else im.unfinished())
             if key=="system":return machine()
             if key=="history":return history()
             if key in ("models","loras","text_encoders","vae"):
-                result={key:j.catalog_ui()[key]}
-                if key=="models":result["paths"]=mp.describe(mp.read())
+                catalog=j.catalog_ui(remote=True) if params.get("colab")==["1"] else j.catalog_ui()
+                result={key:catalog[key]}
+                if key=="models":result.update(paths=mp.describe(mp.read()),encoder_paths=catalog.get("encoder_paths",{}))
                 return result
             if key=="logs":
                 with guard:return dict(exists=True,lines=list(logs)[-300:])
             if key.startswith("job/"):
-                with guard:return tasks.get(key[4:],dict(status="error",error="任务不存在")).copy()
+                return job_status(key[4:])
         raise FileNotFoundError
     def route(self):
         try:
@@ -334,11 +606,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Host")!=host or not parsed.path.startswith(prefix):raise FileNotFoundError
             if self.command=='POST' and self.headers.get("Origin")!="http://"+host:raise FileNotFoundError
             key=unquote(parsed.path[len(prefix):]) or "index.html"
+            if key.startswith("api/preview/") and self.command!="POST":
+                k=key[len("api/preview/"):]
+                if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{8}",k):raise FileNotFoundError
+                with guard:
+                    if not tasks.get(k,{}).get("live_preview"):raise FileNotFoundError
+                return self.stream(j.location("preview.jpg",HISTORY/k),"image/jpeg")
             if key.startswith("api/asset/") and self.command!="POST":
                 p=Path(j.media(key[len("api/asset/"):]))
-                kind=mimetypes.guess_type(p.name)[0]
-                require(kind in ("image/jpeg","image/png","image/webp","image/heic","image/heif","image/gif","image/bmp","image/tiff","video/mp4","video/quicktime","video/webm"),"素材无法预览")
-                return self.stream(p,kind)
+                return self.stream(p,materials.content_type(p.name))
             if key.startswith("api/still/") and self.command!="POST":
                 return self.stream(im.image_file(key[len("api/still/"):]),"image/png")
             if key.startswith("api/output/") and self.command!="POST":return self.stream(j.video_file(key[11:]))
@@ -368,9 +644,11 @@ def main():
     try:
         while os.getppid()==parent:http.handle_request()
     finally:
+        refmods.stop()
+        mcp_local.shutdown()
         http.server_close()
         for k in active():cancel(k)
-        for p in list(running.values()):
-            try:p.wait(timeout=5)
+        for k,p in list(running.items()):
+            try:p.wait(timeout=195 if tasks.get(k,{}).get("cloud") else 5)
             except sp.TimeoutExpired:pass
 if __name__=="__main__":main()

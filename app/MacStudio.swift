@@ -16,28 +16,42 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     var grantedModels = [String:URL]()
     var pendingModels = [String:URL]()
     func add(_ menu:NSMenu,_ title:String,_ selector:Selector,_ key:String="") {
-        let item=menu.addItem(withTitle:title, action:selector,keyEquivalent:key)
+        let item=menu.addItem(withTitle:uiText(title), action:selector,keyEquivalent:key)
         item.target=self
     }
     func menu(_ name:String) -> NSMenu {
         let item=NSMenuItem()
         NSApp.mainMenu!.addItem(item)
-        let m=NSMenu(title:name)
+        let m=NSMenu(title:uiText(name))
         item.submenu=m
         return m
     }
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    private func installMenus() {
         NSApp.mainMenu=NSMenu()
         let app=menu("Stargate")
         add(app,"关于 Stargate",#selector(about))
+        let languages=NSMenu(title:"界面语言 / Language")
+        let item=app.addItem(withTitle:languages.title,action:nil,keyEquivalent:"")
+        item.submenu=languages
+        for (title,language) in [("简体中文",InterfaceLanguage.chinese),("English",.english)] {
+            let option=languages.addItem(withTitle:title,action:#selector(selectLanguage(_:)),keyEquivalent:"")
+            option.representedObject=language.rawValue
+            option.target=self
+            option.state = language == InterfaceLanguage.current ? .on : .off
+        }
         app.addItem(.separator())
-        app.addItem(withTitle:"隐藏 Stargate",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
-        app.addItem(withTitle:"退出 Stargate",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        app.addItem(withTitle:uiText("隐藏 Stargate"),action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
+        app.addItem(withTitle:uiText("退出 Stargate"),action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let edit=menu("编辑")
         for (k,title,sel) in [("z","撤销","undo:"),("x","剪切","cut:"),("c","拷贝","copy:"),("v","粘贴","paste:"),("a","全选","selectAll:")] {
-            edit.addItem(withTitle:title,action:NSSelectorFromString(sel),keyEquivalent:k)
+            edit.addItem(withTitle:uiText(title),action:NSSelectorFromString(sel),keyEquivalent:k)
         }
         let tools=menu("工作台")
+        add(tools,"人物替换…",#selector(openSwap),"K")
+        add(tools,"分镜与预设…",#selector(openShots),"B")
+        add(tools,"成片工具…",#selector(openFinish),"E")
+        add(tools,"素材库…",#selector(showMedia),"M")
+        add(tools,"视频另存为…",#selector(saveCurrent),"s")
         add(tools,"图片生成…",#selector(showImages),"i")
         add(tools,"模型路径…",#selector(showModelPaths),",")
         add(tools,"恢复最近一次视频参数",#selector(reopenVideo))
@@ -52,15 +66,46 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         add(tools,"测试 FL2VA INT8（1 秒）",#selector(testINT8))
         add(tools,"测试 Ref2V Turbo（4 步）",#selector(testReference))
         add(tools,"重新加载工作台",#selector(reload),"r")
+    }
+    private func installPreferences(in controller:WKUserContentController) {
+        // The service uses an ephemeral port. Persist the choice in the app, independent of origin.
+        let preferences = ["theme":UserDefaults.standard.string(forKey:"studioTheme") ?? "dark",
+                           "zoom":UserDefaults.standard.string(forKey:"studioZoom") ?? "100",
+                           "notify":UserDefaults.standard.string(forKey:"studioNotify") ?? "off",
+                           "metalMode":UserDefaults.standard.string(forKey:"studioMetalMode") ?? "quality",
+                           "expert":UserDefaults.standard.string(forKey:"studioExpert") ?? "0",
+                           "language":InterfaceLanguage.current.rawValue,
+                           "version":Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""]
+        guard let data=try? JSONEncoder().encode(preferences) else {return}
+        let source="window.studioPreferences = \(String(decoding:data,as:UTF8.self));"
+        controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source:source,injectionTime:.atDocumentStart,forMainFrameOnly:true))
+    }
+    @objc private func selectLanguage(_ sender:NSMenuItem) {
+        if let raw=sender.representedObject as? String {applyLanguage(raw)}
+    }
+    private func applyLanguage(_ raw:String) {
+        guard let language=InterfaceLanguage(rawValue:raw),language != InterfaceLanguage.current else {return}
+        InterfaceLanguage.current=language
+        installMenus()
+        installPreferences(in:web.configuration.userContentController)
+        taskLog.updateLanguage()
+        web.evaluateJavaScript("window.setInterfaceLanguage?.('\(language.rawValue)');void 0")
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installMenus()
         let rect=NSScreen.main?.visibleFrame ?? NSRect(x:0,y:0,width:1440,height:900)
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:min(1530,rect.width-32),height:min(1020,rect.height-35)),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         window.minSize=NSSize(width:960,height:640)
-        window.title="Stargate · Apple Silicon"
+        let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+        window.title="Stargate \(version) · Apple Silicon"
         window.isReleasedWhenClosed=false
         NotificationCenter.default.addObserver(self,selector:#selector(closeTaskLog),name:NSWindow.willCloseNotification,object:window)
         let config=WKWebViewConfiguration()
+        installPreferences(in:config.userContentController)
         config.userContentController.add(self,name:"folders")
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"modelPicker")
+        config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"videoDraft")
         config.mediaTypesRequiringUserActionForPlayback=[]
         web=WKWebView(frame:.zero,configuration:config)
         web.uiDelegate=self
@@ -84,8 +129,10 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         panel.canChooseFiles=false
         panel.canChooseDirectories=true
         panel.allowsMultipleSelection=false
-        panel.prompt="打开项目"
-        panel.message="请选择 Stargate 所在的项目文件夹 \(root.lastPathComponent)，以读取本地模型和保存作品。"
+        panel.prompt=uiText("打开项目")
+        panel.message=InterfaceLanguage.current == .english
+            ? "Choose the project folder \(root.lastPathComponent) containing Stargate to access local models and save your work."
+            : "请选择 Stargate 所在的项目文件夹 \(root.lastPathComponent)，以读取本地模型和保存作品。"
         panel.directoryURL=root
         panel.beginSheetModal(for:window){ response in
             guard response == .OK, let u=panel.url else {NSApp.terminate(nil);return}
@@ -124,15 +171,54 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     }
     func alert(_ title:String,_ text:String){
         let a=NSAlert()
-        a.messageText=title
-        a.informativeText=text
+        a.messageText=uiText(title)
+        a.informativeText=uiText(text)
+        a.addButton(withTitle:uiText("确定"))
         a.runModal()
     }
-    @objc func about(){alert("Stargate · Apple Silicon","本机视频与图片工作台。常规生成使用 Metal。高级采样、Viggle 与 RelayVSR 使用实验性 MPS 路径。可从工作台打开作品目录。")}
-    @objc func showTaskLog(){taskLog.show()}
+    @objc func about(){
+        let version=InterfaceLanguage.current.version(Bundle.main.infoDictionary ?? [:])
+        let summary=uiText("本机视频与图片工作台。常规生成使用 Metal。高级采样、Viggle 与 RelayVSR 使用实验性 MPS 路径。可从工作台打开作品目录。")
+        alert("Stargate · Apple Silicon","\(version)\n\n\(summary)")
+    }
+    @objc func showTaskLog(){
+        guard let web=web,endpoint != nil,web.url == endpoint else {taskLog.show();return}
+        web.evaluateJavaScript("window.imageLogID?.() ?? null"){[weak self] result,_ in
+            self?.taskLog.show(job:result as? String)
+        }
+    }
     @objc func closeTaskLog(){taskLog.close()}
     @objc func models(){ NSWorkspace.shared.open(layout.runtime.appendingPathComponent("weights")) }
+    @objc func openSwap(){ web.evaluateJavaScript("window.focusCharacterSwap?.();void 0") }
+    @objc func openShots(){ web.evaluateJavaScript("document.getElementById('sgBoardOpen')?.click();void 0") }
+    @objc func openFinish(){ web.evaluateJavaScript("document.getElementById('sgFinish')?.click();void 0") }
     @objc func reopenVideo(){web.evaluateJavaScript("window.reopenVideo?.(); void 0")}
+    @objc func showMedia(){web.evaluateJavaScript("window.browseMaterials?.(); void 0")}
+    @objc func saveCurrent(){web.evaluateJavaScript("window.saveSelectedMovie?.(); void 0")}
+    func saveMovie(_ name:String, master:Bool = false) {
+        guard window.attachedSheet == nil else {return}
+        let history = layout.history
+        do { _ = try VideoExport.source(name,history:history,master:master) }
+        catch { alert("无法读取作品",error.localizedDescription);return }
+        let panel=NSSavePanel()
+        panel.allowedContentTypes=[.mpeg4Movie]
+        panel.title=uiText("视频另存为")
+        panel.canCreateDirectories=true
+        panel.nameFieldStringValue=(master ? "Stargate-master-" : "Stargate-")+name
+        panel.beginSheetModal(for:window){ [weak self] res in
+            guard res == .OK, let dest=panel.url else{return}
+            DispatchQueue.global(qos:.userInitiated).async {
+                do {
+                    try VideoExport.save(name,history:history,to:dest,master:master)
+                    DispatchQueue.main.async {
+                        self?.web.evaluateJavaScript("toast('视频已保存','success');void 0")
+                    }
+                } catch {
+                    DispatchQueue.main.async { self?.alert("保存失败",error.localizedDescription) }
+                }
+            }
+        }
+    }
     @objc func showImages(){web.evaluateJavaScript("window.showImageStudio?.(); void 0")}
     @objc func showModelPaths(){web.evaluateJavaScript("window.showModelPaths?.(); void 0")}
     func syncModelAccess(){
@@ -166,19 +252,43 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     }
     func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage,
                                replyHandler:@escaping(Any?,String?)->Void) {
+        // Never inject a private draft into document-start scripts or expose it to other pages.
+        if message.name=="videoDraft" {
+            guard message.frameInfo.isMainFrame, let endpoint=endpoint, web.url==endpoint,
+                  message.frameInfo.request.url==endpoint, let body=message.body as? [String:String] else {
+                replyHandler(nil,"Unavailable");return
+            }
+            let prefs=UserDefaults.standard, key="studioVideoDraftV1"
+            // An empty string marks explicit opt-in with no valid draft yet. Absent means off.
+            switch body["action"] {
+            case "load": replyHandler(prefs.string(forKey:key),nil);return
+            case "disable": prefs.removeObject(forKey:key)
+            case "enable":
+                if prefs.string(forKey:key)==nil {prefs.set("",forKey:key)}
+            case "save":
+                guard prefs.string(forKey:key) != nil, let text=body["draft"], text.utf8.count<=131072,
+                      let record=(try? JSONSerialization.jsonObject(with:Data(text.utf8))) as? [String:Any],
+                      record["prompt"] is String, record["mode"] is String else {
+                    replyHandler(nil,"Invalid draft");return
+                }
+                prefs.set(text,forKey:key)
+            default: replyHandler(nil,"Unknown command");return
+            }
+            replyHandler(true,nil);return
+        }
         guard message.frameInfo.isMainFrame, web.url==endpoint,
               let body=message.body as? [String:String],let slot=body["slot"] else {
-            replyHandler(nil,"无法打开选择器");return
+            replyHandler(nil,uiText("无法打开选择器"));return
         }
         let panel=NSOpenPanel()
-        let isFolder=slot=="image"
-        panel.title=isFolder ? "选择 Qwen-Image 2.1 模型文件夹" : "选择模型文件"
-        panel.prompt="选择"
+        let isFolder=["image","models","h3image","depth","seedvr2","swiftvr"].contains(slot)
+        panel.title=uiText(["depth","seedvr2","swiftvr"].contains(slot) ? "选择模型根目录" : slot=="h3image" ? "选择 H3 Image 模型文件夹" : slot=="models" ? "选择模型根目录" : isFolder ? "选择 Qwen-Image 2.1 模型文件夹" : "选择模型文件")
+        panel.prompt=uiText("选择")
         panel.canChooseDirectories=isFolder
         panel.canChooseFiles = !isFolder
         panel.allowsMultipleSelection=false
         panel.resolvesAliases=true
-        let extensions=slot=="clip" ? ["gguf"] : (["fl2va","ref2va"].contains(slot) ? ["gguf","safetensors"] : ["safetensors"])
+        let extensions=slot=="clip" ? ["gguf","safetensors"] : (["fl2va","ref2va"].contains(slot) ? ["gguf","safetensors"] : ["safetensors"])
         if !isFolder {panel.allowedContentTypes=extensions.compactMap{UTType(filenameExtension:$0)}}
         let current=((body["path"] ?? "") as NSString).expandingTildeInPath
         if current.hasPrefix("/") {panel.directoryURL=URL(fileURLWithPath:current).deletingLastPathComponent()}
@@ -194,7 +304,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     @objc func link(){
         let p=NSOpenPanel()
         p.allowsMultipleSelection=true
-        p.message="关联已解压的 HyperFlow、MiniMax H3 Turbo LoRA 或 H3 Qwen3 GGUF 文件。只创建符号链接，请保留外置盘。"
+        p.message=uiText("关联已解压的 HyperFlow、MiniMax H3 Turbo LoRA 或 H3 Qwen3 GGUF 文件。只创建符号链接，请保留外置盘。")
         guard p.runModal() == .OK else{return}
         for url in p.urls {
             let n=url.lastPathComponent.lowercased()
@@ -216,11 +326,55 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     }
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage){
         guard message.frameInfo.isMainFrame,let x=message.body as? String else{return}
+        if web.url == endpoint, endpoint != nil {
+            if x=="videoDone" {
+                if UserDefaults.standard.string(forKey:"studioNotify")=="on" {
+                    if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+                    NSSound(named:"Glass")?.play()
+                }
+                return
+            }
+            let fields=x.split(separator:":").map(String.init)
+            if fields.count==2, fields[0]=="cloudLogin", ["colab","runpod","modal","colab-switch","deepinfra","deepinfra-forget"].contains(fields[1]),
+               let command=Bundle.main.url(forResource:fields[1],withExtension:"command") {
+                NSWorkspace.shared.open(command)
+                return
+            }
+            let values=["studioTheme":["light","dark"], "studioZoom":["85","90","100","110","120"],
+                        "studioNotify":["on","off"], "studioExpert":["0","1"],
+                        "studioMetalMode":["quality","int8","original"]]
+            if fields.count==2, values[fields[0]]?.contains(fields[1])==true {
+                UserDefaults.standard.set(fields[1],forKey:fields[0])
+                installPreferences(in:web.configuration.userContentController)
+                return
+            }
+        }
+        if x.hasPrefix("language:"), web.url == endpoint, endpoint != nil {
+            applyLanguage(String(x.dropFirst("language:".count)))
+            return
+        }
+        if x.hasPrefix("revealVideo:"), web.url == endpoint, endpoint != nil {
+            if let u=try? VideoExport.source(String(x.dropFirst("revealVideo:".count)),history:layout.history) {
+                NSWorkspace.shared.activateFileViewerSelecting([u])
+            }
+            return
+        }
+        if x.hasPrefix("saveMaster:"), web.url == endpoint, endpoint != nil {
+            saveMovie(String(x.dropFirst("saveMaster:".count)),master:true)
+            return
+        }
+        if x.hasPrefix("saveVideo:"), web.url == endpoint, endpoint != nil {
+            saveMovie(String(x.dropFirst("saveVideo:".count)))
+            return
+        }
         if x=="taskLog" {showTaskLog()}
         if x=="models" {models()}
         if x=="pathsSaved" {syncModelAccess()}
         if x=="pathsCancelled" {pendingModels.removeAll()}
         if x=="history" {output()}
+        if x=="uploads",web.url==endpoint,endpoint != nil {
+            NSWorkspace.shared.open(layout.runtime.appendingPathComponent("uploads",isDirectory:true))
+        }
         if x.range(of: #"^image:[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\.png$"#,options:.regularExpression) != nil {
             let job=String(x.dropFirst(6).dropLast(4))
             let url=layout.history.appendingPathComponent("\(job)/image.png")
@@ -228,6 +382,15 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         }
     }
     func webView(_ w:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void){
+        // A native "Download Video" action may arrive as a navigation.
+        if let base=endpoint, w.url == base, let url=action.request.url,
+           url.scheme==base.scheme, url.host==base.host, url.port==base.port,
+           url.deletingLastPathComponent().path==base.appendingPathComponent("api/output").path,
+           action.shouldPerformDownload {
+            decisionHandler(.cancel)
+            saveMovie(url.lastPathComponent)
+            return
+        }
         decisionHandler(action.request.url == endpoint ? .allow:.cancel)
     }
     func webView(_ webView:WKWebView,runOpenPanelWith parameters:WKOpenPanelParameters,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping ([URL]?)->Void){
@@ -240,16 +403,17 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         let a=NSAlert()
         if message.hasPrefix("将这件作品移到废纸篓？\n") {
             a.alertStyle = .warning
-            a.messageText = "将这件作品移到废纸篓？"
-            a.informativeText = String(message.dropFirst("将这件作品移到废纸篓？\n".count))
-            a.addButton(withTitle:"取消").keyEquivalent="\r"
-            a.addButton(withTitle:"移到废纸篓").hasDestructiveAction=true
+            a.messageText = uiText("将这件作品移到废纸篓？")
+            let details=message.components(separatedBy:"\n").dropFirst()
+            a.informativeText=details.prefix(1).joined() + "\n" + details.dropFirst().map(uiText).joined(separator:"\n")
+            a.addButton(withTitle:uiText("取消")).keyEquivalent="\r"
+            a.addButton(withTitle:uiText("移到废纸篓")).hasDestructiveAction=true
             a.beginSheetModal(for:window){completionHandler($0 == .alertSecondButtonReturn)}
             return
         }
-        a.messageText=message
-        a.addButton(withTitle:"确定")
-        a.addButton(withTitle:"取消")
+        a.messageText=uiText(message)
+        a.addButton(withTitle:uiText("确定"))
+        a.addButton(withTitle:uiText("取消"))
         a.beginSheetModal(for:window){completionHandler($0 == .alertFirstButtonReturn)}
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{return true}

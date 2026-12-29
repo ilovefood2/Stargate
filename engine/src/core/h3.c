@@ -961,6 +961,10 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                 }
                 max_samples = (int)llround(
                     (double)condition_frames[visual] * 32000.0 / H3_FPS);
+                /* A full, aligned 362-frame window is two video frames
+                 * longer than the reference AudioVAE's 15-second budget.
+                 * The planner already enforces that budget across tracks. */
+                if (max_samples > 32000 * 15) max_samples = 32000 * 15;
                 if (max_samples < 64000) {
                     h3_set_error(ctx,
                         "video soundtrack %zu requires at least 2 seconds; "
@@ -1093,7 +1097,8 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             size_t rows;
             if (ref2va) {
                 const h3_layout_ref *reference = &layout_references[pass];
-                if (reference->kind == H3_LAYOUT_REF_AUDIO) continue;
+                if (reference->kind == H3_LAYOUT_REF_AUDIO ||
+                    params->references[pass].prompt_only) continue;
                 rows = (size_t)reference->latent_t *
                        (size_t)reference->latent_h *
                        (size_t)reference->latent_w / 4;
@@ -1131,7 +1136,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             if (ref2va) {
                 const h3_reference *reference = &params->references[pass];
                 const h3_layout_ref *entry = &layout_references[pass];
-                if (entry->kind == H3_LAYOUT_REF_AUDIO) continue;
+                if (entry->kind == H3_LAYOUT_REF_AUDIO || reference->prompt_only) continue;
                 if (reference->kind == H3_REFERENCE_REFMOD) {
                     size_t row_elements = (size_t)entry->latent_t *
                                           (size_t)entry->latent_h *
@@ -1539,7 +1544,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                            latent_w, temporal.audio_t, temporal.frame_count,
                            keyframes, keyframe_count,
                            layout_references,
-                           ref2va ? params->reference_count : 0,
+                           ref2va ? h3_pack_dit_references(params, layout_references) : 0,
                            continuation.audio_t, continuation.audio_start};
     if (!h3_layout_build(&spec, &layout, detail, sizeof(detail))) {
         h3_set_error(ctx, "%s", detail);
@@ -1642,7 +1647,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             dit_path, "h3_shaders.metal", &text, &layout, &sigmas,
             h3_dit_active_blocks_arg(params), (unsigned)core_reuse,
             token_reduction,
-            params->ssd_streaming,
+            params->ssd_streaming, params->stream,
             spatial_rope_scale,
             params->use_slower_bf16_mlp,
             params->use_slower_bf16_qkv,
@@ -1664,7 +1669,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             dit_path, "h3_shaders.metal", &text, &layout, &sigmas,
             h3_dit_active_blocks_arg(params), (unsigned)core_reuse,
             token_reduction,
-            params->ssd_streaming,
+            params->ssd_streaming, params->stream,
             spatial_rope_scale,
             params->use_slower_bf16_mlp,
             params->use_slower_bf16_qkv,

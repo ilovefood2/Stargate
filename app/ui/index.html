@@ -4,7 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Stargate · AI 视频工作台</title>
+<link rel="icon" href="logo.svg" />
 <link rel="stylesheet" href="style.css" />
+<link rel="stylesheet" href="materials.css" />
+<link rel="stylesheet" href="model_scan.css" />
+<link rel="stylesheet" href="swap.css" />
+<link rel="stylesheet" href="storyboard.css" />
+<link rel="stylesheet" href="finishing.css" />
 </head>
 <body>
 <div class="app">
@@ -14,19 +20,22 @@
       <div class="brand-mark"><img src="logo.svg" alt="Stargate" /></div>
       <div class="brand-text">
         <h1>Stargate</h1>
-        <span>MiniMax-H3 · HyperFlow 视频工作台 <em class="ver-badge">2.0 · Mac</em></span>
+        <span>MiniMax-H3 · HyperFlow 视频工作台 <em class="ver-badge">Mac</em></span>
       </div>
     </div>
     <div class="topbar-right">
         <button type="button" id="taskLogButton" title="查看当前阶段、步数和任务日志（⌘L）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 8 3 3-3 3m6 1h4"/></svg>任务日志</button>
+        <button type="button" id="mediaBrowse" title="管理照片、视频和音频（⌘⇧M）">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg>素材库</button>
         <button type="button" id="imageStudioButton" title="用 Qwen-Image 2.1 在本机生成或编辑图片">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m4 18 4-4 3 3 5-6 5 6"/></svg>图片生成</button>
         <button type="button" id="modelPathsButton" title="设置本机或外置盘上的模型文件">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/></svg>模型路径</button>
-        <select aria-label="导出格式" title="60 fps 使用运动补偿插帧。非 16:9 将居中裁剪" id="macExport" class="select sm" style="width:130px">
+        <select aria-label="导出格式" title="60 fps 使用运动补偿插帧。原比例保留完整画面，常规高清和 4K 居中裁剪。" id="macExport" class="select sm" style="width:130px">
         <option value="native">原始尺寸 · 24</option><option value="1080">1080p · 24</option>
-        <option value="60">1080p · 60</option><option value="4k">4K · 60</option></select>
+        <option value="60">1080p · 60</option><option value="4k">4K · 60</option>
+        <option value="fit24">1080p 原比例 · 24</option><option value="fit60">1080p 原比例 · 60</option></select>
       <div class="status-chip" id="statusChip">
         <span class="dot"></span><span id="statusText">正在检查本地服务…</span>
       </div>
@@ -36,6 +45,9 @@
         <div class="res-chip" id="ramChip" title="内存 已用/总量">内存 --</div>
         <button class="res-clear" id="btnClearVram" title="回收本地服务的空闲内存，MPS 任务将在推理间隙清理未使用的缓存">释放内存</button>
       </div>
+      <select id="interfaceLanguage" class="select sm" aria-label="界面语言" title="界面语言 / Language" translate="no">
+        <option value="zh-Hans" lang="zh-Hans">简体中文</option><option value="en" lang="en">English</option>
+      </select>
       <label class="mode-switch" title="简单模式只保留核心步骤，专家模式显示全部参数">
         <span class="ms-label">专家模式</span>
         <span class="ms-toggle"><input type="checkbox" id="expertToggle"><i></i></span>
@@ -55,7 +67,7 @@
 
         <!-- Mode -->
         <section class="section">
-          <div class="section-head"><span class="sec-num">01</span><h2>生成模式</h2></div>
+          <div class="section-head"><span class="sec-num">01</span><h2>生成模式</h2><button class="text-btn" id="sgPreferences" type="button">偏好设置</button><button class="text-btn" id="mediaPick">从素材库选</button></div>
           <div class="segmented" id="modeGroup">
             <button class="seg active" data-mode="t2v" title="直接用文字描述生成视频">
               <svg viewBox="0 0 16 16"><path d="M2 3h12M2 6h8M2 9h10" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M10 10.5l4 2-4 2z" fill="currentColor"/></svg>
@@ -75,7 +87,7 @@
             </button>
             <button class="seg" data-mode="viggle" title="上传源视频与人物参考图，把视频里的角色替换成参考图人物（保留动作与声音）">
               <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.6 6.4h.01M10.4 6.4h.01" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M5.4 9.8c.8.9 1.6 1.3 2.6 1.3s1.8-.4 2.6-1.3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
-              <span>角色替换</span>
+              <span>人物替换</span>
             </button>
           </div>
           <div class="upload-row" id="uploadRow" style="display:none">
@@ -100,7 +112,7 @@
               <div class="ref-grid" id="refImages"></div>
             </div>
             <div class="ref-group" data-kind="videos">
-              <div class="ref-group-head"><span class="ref-group-title">参考视频 <span class="ref-group-sub">（音轨绑定在视频卡片上）</span></span><span class="ref-group-count" id="refVidCount">0 / 3</span></div>
+              <div class="ref-group-head"><span class="ref-group-title">参考视频 <span class="ref-group-sub">（音轨绑定在视频卡片上）</span></span><span class="ref-group-count" id="refVidCount">0 / 4</span></div>
               <div class="ref-grid" id="refVideos"></div>
             </div>
             <div class="ref-group" data-kind="audios">
@@ -128,8 +140,8 @@
             <div class="vg-group">
               <div class="vg-head"><span class="vg-title">清晰度</span><span class="vg-sub">越高越清晰，也越慢</span></div>
               <div class="vg-quality" id="vgQuality">
-                <button type="button" class="vq active" data-se="480" title="短边 480，速度最稳（推荐）">稳 480</button>
-                <button type="button" class="vq" data-se="576" title="短边 576，多人长镜头可能不稳">均衡 576</button>
+                <button type="button" class="vq" data-se="480" title="短边 480，速度最稳（推荐）">稳 480</button>
+                <button type="button" class="vq active" data-se="576" title="短边 576，多人长镜头可能不稳">均衡 576</button>
                 <button type="button" class="vq" data-se="736" title="短边 736，官方清晰档，速度较慢">清晰 736</button>
               </div>
             </div>
@@ -142,6 +154,7 @@
           <div class="section-head"><span class="sec-num">02</span><h2>模型</h2></div>
           <label class="field-label">本地模型 <span class="hint">随生成模式自动匹配</span></label>
           <select id="modelSelect" class="select"></select>
+          <button type="button" class="text-btn" id="remixPreset" hidden>Remix Animate v2 + Pika · 6 步</button>
           <div id="activeModelPath" dir="ltr"></div><div class="model-meta" id="modelMeta">加载中…</div>
           <button type="button" class="adv-toggle" id="btnAdvToggle" aria-expanded="false">
             <span class="adv-caret">▸</span>
@@ -198,9 +211,9 @@
               <div class="quality-row" id="qualityGroup">
                 <button type="button" class="quality active" data-mp="0.3">快速</button>
                 <button type="button" class="quality" data-mp="0.5">标准</button>
-                <button type="button" class="quality" data-mp="0.98">精细</button>
-                <button type="button" class="quality" data-mp="1.5">高清</button>
-                <button type="button" class="quality expert-only" data-mp="2.0">超清</button>
+                <button type="button" class="quality" data-mp="0.7">精细</button>
+                <button type="button" class="quality" data-mp="0.9">高清</button>
+                <button type="button" class="quality expert-only" data-mp="0.98">超清</button>
               </div>
             </div>
             <div class="param">
@@ -214,7 +227,7 @@
             </div>
             <div class="param expert-only">
               <label>步数 <span class="val" id="stepsVal">6</span></label>
-              <input type="range" id="steps" min="4" max="20" step="1" value="6" />
+              <input type="range" id="steps" min="2" max="20" step="1" value="6" />
             </div>
             <div class="param expert-only">
               <label>采样器</label>
@@ -249,17 +262,6 @@
           </div>
           <div class="info-note expert-only" id="modeHint">HyperFlow 推荐 euler + 6 步 + CFG 1，无需负面提示词。</div>
         </section>
-
-        <!-- Runtime console (expert only) -->
-        <section class="section expert-only" id="logSection">
-          <h3 class="section-title">
-            运行日志
-            <button type="button" class="text-btn" id="logToggleBtn" title="展开或收起日志窗口">展开</button>
-            <button type="button" class="text-btn" id="logCopyBtn" style="display:none" title="复制当前日志内容">复制</button>
-          </h3>
-          <pre class="log-console" id="logConsole" style="display:none" title="Apple 本地任务日志（每 3 秒自动刷新）">（暂无日志）</pre>
-        </section>
-
       </div>
       <div class="panel-footer">
         <button class="generate-btn" id="btnGenerate" disabled title="等待本地服务就绪…">
@@ -275,6 +277,8 @@
       <div class="preview-head">
         <h2>输出预览</h2>
         <div class="preview-actions">
+          <button class="text-btn" id="continueMovie" disabled title="提取这条作品最后一帧作为下一镜的首帧">尾帧续拍</button>
+          <button class="text-btn" id="exportMovie" disabled title="将这条视频原样保存到指定目录">另存为…</button>
           <button class="text-btn" id="btnOpenFolder">打开输出目录</button>
           <button class="text-btn" id="btnRefreshHistory">刷新历史</button>
         </div>

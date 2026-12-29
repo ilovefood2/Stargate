@@ -55,6 +55,9 @@ typedef struct {
      * -1 for a single-latent file. Ignored for the other kinds. */
     float strength;
     int member;
+    /* H3_REFERENCE_IMAGE only. Keep its numbered picture in the vision
+     * prompt but omit this image from the VAE and DiT reference segments. */
+    int prompt_only;
 } h3_reference;
 
 typedef enum {
@@ -152,6 +155,15 @@ typedef struct {
 
 typedef int (*h3_latent_preview_callback)(const h3_latent_preview *preview,
                                           void *opaque);
+
+/* Per-render SSD optimizations for dense video transformers. The zero
+ * initialization keeps the original BF16 path. A cache holds the patched
+ * projections of this job only. INT8 changes floating point results. */
+typedef struct {
+    unsigned cache_blocks;
+    int int8;
+    int head_major; /* emit BF16 Q/K/V in the layout used by dense attention */
+} h3_stream_config;
 typedef int (*h3_progress_callback)(const char *phase, int completed, int total,
                                     void *opaque);
 
@@ -351,7 +363,15 @@ typedef struct {
     const char *text_encoder_directory;
     const char *text_encoder_lora;
     float text_encoder_lora_strength;
+    h3_stream_config stream;
 } h3_params;
+
+/* Upper bound for extra projection storage, including one INT8 scratch
+ * block. Each dense H3 block has 385351680 values plus row scales. */
+static inline uint64_t h3_stream_storage(h3_stream_config config) {
+    return config.int8 ? (config.cache_blocks + 1ull) * (368ull << 20) :
+                          config.cache_blocks * (736ull << 20);
+}
 
 enum {
     H3_SAMPLER_EULER = 0,

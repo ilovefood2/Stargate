@@ -1016,12 +1016,12 @@ int h3_image_generate(h3_image_ctx *ctx, const h3_image_params *params,
     if (!h3_layout_build(&spec, &layout, error, error_size)) goto done;
     dit = reference_count
         ? h3_dit_load_conditioned(ctx->transformer, ctx->shaders, &text,
-            &layout, &sigmas, H3_DIT_BLOCKS, 1, 0, 1 /* SSD streaming */, 1.0f,
+            &layout, &sigmas, H3_DIT_BLOCKS, 1, 0, 1, (h3_stream_config){0}, 1.0f,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, loras, lora_count, NULL,
             condition_rows, condition_elements, NULL, 0,
             dit_progress, &state, error, error_size)
         : h3_dit_load_t2va(ctx->transformer, ctx->shaders, &text, &layout,
-            &sigmas, H3_DIT_BLOCKS, 1, 0, 1 /* SSD streaming */, 1.0f,
+            &sigmas, H3_DIT_BLOCKS, 1, 0, 1, (h3_stream_config){0}, 1.0f,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, loras, lora_count, NULL,
             dit_progress, &state, error, error_size);
     if (!dit) goto done;

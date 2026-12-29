@@ -11,6 +11,15 @@ struct TestTaskLog {
         precondition(LogSnapshot.parse("old",result:false,cancelled:true).stage=="已停止")
         precondition(LogSnapshot.parse("old",result:true).stage=="已完成")
         precondition(LogSnapshot.parse("",result:false).fraction==nil)
+        let q=LogSnapshot.parse("STAGE 排队中 · 前方 1 项 · 视频 · 采样已提交 9/20",result:false)
+        precondition(q.stage.contains("前方 1 项") && q.stage.contains("9/20") && q.fraction==nil && !q.ended)
+        let decode=LogSnapshot.parse("PROGRESS 图片采样 40/40\nSTAGE 解码图片",result:false)
+        precondition(decode.stage=="解码图片" && decode.fraction==nil && !decode.ended)
+        let info=["CFBundleShortVersionString":"2.7.1","CFBundleVersion":"89"]
+        precondition(InterfaceLanguage.chinese.version(info) == "版本 2.7.1（构建号 89）")
+        precondition(InterfaceLanguage.english.version(info) == "Version 2.7.1 (Build 89)")
+        precondition(InterfaceLanguage(rawValue:"invalid") == nil)
+        precondition(InterfaceLanguage.chinese.stage(q.stage) == q.stage)
         print("Task log checks passed")
     }
 }

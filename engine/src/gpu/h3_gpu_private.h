@@ -105,6 +105,7 @@ typedef struct { uint32_t rows, width, slots, gate_slot; } gate_args;
 typedef struct {
     uint32_t sequence, heads, head_dim, rope_half, grouped;
     float epsilon;
+    uint32_t head_major;
 } qkv_args;
 
 typedef struct { uint32_t outer, inner; } weight_norm_args;

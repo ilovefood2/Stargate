@@ -1,0 +1,18 @@
+#pathDialog #pathTabs { flex-wrap: wrap; gap: 0 16px; }
+#pathDialog #pathTabs button { flex-shrink: 0; }
+#pathDialog .model-scan { padding: 16px 0; font-size: 12px; }
+#pathDialog .model-scan .scan-controls { display:flex; align-items:center; gap:12px; margin: 12px 0; }
+#pathDialog .model-scan .scan-controls button { flex-shrink:0; }
+#pathDialog .model-scan .scan-controls .path-tip { margin:0; overflow-wrap:anywhere; }
+#pathDialog .scan-entry { display:grid; grid-template-columns: 124px minmax(0,1fr) auto; align-items:center; gap: 12px; padding:11px 0; border-top:1px solid var(--border); }
+#pathDialog .scan-entry strong { color: var(--text); font-weight: 550; }
+#pathDialog .scan-path { font: 11px/1.5 ui-monospace, monospace; color:#c6cde0; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; }
+#pathDialog .scan-entry small { color:var(--text-dim,#99a7bd); }
+#pathDialog .scan-entry button { padding:6px 10px; min-width: 68px; }
+#pathDialog .scan-cards { display:flex; flex-wrap:wrap; gap:6px; }
+#pathDialog .scan-cards span { padding:5px 9px; border-radius:7px; background:var(--panel); border:1px solid var(--border); }
+#pathDialog .scan-results .warn { color:var(--amber); overflow-wrap:anywhere; }
+#pathDialog .scan-results .ready { color:var(--green); }
+#pathDialog .scan-results p { margin-block: 9px; }
+#advBody .row-2:has(#clipSelect) { grid-template-columns:minmax(0,1fr); }
+#clipSelect { max-width:100%; }

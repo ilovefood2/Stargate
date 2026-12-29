@@ -1,0 +1,171 @@
+"""Non-destructive finishing. Accept only IDs in the local gallery and media catalog."""
+import math
+from pathlib import Path
+import re
+import subprocess as sp
+import tempfile
+from fractions import Fraction
+
+import jobs
+from pipeline import CLEAN, GIB, probe, require, room, say
+from storyboard import _edit_lock, _run, _publish
+
+
+def media_info(name):
+    path = Path(jobs.video_file(name))
+    video, duration, sound = probe(path)
+    require(video and math.isfinite(duration) and duration > 0, "无法读取视频")
+    master = path.with_name("native.mp4")
+    return path, dict(width=video["width"], height=video["height"],
+                      seconds=duration, audio=sound, bytes=path.stat().st_size,
+                      fps=round(float(Fraction(video["avg_frame_rate"])), 4),
+                      master=not master.is_symlink() and master.is_file() and master.stat().st_size > 0)
+
+
+def scenes(path, duration, threshold):
+    require(.05 <= threshold <= .95, "场景阈值无效")
+    r = sp.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-i", path,
+                "-an", "-filter_threads", "2", "-vf",
+                f"scale=320:-2,select='gt(scene,{threshold})',metadata=print:file=-",
+                "-f", "null", "-"], env=CLEAN, capture_output=True, timeout=180)
+    require(r.returncode == 0, "无法分析镜头")
+    points = [0.]
+    for t in re.findall(rb"pts_time:([0-9.]+)", r.stdout):
+        sec = round(float(t), 4)
+        if points[-1]+.2 <= sec <= duration-.2:
+            points.append(sec)
+    return dict(cuts=points+[duration])
+
+
+def sound_edit(path, output, length, op, track=None, volume=1., mix=False):
+    # Preserve the original video bitstream when changing only the soundtrack.
+    args = ["-i", path]
+    if op == "mute":
+        args += ["-an", "-map", "0:v:0"]
+    else:
+        require(track and probe(track)[2] and 0 <= volume <= 3, "请选择有效的音轨和音量")
+        args += ["-i", track]
+        a = f"[1:a:0]asetpts=PTS-STARTPTS,volume={volume},apad"
+        if mix:
+            require(probe(path)[2], "原片没有音轨，请使用替换音轨")
+            a += "[add];[0:a:0]asetpts=PTS-STARTPTS,apad[base];[base][add]amix=inputs=2:normalize=0,alimiter=limit=0.95:latency=1"
+        args += ["-filter_complex", a+"[mixed]", "-map", "0:v:0", "-map", "[mixed]",
+                 "-c:a", "aac", "-b:a", "256k", "-t", str(length)]
+    _run(*args, "-c:v", "copy", "-movflags", "+faststart", output)
+
+
+def handle(body, assets):
+    name, op = body["name"], body["op"]
+    src, info = media_info(name)
+    if op == "info":
+        return info
+    seconds = info["seconds"]
+    require(seconds <= 600, "请选择 10 分钟以内的作品")
+    with _edit_lock, tempfile.TemporaryDirectory(dir=jobs.HISTORY, prefix=".finish-") as folder:
+        room(jobs.HISTORY, 3 * GIB)
+        tmp = Path(folder)
+        if op == "scenes":
+            return scenes(src, seconds, float(body.get("threshold", .29)))
+        if op == "frame":
+            t = float(body["time"])
+            require(0 <= t <= seconds+.05, "帧时间无效")
+            # Seek to the start of the displayed frame, including a paused final frame.
+            n = min(round(seconds*info["fps"])-1, math.floor(t*info["fps"]+1e-5))
+            t = max(0, (n-.01)/info["fps"])
+            out = tmp/"frame.png"
+            _run("-ss", str(t), "-i", src, "-map", "0:v:0", "-frames:v", "1", "-update", "1", out)
+        elif op == "audio":
+            require(info["audio"], "原片没有音轨")
+            out = tmp/"audio.wav"
+            _run("-i", src, "-vn", "-ar", "48000", "-ac", "2", out)
+        elif op == "material":
+            out = src
+        elif op in ("mute", "replace", "mix", "speed"):
+            out = tmp/"video.mp4"
+            sources = [name]
+            if op == "speed":
+                speed = float(body["speed"])
+                require(.5 <= speed <= 2 and seconds/speed <= 600, "变速范围为 0.5–2 倍，输出最长 10 分钟")
+                track = ["-af", f"atempo={speed}", "-c:a", "aac", "-b:a", "256k"] if info["audio"] else ["-an"]
+                _run("-i", src, "-vf", f"setpts=(PTS-STARTPTS)/{speed},fps={info['fps']}",
+                     *track, "-c:v", "libx264", "-crf", "14", "-threads", "3", "-pix_fmt", "yuv420p",
+                     "-movflags", "+faststart", out)
+                seconds /= speed
+            else:
+                track = None
+                if op != "mute":
+                    track = jobs.media(body["track"])
+                    sources.append(body["track"])
+                sound_edit(src, out, seconds, op, track, float(body.get("volume", 1.)), op=="mix")
+            return _publish(out, "finish", sources, seconds,
+                            info["audio"] if op=="speed" else op!="mute")
+        else:
+            raise ValueError("未知后期操作")
+        require(out.is_file() and out.stat().st_size, "未提取到可用素材")
+        with out.open("rb") as stream:
+            return assets.receive(stream, out.stat().st_size, out.suffix[1:], name[:-4]+"-"+out.name)
+
+
+def configure(spec, params):
+    kind = params.get("finish_op")
+    if not kind:
+        return
+    require(kind in ("extend", "dub") and spec["backend"]=="metal" and not spec.get("swap")
+            and not spec.get("soundtrack") and not spec.get("mute"), "续写或配音需要 Metal 和生成音轨")
+    source, info = media_info(params["finish_source"])
+    require(info["seconds"] <= 600, "原片过长")
+    spec.update(finish_op=kind, source_movie=str(source), source_duration=info["seconds"])
+    if kind=="dub":
+        require(spec["mode"]=="ref2v" and .2 <= info["seconds"] <= 15.05 and
+                abs(spec["seconds"]-info["seconds"]) < .05 and len(spec["videos"])==1, "配音需要不超过 15 秒的原片")
+        spec["quality"]="native"
+    else:
+        overlap = int(params.get("overlap", 39))
+        require(spec["mode"] in ("t2v","ref2v") and overlap in (22,39,56)
+                and info["seconds"]*24 >= overlap+1, "请缩短衔接帧数，或选择更长的原片")
+        total = round(spec["seconds"]*24)+overlap
+        require(total<=362, "续写时长加衔接部分不能超过 362 帧")
+        spec.update(overlap=overlap, frames=total+(5-total)%17)
+
+
+def prepare(spec, model, tmp, env):
+    if spec.get("finish_op")!="extend":
+        return
+    say("STAGE 编码上个镜头的画面与声音")
+    target=tmp/"tail.safetensors"
+    jobs.g.run([jobs.g.BIN.with_name("StargateMedia"),"tail",model,spec["source_movie"],
+                str(spec["width"]),str(spec["height"]),str(spec["overlap"]),target,
+                jobs.g.BIN.parent.parent/"Resources"])
+    env.update(STARGATE_RENDER_CONTINUE_LATENT=str(target), STARGATE_RENDER_OVERLAP=str(spec["overlap"]))
+
+
+def complete(spec, dest, tmp):
+    if not spec.get("finish_op"):
+        return
+    src=spec["source_movie"]
+    new=dest/"native.mp4"
+    duration=spec["source_duration"]
+    if spec["finish_op"]=="dub":
+        say("STAGE 保留原片视频流，替换为生成的声音")
+        sound_edit(src, tmp/"dub.mp4", duration, "replace", new)
+        (tmp/"dub.mp4").replace(new)
+        spec.update(seconds=duration, dub_copy=True)
+        return
+    say("STAGE 去除重叠帧，衔接原片与续写")
+    w,h=spec["width"],spec["height"]
+    start=spec["overlap"]/24
+    seconds=spec["seconds"]
+    base=round(duration*24)/24
+    scale=f"fps=24,scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,format=yuv420p"
+    def audio(path, idx, t, length):
+        channel=f"[{idx}:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,apad" if probe(path)[2] else "anullsrc=r=48000:cl=stereo"
+        return f"{channel},atrim=start={t}:duration={length},asetpts=PTS-STARTPTS[a{idx}]"
+    graph=";".join([f"[0:v]{scale},trim=duration={base},setpts=PTS-STARTPTS[v0]",
+                    f"[1:v]{scale},trim=start_frame={spec['overlap']}:end_frame={spec['overlap']+round(seconds*24)},setpts=PTS-STARTPTS[v1]",
+                    audio(src,0,0,base), audio(new,1,start,seconds),
+                    "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"])
+    jobs.g.ff("-i",src,"-i",new,"-filter_complex",graph,"-map","[v]","-map","[a]",
+              "-threads","3","-c:v","libx264","-crf","14","-c:a","aac","-b:a","256k",tmp/"join.mp4")
+    require(abs(probe(tmp/"join.mp4")[1]-base-seconds)<.045,"续写时长校验失败")
+    (tmp/"join.mp4").replace(new)
+    spec.update(seconds=base+seconds)

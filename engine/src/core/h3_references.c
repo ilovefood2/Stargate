@@ -337,7 +337,7 @@ int h3_refmod_reference(const h3_reference *reference, size_t index,
     return ok;
 }
 
-/* The 9 images / 3 videos / 3 audio inputs rule (h3_valid_params) once
+/* The 9 images / 4 videos / 3 audio inputs rule (h3_valid_params) once
  * every RefMod's contents are known: a RefMod counts as what its member
  * is, read from the layout entry h3_refmod_reference filled. */
 int h3_reference_limits(const h3_params *params,
@@ -361,9 +361,9 @@ int h3_reference_limits(const h3_params *params,
             break;
         }
     }
-    if (images > 9 || videos > 3 || audio_inputs > 3) {
+    if (images > 9 || videos > 4 || audio_inputs > 3) {
         snprintf(error, error_size,
-                 "Ref2VA limits are 9 images, 3 videos, and 3 audio inputs");
+                 "Ref2VA limits are 9 images, 4 videos, and 3 audio inputs");
         return 0;
     }
     return 1;

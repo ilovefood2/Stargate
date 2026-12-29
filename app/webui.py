@@ -4,13 +4,17 @@ from pathlib import Path
 from pipeline import RUNTIME
 
 UI = Path(__file__).with_name("ui")
-SCRIPTS = ("workbench.js", "model_settings.js", "image_studio.js", "duration.js", "start.js")
-PUBLIC = {"index.html", "style.css", "logo.svg", "prompt-library.json"}
+SCRIPTS = ("language.js", "workbench.js", "model_settings.js", "model_scan.js", "image_studio.js", "duration.js", "longform.js", "materials.js", "swap.js", "refmods.js", "finishing.js", "scale.js", "advanced.js", "assistant.js", "storyboard.js", "workspace.js", "composer.js", "draft.js", "ssh_gpu.js", "cloud.js", "start.js")
+PUBLIC = {"index.html", "style.css", "materials.css", "model_scan.css", "swap.css", "storyboard.css", "finishing.css", "logo.svg", "prompt-library.json"}
 
 
 @lru_cache(maxsize=1)
 def script():
-    return b"\n;\n".join((UI / name).read_bytes() for name in SCRIPTS)
+    # Only bundle-owned translations are executable. Never load them from the media library.
+    catalog = (UI / "en.json").read_bytes()
+    return b"const studioEnglish = " + catalog + b";\n" + b"\n;\n".join(
+        (UI / name).read_bytes() for name in SCRIPTS
+    )
 
 
 def page(path):

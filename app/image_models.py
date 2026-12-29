@@ -2,6 +2,7 @@
 from pathlib import Path
 import functools
 import json
+import math
 import os
 import re
 import struct
@@ -14,7 +15,12 @@ RUNTIME = g.RUNTIME
 HERETIC = RUNTIME/"image-models/Qwen-Image-2.1-Heretic-mlx-4bit"
 H3_HERETIC = RUNTIME/"encoders/Qwen3-VL-32B-Ultra-Heretic-H3-IQ2_XXS-vision.gguf"
 MFLUX = Path.home()/".local/share/uv/tools/mflux/bin"
-ENTRY = MFLUX/"mflux-generate-qwen-2.1-edit"
+ENTRY = MFLUX/"mflux-generate-qwen-2.1"
+EDIT_ENTRY = MFLUX/"mflux-generate-qwen-2.1-edit"
+ENGINES = {"generate": ENTRY, "edit": EDIT_ENTRY}
+IMAGE_FIELDS = ("image_engine","quantize","compute_precision","low_ram","guidance","negative_prompt",
+                "image_strength","step_cache_ratio","edit_strength","reference_resolution",
+                "auto_mask","use_kv_cache","use_step_cache")
 STOCK = Path.home()/".cache/huggingface/hub/models--Qwen--Qwen-Image-2.1/snapshots/d26bb61231c349cf6b7896fa83353113880e1ba3"
 if not STOCK.is_dir():
     STOCK=next((p.parent for p in sorted(STOCK.parent.glob("*/model_index.json"))),STOCK)
@@ -79,48 +85,187 @@ def label(folder):
     if folder==STOCK:return "Qwen-Image 2.1 · 原版"
     return folder.name
 
-def resolve(folder,params,seed,media):
-    require(ENTRY.is_file() and (MFLUX/"python").is_file(),"图片推理需要本机 mflux")
-    _,bits=inspect_folder(folder)
-    text=params.get("prompt","").strip()
-    require(0<len(text)<=5000 and "\0" not in text,"请输入 1–5000 字的图片提示词")
-    w,h,steps=[int(params[x]) for x in ("width","height","steps")]
+def image_options(params,bits,has_refs):
+    """Normalize the UI and legacy jobs to the options supported by each CLI."""
+    def number(key,default,low,high,label,integer=False):
+        value=params.get(key,default)
+        require(type(value) in (float,int) and low<=value<=high and math.isfinite(value)
+                and (not integer or int(value)==value),f"{label}需在 {low}–{high} 之间")
+        return int(value) if integer else value
+
+    def toggle(key,default):
+        value=params.get(key,default)
+        require(type(value) is bool,"图片开关参数无效 · "+key)
+        return value
+
+    def phrase(key,limit):
+        value=params.get(key,"")
+        require(isinstance(value,str) and len(value)<=limit and "\0" not in value,
+                f"图片文字参数无效，最多 {limit} 字")
+        return value.strip()
+
+    engine=params.get("image_engine","auto")
+    if engine=="auto":engine="edit" if has_refs else "generate"
+    require(engine in ("generate","edit"),"请选择标准生成或指令编辑")
+    q=params.get("quantize",bits or 4)
+    require((type(q) is int and q in (4,6,8)) or q=="none","不支持的图片量化精度")
+    require(not bits or q==bits,f"所选模型已量化为 {bits} bit，无法重新量化")
+    precision=params.get("compute_precision","default")
+    require(precision in ("default","float16"),"不支持的计算精度")
+    guidance=number("guidance",1,1,20,"引导强度")
+    negative=phrase("negative_prompt",5000)
+    require(not negative or guidance>1,"负面提示词需要将引导强度设为大于 1")
+    require(engine=="edit" or guidance==1 or negative,"标准生成的引导强度大于 1 时，请填写负面提示词")
+    opts=dict(image_engine=engine,quantize=q,compute_precision=precision,low_ram=toggle("low_ram",True),
+              guidance=guidance,negative_prompt=negative)
+    if engine=="generate":
+        if has_refs:opts["image_strength"]=number("image_strength",0.6,0.01,0.99,"原图保留强度")
+        opts["step_cache_ratio"]=number("step_cache_ratio",0,0,0.5,"采样复用比例")
+    else:
+        opts["use_kv_cache"]=toggle("use_kv_cache",True)
+        opts["use_step_cache"]=toggle("use_step_cache",False)
+        require(not opts["use_step_cache"] or opts["use_kv_cache"],"编辑的步缓存需要启用 KV 缓存")
+        if has_refs:
+            opts["edit_strength"]=number("edit_strength",1,0.01,1,"编辑强度")
+            opts["reference_resolution"]=number("reference_resolution",1024,256,2048,"参考图分辨率",True)
+            require(opts["reference_resolution"]%32==0,"参考图分辨率须为 32 的倍数")
+            opts["auto_mask"]=phrase("auto_mask",200)
+    return opts
+
+def manual_mask(params,refs,media):
+    """A local finishing pass. No CLI or diffusion mask option is implied."""
+    mask=params.get("manual_mask")
+    if mask is None:return None
+    require(refs and isinstance(mask,str) and re.fullmatch(r"[a-f0-9]{32}\.(?:png|jpe?g|webp)",mask),
+            "手动蒙版需要底图和一张 PNG、JPEG 或 WebP 黑白图")
+    feather=params.get("mask_feather",0)
+    flip=params.get("mask_invert",False)
+    require(type(flip) is bool and type(feather) is int and 0<=feather<=64,
+            "蒙版羽化范围为 0–64 像素")
+    return dict(path=media(mask),base=refs[0],feather=feather,invert=flip)
+
+
+def prepare_mask(spec,work):
+    """Decode and align both inputs before an expensive model run."""
+    mask=spec.get("composite")
+    if not mask:return None
+    g.say("STAGE 准备底图和手动蒙版")
+    width,height=spec["width"],spec["height"]
+    source,plane=work/"mask-source.png",work/"mask-gray.raw"
+    filters=["format=gray",f"scale={width}:{height}:flags=bilinear","format=gray"]
+    if mask["invert"]:filters.append("negate")
+    if mask["feather"]:filters.append("gblur=sigma="+str(mask["feather"])+":steps=3")
+    g.ff("-protocol_whitelist","file","-i",mask["path"],"-vf",",".join(filters),
+         "-frames:v","1","-f","rawvideo","-pix_fmt","gray",plane)
+    require(plane.is_file() and plane.stat().st_size==width*height and any(plane.read_bytes()),
+            "蒙版没有显示生成结果的区域，请检查黑白方向")
+    g.ff("-protocol_whitelist","file","-i",mask["base"],"-frames:v","1","-vf",
+         f"scale={width}:{height}:flags=lanczos,setsar=1,format=rgba",source)
+    require(source.is_file() and source.stat().st_size,"无法准备蒙版底图")
+    return source,plane
+
+
+def composite_mask(generated,spec,prepared):
+    if not prepared:return generated
+    base,mask=prepared
+    width,height=spec["width"],spec["height"]
+    result=generated.with_name("masked.png")
+    g.say("STAGE 按手动蒙版合成图片")
+    # Duplicate mask luma to all RGB planes. A YUV merge would also alter protected pixels.
+    graph=("[0:v]format=gbrap[a];[1:v]format=gbrap[b];[2:v]split=4[g][b1][r][alpha];"
+           "[g][b1][r][alpha]mergeplanes=map0s=0:map1s=1:map2s=2:map3s=3:format=gbrap[m];"
+           "[a][b][m]maskedmerge,format=rgba[out]")
+    g.ff("-i",base,"-i",generated,"-f","rawvideo","-pix_fmt","gray","-s",f"{width}x{height}",
+         "-i",mask,"-filter_complex",graph,"-map","[out]","-frames:v","1",result)
+    g.check_stop()
+    require(result.is_file() and result.stat().st_size,"手动蒙版合成失败")
+    return result
+
+
+def resolve(folder,params,seed,media,*,remote=False):
+    bits=None if remote and folder==STOCK else inspect_folder(folder)[1]
+    text=params.get("prompt","")
+    require(isinstance(text,str) and 0<len(text.strip())<=5000 and "\0" not in text,"请输入 1–5000 字的图片提示词")
+    w,h,steps=[params.get(x) for x in ("width","height","steps")]
+    require(all(type(n) is int for n in (w,h,steps)),"画布和步数必须为整数")
     require(256<=w<=2048 and 256<=h<=2048 and w%32==h%32==0 and w*h<=2400000,
             "请使用 256–2048 范围内的 32 的倍数，最多 240 万像素")
-    require(1<=steps<=80,"图片步数需在 1–80 之间")
-    source=params.get("source")
-    if source:
-        require(str(source).lower().endswith((".jpeg",".jpg",".webp",".png")), "参考图支持 PNG、JPEG 或 WebP")
-        source=media(source)
-    return dict(mode="image",backend="mlx",model=str(folder),bits=bits,source=source,seed=seed,
-                width=w,height=h,steps=steps,prompt=text)
+    require(2<=steps<=80,"图片步数需在 2–80 之间")
+    refs=params.get("sources",[])
+    if params.get("source"):
+        require(not refs,"参考图参数重复")
+        refs=[params["source"]]
+    require(isinstance(refs,list) and len(refs)<=10,"最多使用 10 张参考图")
+    opts=image_options(params,bits,bool(refs))
+    entry=ENGINES[opts["image_engine"]]
+    require(remote or (entry.is_file() and (MFLUX/"python").is_file()),"未找到本机 mflux 命令 · "+entry.name)
+    require(entry==EDIT_ENTRY or len(refs)<=1,"标准生成最多使用 1 张底图，多图请选指令编辑")
+    require(steps>=10 or not (opts.get("step_cache_ratio") or opts.get("use_step_cache")),"步缓存需要至少 10 步")
+    require(not params.get("auto_mask") or (entry==EDIT_ENTRY and refs),"自动蒙版需要指令编辑及参考图")
+    sources=[]
+    for ref in refs:
+        require(isinstance(ref,str) and ref.lower().endswith((".jpeg",".jpg",".webp",".png")),
+                "参考图支持 PNG、JPEG 或 WebP")
+        sources.append(media(ref))
+    return dict(mode="image",backend="mlx",model=str(folder),bits=bits,sources=sources,seed=seed,
+                width=w,height=h,steps=steps,prompt=text.strip(),composite=manual_mask(params,sources,media),**opts)
 
 def command(s,txt,out):
-    cmd=[MFLUX/"python","-IBu",ENTRY,"--model",s["model"],"--prompt-file",txt,"--seed",str(s["seed"]),
+    entry=ENGINES[s["image_engine"]]
+    cmd=[MFLUX/"python","-IBu",entry,"--model",s["model"],"--prompt-file",txt,"--seed",str(s["seed"]),
          "--width",str(s["width"]),"--height",str(s["height"]),"--steps",str(s["steps"]),
-         "--low-ram","--output",out]
-    if not s["bits"]:cmd+=["--quantize","4"]
-    if s["source"]:cmd+=["--image-paths",s["source"]]
+         "--guidance",str(s["guidance"]),"--output",out]
+    if s["low_ram"]:cmd.append("--low-ram")
+    if not s["bits"]:cmd+=["--quantize",str(s["quantize"])]
+    if s["compute_precision"]!="default":cmd+=["--compute-precision",s["compute_precision"]]
+    if s["negative_prompt"]:cmd.append("--negative-prompt="+s["negative_prompt"])
+    if entry==ENTRY:
+        if s["step_cache_ratio"]:cmd+=["--step-cache-ratio",str(s["step_cache_ratio"])]
+        if s["sources"]:cmd+=["--image",s["sources"][0],str(s["image_strength"])]
+    else:
+        if not s["use_kv_cache"]:cmd.append("--no-use-kv-cache")
+        if s["use_step_cache"]:cmd.append("--use-step-cache")
+        if s["sources"]:
+            cmd+=["--strength",str(s["edit_strength"]),"--output-resolution",str(s["reference_resolution"])]
+            if s["auto_mask"]:cmd.append("--auto-mask="+s["auto_mask"])
+            cmd+=["--image-paths",*s["sources"]]
     return cmd
+
+def launch_command(spec,txt,out):
+    cmd=command(spec,txt,out)
+    if spec["low_ram"]:
+        # Keep the exact mflux CLI and all user options. The adapter holds no weights of its own.
+        cmd.insert(2,Path(__file__).with_name("qwen_low_memory.py"))
+        cmd.extend(["--mlx-cache-limit-gb","0.25"])
+    return cmd
+
+def memory_report(used,reclaimable,level,swap):
+    g.say(f"MEMORY 进程 {used/GIB:.1f} GiB · 可回收 {reclaimable/GIB:.1f} GiB · "
+          f"压力{level} · 近 8 秒交换写入 {swap:.0f} MiB")
+
 
 def render(spec,dest):
     from resource_guard import Budget
     g.room(dest,12*GIB)
     with g.model_lock(),tempfile.TemporaryDirectory(dir=dest,prefix=".image-") as scratch:
+        prepared=prepare_mask(spec,Path(scratch))
         txt=Path(scratch)/"prompt.txt"
         out=Path(scratch)/"image.png"
         txt.write_text(spec["prompt"],encoding="utf-8")
-        g.say("STAGE MLX · 载入 "+label(Path(spec["model"])))
-        budget=Budget(ROOT)
-        g.run(command(spec,txt,out),{"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","HF_HUB_DISABLE_TELEMETRY":"1",
-              "TOKENIZERS_PARALLELISM":"false","PYTHONUNBUFFERED":"1","MFLUX_QWEN21_W8A8":""},budget)
+        quant="不量化" if spec["quantize"]=="none" else f'{spec["quantize"]}-bit'
+        g.say(f'MLX · {ENGINES[spec["image_engine"]].name} · {quant} · {spec["steps"]} 步')
+        g.say("STAGE 加载模型和准备输入")
+        budget=Budget(ROOT,report=memory_report,image=True)
+        g.run(launch_command(spec,txt,out),{"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","HF_HUB_DISABLE_TELEMETRY":"1",
+              "TOKENIZERS_PARALLELISM":"false","PYTHONUNBUFFERED":"1","MFLUX_QWEN21_W8A8":""},budget,live_progress=True)
         g.check_stop()
+        g.say("STAGE 校验并保存图片")
         require(out.is_file() and not out.is_symlink(),"图片生成未完成，未产生 PNG 文件")
         with out.open("rb") as fp:
             header=fp.read(24)
             require(header[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",header[16:])==(spec["width"],spec["height"]),
                     "输出的图片格式或尺寸不符")
-        os.replace(out,dest/"image.png")
+        os.replace(composite_mask(out,spec,prepared),dest/"image.png")
         g.say("PROGRESS 图片已保存 1/1")
 
 def image_file(name):
@@ -130,6 +275,62 @@ def image_file(name):
     require(not folder.is_symlink() and not p.is_symlink() and p.is_file() and p.resolve().parent==folder,
             "图片文件不可用")
     return p
+
+def picture_settings(data):
+    fields=("width","height","seed","steps","prompt","image_label","image_path")+IMAGE_FIELDS
+    photo={k:data[k] for k in fields if k in data}
+    # Before the engine selector every job, including text-only, ran the edit CLI.
+    photo.setdefault("image_engine","edit")
+    sources=data.get("sources",[]) or ([data["source"]] if data.get("source") else [])
+    if not isinstance(sources,list):sources=[]
+    photo["sources"]=[s for s in sources[:10] if isinstance(s,str) and
+                      re.fullmatch(r"[0-9a-f]{32}\.(?:jpe?g|webp|png)",s)]
+    mask=data.get("manual_mask")
+    if photo["sources"] and isinstance(mask,str) and re.fullmatch(r"[0-9a-f]{32}\.(?:jpe?g|png|webp)",mask):
+        feather=data.get("mask_feather",0)
+        if type(feather) is int and 0<=feather<=64:
+            photo.update(manual_mask=mask,mask_invert=data.get("mask_invert") is True,mask_feather=feather)
+    return photo
+
+def image_failure(lines, fallback="上次图片任务未完成"):
+    error=next((s[6:256] for s in reversed(lines) if s.startswith("ERROR ")),fallback)
+    error=error.removeprefix("任务失败 · ").removeprefix("ERROR ")
+    stage=next((s for s in reversed(lines) if s.startswith(("STAGE ","PROGRESS 图片采样 "))),"")
+    if stage.startswith("STAGE MLX ·"):stage="加载模型和准备输入"
+    elif stage.startswith("PROGRESS "):stage=stage[9:]
+    else:stage=stage.removeprefix("STAGE ")
+    if "资源保护已停止任务" in error and "内存" in error:
+        stats="\n".join(lines)
+        low=re.search(r"min_reclaimable=([0-9.]+)GiB",stats)
+        swap=re.search(r"swapout_delta=([0-9.]+)MiB",stats)
+        if low and "不足 10 GiB" in error:
+            error=f"压缩内存快速增加，可回收内存降至 {low[1]} GiB，低于 10 GiB 保护线"
+        elif swap and "系统已开始大量交换内存" in error:
+            error=f"系统写入交换空间 {swap[1]} MiB，已触发内存保护"
+    return ((stage[:60]+"时停止 · ") if stage and not stage.startswith("排队中") else "任务失败 · ")+error
+
+def unfinished():
+    """Offer recovery only for the most recent image attempt, never an older failure."""
+    for meta in sorted(HISTORY.glob("*/job.json"),reverse=True):
+        folder=meta.parent
+        if meta.is_symlink() or folder.is_symlink() or not re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{8}",folder.name):continue
+        try:
+            data=json_file(meta)
+            if not isinstance(data,dict) or data.get("mode")!="image":continue
+            if (folder/"image.png").exists() or not isinstance(data.get("prompt"),str):return None
+        except (OSError,ValueError):continue
+        reason="上次图片任务未完成"
+        log=folder/"render.log"
+        if (folder/".cancelled").exists():reason="上次图片任务已取消"
+        elif not log.is_symlink() and log.is_file():
+            try:
+                with log.open("rb") as fp:
+                    fp.seek(max(0,os.fstat(fp.fileno()).st_size-8192))
+                    lines=fp.read(8192).decode("utf-8","replace").splitlines()
+                if any(s.startswith("ERROR ") for s in lines):reason=image_failure(lines)
+            except OSError:pass
+        return dict(job_id=folder.name,reason=reason,**picture_settings(data))
+    return None
 
 def gallery():
     photos=[]
@@ -141,6 +342,6 @@ def gallery():
             if meta.is_symlink():continue
             data=json_file(meta)
             if data.get("mode")!="image":continue
-            photos.append(dict(name=name,**{k:data.get(k) for k in ("width","height","seed","steps","prompt","image_label")}))
+            photos.append(dict(name=name,**picture_settings(data)))
         except (OSError,ValueError,KeyError,AttributeError):continue
     return photos

@@ -544,7 +544,12 @@ static int run_block(h3_dit *dit, unsigned index, int step,
             dit->gpu, dit->query, dit->key, dit->value, dit->qkv,
             dit->mod_attention, weight->qkv, weight->q_norm, weight->k_norm,
             rope_cos, rope_sin, rows, HIDDEN, HEADS, HEAD_DIM, ROPE_HALF,
-            1e-5f), "DiT QKV projection/norm/RoPE");
+            1e-5f, dit->stream.head_major &&
+                   dit->attention_mode == H3_DIT_ATTENTION_MPS),
+           "DiT QKV projection/norm/RoPE");
+        if (!index && !step && dit->stream.head_major)
+            fprintf(stderr, "METAL BF16 QKV layout · %s\n",
+                    h3_gpu_head_major_sdpa_inputs(dit->gpu) ? "head-major" : "row-major");
     }
     debug_dump_attention_qkv(dit, index, step, rows);
     int int8_attention_output = dit->int8_attention_out && !factored_out &&
@@ -1044,12 +1049,14 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                 !h3_option("H3_DISABLE_FUSED_CROSS_BLOCK_ADALN") &&
                 next_block < H3_DIT_BLOCKS &&
                 dit->block_active[next_block] && !next_is_token_boundary;
+            if (dit->cached_blocks) h3_dit_stream_trim(dit, block);
             h3_dit_block streamed_weight;
             h3_dit_block *weight = &dit->blocks[block];
             h3_dit_stream_job stream_job;
             pthread_t stream_thread;
             int stream_started = 0;
-            if (dit->ssd_streaming) {
+            int cached = dit->ssd_streaming && h3_dit_stream_cached(dit, block);
+            if (dit->ssd_streaming && !cached) {
                 if (dit->stream_ready_layer != block ||
                     dit->stream_ready_slot > 1) {
                     h3_dit_fail(error, error_size,
@@ -1073,9 +1080,10 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                                      error, error_size) ||
                     !patch_streamed_bf16(dit, block, weight, error,
                                          error_size)) return 0;
-                unsigned future = h3_dit_next_active_block(dit, block);
-                if (future == H3_DIT_BLOCKS)
-                    future = h3_dit_first_active_block(dit);
+                if ((dit->stream.cache_blocks || dit->stream.int8) &&
+                    !h3_dit_stream_prepare(dit, block, weight, error, error_size))
+                    return 0;
+                unsigned future = h3_dit_stream_next(dit, block);
                 stream_job = (h3_dit_stream_job){
                     .dit = dit,
                     .layer = future,
@@ -1187,6 +1195,13 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                 completed_blocks < dit->active_block_count &&
                 completed_blocks % command_blocks == 0)
                 OP(h3_gpu_continue(dit->gpu), "continue DiT command chain");
+            if (cached) {
+                /* Bound the command lifetime and cancellation latency just
+                 * like a streamed block. No SSD slot or LoRA work here. */
+                OP(h3_gpu_submit(dit->gpu), "submit cached DiT block");
+                dit->cache_hits++;
+                OP(h3_gpu_begin(dit->gpu), "continue after cached DiT block");
+            }
             if (stream_started) {
                 int gpu_ok = h3_dit_gpu_op(dit, h3_gpu_submit(dit->gpu),
                                     error, error_size,
@@ -1245,6 +1260,10 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                 !h3_dit_fbc_log_capture(dit, step, 1, error, error_size))
                 return 0;
         }
+        if (dit->ssd_streaming)
+            fprintf(stderr, "METAL step %d · cached %u · hits %u · read %.2f GiB · I/O wait %.2f s (cumulative)\n",
+                    step + 1, dit->cached_blocks, dit->cache_hits,
+                    (double)dit->stream_bytes / 1073741824., dit->stream_wait_seconds);
         if (!h3_dit_fbc_log_capture(dit, step, 2, error, error_size))
             return 0;
         if (use_token_reduction &&

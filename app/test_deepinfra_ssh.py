@@ -1,0 +1,331 @@
+"""Local synthetic nodes and throwaway credentials. No outside sockets or paid work."""
+import asyncio
+import base64
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import cloud,cloud_bridge,deepinfra_ssh as ssh,ssh_node as profile,ssh_runner
+import colab_workbench as wb
+import jobs
+
+FP="SHA256:"+base64.b64encode(b"x"*32).decode().rstrip("=")
+UUID="GPU-00000000-1234-0000-1234-000012340000"
+
+
+def node(address="user@render.example",fp=FP):
+    return profile.normalize(dict(target=dict(address=address,port=22,fingerprint=fp),python="3.12.1",disk=100<<30,
+        cards=[dict(gpu="H200",index=1,uuid=UUID,driver=580,total=141000,free=140000)]))
+
+
+def config():
+    return dict(provider="deepinfra_ssh",gpu="H200",minutes=30,cache=True,index=1,node_id=node()["id"])
+
+
+class Settings(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        self.file=self.root/"ssh.json"
+        self.file.write_text(json.dumps(node()))
+        for p in (patch.object(profile,"PROFILE",self.file),patch.object(profile,"key_ready",return_value=True),
+                  patch.object(cloud,"status",return_value=dict(installed={"deepinfra_ssh":True})),
+                  patch.object(cloud,"PENDING",{})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_address_and_port(self):
+        for item in ("ssh -p 1234 user@node.example","user@node.example","ssh user@node.example -p 1234"):
+            v=profile.endpoint(dict(address=item,port=1234))
+            self.assertEqual(v,dict(address="user@node.example",port=1234,fingerprint=""))
+        self.assertEqual(profile.endpoint(dict(address="user@[2001:db8::1]"))["port"],22)
+        for item in ("ssh -i other user@host","ssh -p 0 u@host","a b","ssh root@host;whoami",
+                     "-x@destination","me@@host","ssh u@host\nid","bad@node/path","u@-o","a@b -p 65536"):
+            with self.assertRaises(ValueError):profile.endpoint(dict(address=item))
+        with self.assertRaises(ValueError):profile.endpoint(dict(address="u@host",key="other-key"))
+
+    def test_probe_pins_only_after_success(self):
+        self.file.unlink()
+        result=lambda x:subprocess.CompletedProcess([],0,stdout=json.dumps(x))
+        with patch.object(profile.subprocess,"run",return_value=result(dict(fingerprint=FP))):
+            challenge=profile.probe(dict(address="user@render.example"))
+        self.assertFalse(self.file.exists())
+        with patch.object(profile.subprocess,"run",return_value=result(node())):
+            saved=profile.probe(challenge["challenge"])
+        self.assertEqual(saved["node"],node())
+        self.assertEqual(self.file.stat().st_mode&0o077,0)
+        self.assertNotIn("PRIVATE",self.file.read_text())
+        with patch.object(profile.subprocess,"run",return_value=result(dict(error="failed"))):
+            with self.assertRaises(ValueError):profile.probe(dict(address="u@other"))
+        self.assertEqual(profile.saved(),node())
+
+    def test_config_drift_and_price(self):
+        self.assertEqual(profile.options(config())["rate"],27.92)
+        self.assertEqual(profile.options(dict(config(),rate=18.45))["rate"],18.45)
+        for attrs in (dict(index=True),dict(index=0),dict(gpu="B200"),dict(host="other"),dict(rate=-1),
+                      dict(rate=float("inf")),dict(ssh_key="other"),dict(cache="false"),dict(minutes=1)):
+            with self.assertRaises(ValueError):profile.options(dict(config(),**attrs))
+        self.file.write_text(json.dumps(node("user@other.example")))
+        with self.assertRaises(ValueError):profile.options(config())
+
+    def test_review_and_packet(self):
+        data=dict(cloud=config(),model=jobs.FL_INT8,
+                  params=dict(mode="t2v",prompt="leaves",seed=18,seconds=2,width=512,height=320,
+                              steps=20,reuse="core",metal_mode="int8",sampler_name="euler"))
+        with patch.object(jobs.mp,"read",return_value={}):
+            summary=cloud.prepare(data,jobs.media)
+            self.assertEqual(summary["sshTarget"],"user@render.example:22")
+            self.assertEqual(summary["cloud"]["rate"],27.92)
+            self.assertTrue(summary["acceleration"]["en"])
+            body,_=cloud.consume(summary["ticket"])
+            spec=jobs.resolve(body)
+            packet=wb.Packet(spec,self.root,body["_photos"])
+            packet(spec,self.root,self.root)
+            packet.write()
+            opts=json.loads((self.root/"options.json").read_text())
+            self.assertEqual(opts["link"]["uuid"],UUID)
+            with zipfile.ZipFile(self.root/"input.zip") as archive:
+                manifest=archive.read("job.json")
+                self.assertEqual(json.loads(manifest)["parts"][0]["cuda"]["reuse"],"core")
+                self.assertNotIn(b"render.example",manifest)
+                self.assertNotIn(b"fingerprint",manifest)
+                self.assertFalse(any(name.endswith((".gguf",".safetensors",".pub")) for name in archive.namelist()))
+        self.file.write_text(json.dumps(node("user@other.example")))
+        with self.assertRaises(ValueError):jobs.resolve(body)
+
+    def test_partial_and_corrupt_download(self):
+        before=os.getcwd()
+        connection=ssh.Connection()
+        connection.channel=io.BytesIO()
+        connection.channel.sendall=connection.channel.write
+        os.chdir(self.root)
+        try:
+            Path("data").write_bytes(b"ok")
+            stream=io.BytesIO(b"SG_PING\nSG_RESULT 4 "+b"0"*64+b"\nfailSG_DONE\n")
+            with self.assertRaisesRegex(ssh.Error,"校验"):
+                connection.exchange(stream,Path("data"),2,lambda _:None,None)
+            self.assertFalse(Path("result.zip").exists())
+            self.assertEqual(connection.channel.getvalue(),b"ok+")
+        finally:os.chdir(before)
+
+    def test_remote_packet_allowlist(self):
+        data=io.BytesIO()
+        with zipfile.ZipFile(data,"w") as z:z.writestr("../override",b"bad")
+        length=len(data.getvalue())
+        info=dict(size=length,digest=hashlib.sha256(data.getvalue()).hexdigest())
+        data.seek(0)
+        with patch.object(ssh_runner.sys,"stdin",type("Stream",(),{"buffer":data})):
+            with self.assertRaisesRegex(ssh_runner.Stop,"packet"):ssh_runner.receive_job(info,self.root)
+
+    def test_usage_is_not_node_shutdown(self):
+        from unittest.mock import AsyncMock
+        before=os.getcwd()
+        tmp=self.root/"job"
+        tmp.mkdir()
+        os.chdir(tmp)
+        try:
+            with patch.object(ssh,"render",new=AsyncMock()),patch.object(cloud_bridge,"REPORT",{}), \
+                 patch.object(cloud_bridge,"stage") as stage:
+                asyncio.run(cloud_bridge.dispatch(profile.options(config())))
+                report=json.loads((self.root/"cloud-usage.json").read_text())
+                self.assertNotIn("released",report)
+                self.assertEqual(report["node_rate_usd_h"],27.92)
+                self.assertIn("仍在租用",stage.call_args.args[0])
+        finally:os.chdir(before)
+
+
+try:
+    import paramiko
+except ImportError:
+    paramiko=None
+
+
+@unittest.skipUnless(paramiko,"run with cloud-env for actual SSH tests")
+class SSHTransport(unittest.TestCase):
+    def setUp(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding,PrivateFormat,NoEncryption
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        self.host=paramiko.RSAKey.generate(2048)
+        self.key=self.root/"identity"
+        self.key.write_bytes(Ed25519PrivateKey.generate().private_bytes(Encoding.PEM,PrivateFormat.OpenSSH,NoEncryption()))
+        self.key.chmod(0o600)
+        self.endpoint=node(fp=self.host.fingerprint)["target"]
+        p=patch.object(profile,"IDENTITY",self.key)
+        p.start()
+        self.addCleanup(p.stop)
+
+    @contextlib.contextmanager
+    def channel(self,respond=None):
+        left,right=socket.socketpair()
+        server=paramiko.Transport(right)
+        server.add_server_key(self.host)
+        approved=paramiko.Ed25519Key.from_private_key_file(str(self.key))
+        auth=[]
+        replies=[]
+        class Handler(paramiko.ServerInterface):
+            def check_auth_publickey(self,username,key):
+                auth.append(username)
+                return paramiko.AUTH_SUCCESSFUL if key==approved and username=="user" else paramiko.AUTH_FAILED
+            def check_channel_request(self,kind,chanid):
+                return paramiko.OPEN_SUCCEEDED if kind=="session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+            def check_channel_exec_request(self,ch,cmd):
+                def serve():
+                    try:respond(ch,cmd.decode())
+                    except BaseException as exc:replies.append(exc)
+                thread=threading.Thread(target=serve,daemon=True)
+                thread.start()
+                replies.append(thread)
+                return True
+        server.start_server(event=threading.Event(),server=Handler())
+        try:
+            with patch.object(ssh.socket,"create_connection",return_value=left):
+                yield auth
+        finally:
+            for thread in list(replies):
+                if isinstance(thread,threading.Thread):thread.join(timeout=6)
+            server.close()
+            right.close()
+            left.close()
+            for entry in replies:
+                if isinstance(entry,BaseException):raise entry
+
+    def test_challenge_and_pin_failure_before_auth(self):
+        for fp in ("",FP):
+            with self.channel() as logins:
+                if fp:
+                    with self.assertRaisesRegex(ssh.Error,"指纹不匹配"):ssh.Connection().probe(dict(self.endpoint,fingerprint=fp))
+                else:
+                    self.assertEqual(ssh.Connection().probe(dict(self.endpoint,fingerprint=""))["fingerprint"],self.host.fingerprint)
+                self.assertFalse(logins)
+
+    def test_pinned_auth_and_inventory(self):
+        def probe(channel,cmd):
+            self.assertEqual(shlex.split(cmd)[-1],"probe")
+            channel.sendall(b"SG_INFO "+json.dumps(node()).encode()+b"\n")
+        with self.channel(probe) as logins:
+            info=ssh.Connection().probe(self.endpoint)
+            self.assertEqual(logins,["user"])
+            self.assertEqual(info["cards"][0]["gpu"],"H200")
+
+    def test_encrypted_transfer(self):
+        before=os.getcwd()
+        os.chdir(self.root)
+        src=os.urandom(1250000)
+        reply=os.urandom(1100000)
+        Path("input.zip").write_bytes(src)
+        events=[]
+        def respond(ch,cmd):
+            self.assertEqual(shlex.split(cmd)[-1],"render")
+            with ch.makefile("rb") as stream:
+                request=json.loads(stream.readline())
+                self.assertEqual(request["uuid"],UUID)
+                self.assertEqual(request["digest"],hashlib.sha256(src).hexdigest())
+                ch.sendall(b"SG_READY\n")
+                self.assertEqual(stream.read(len(src)),src)
+                ch.sendall(b"SG_STAGE step 1/6\nSG_PING\n")
+                self.assertEqual(stream.read(1),b"+")
+                ch.sendall(f"SG_RESULT {len(reply)} {hashlib.sha256(reply).hexdigest()}\n".encode())
+                ch.sendall(reply+b"SG_DONE\n")
+        try:
+            with self.channel(respond) as logins:
+                cfg=dict(config(),link=dict(target=self.endpoint,uuid=UUID))
+                report={}
+                ssh.Connection().transfer(cfg,lambda _:None,lambda *a:events.append(a),report)
+                self.assertEqual(logins,["user"])
+                self.assertEqual(Path("result.zip").read_bytes(),reply)
+                self.assertEqual(events,[(b"SG_STAGE step 1/6","DeepInfra SSH")])
+                self.assertEqual(report["remote_cleanup"],"confirmed")
+        finally:os.chdir(before)
+
+
+class Runner(unittest.TestCase):
+    """Run the real remote lifecycle with a local Python executable and a fake GPU inventory."""
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home=Path(tmp.name)
+        self.storage=self.home/".cache/stargate-ssh-v1"
+        env=self.storage/f"h3-py{sys.version_info.major}{sys.version_info.minor}-cu130-291"
+        self.storage.mkdir(parents=True,mode=0o700)
+        (env/"bin").mkdir(parents=True)
+        (env/".torch-ready").touch()
+        (env/"bin/python").symlink_to(Path(sys.executable))
+        self.command=[sys.executable,"-IBu","-c",
+          "import sys;sys.path.insert(0,"+repr(str(Path(ssh_runner.__file__).parent))+");"
+          "import ssh_runner as r;r.inventory=lambda:"+repr(node())+";"
+          "exec('try: r.serve()\\nexcept r.Stop as e: print(\"SG_ERROR\",e)')"]
+        self.worker=b"""
+import os,time,zipfile
+assert os.environ["CUDA_VISIBLE_DEVICES"] == os.environ["SG_GPU_UUID"]
+assert os.environ["CUDA_VISIBLE_DEVICES"].endswith('12340000')
+print('SG_STAGE step 1/2',flush=True)
+if os.path.exists('input1.png'):time.sleep(40)
+with zipfile.ZipFile('result.zip','w') as z:z.writestr('result0.mp4',b'rendered')
+print('SG_STAGE complete',flush=True)
+"""
+
+    def start(self,stall=False,identifier=UUID):
+        packet=io.BytesIO()
+        with zipfile.ZipFile(packet,"w") as z:
+            for name in ssh_runner.SCRIPTS:z.writestr(name,self.worker if name=="worker.py" else b"")
+            if stall:z.writestr('input1.png',b'example')
+            z.writestr("job.json",json.dumps(dict(schema=2,gpu="H200",weights={})))
+        data=packet.getvalue()
+        req=dict(digest=hashlib.sha256(data).hexdigest(),size=len(data),seconds=300,index=1,
+                 gpu="H200",uuid=identifier,cache=True)
+        p=subprocess.Popen(self.command,env=dict(os.environ,HOME=str(self.home)),cwd=self.home,stdin=subprocess.PIPE,
+                           stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        def shutdown():
+            if p.poll() is None:p.kill()
+            p.wait(timeout=3)
+            for f in [p.stdout,p.stderr,p.stdin]:f.close()
+        self.addCleanup(shutdown)
+        p.stdin.write(json.dumps(req).encode()+b"\n")
+        p.stdin.flush()
+        if identifier!=UUID:return p
+        self.assertEqual(p.stdout.readline(),b"SG_READY\n")
+        p.stdin.write(data);p.stdin.flush()
+        self.assertEqual(p.stdout.readline(),b"SG_STAGE inference\n")
+        self.assertEqual(p.stdout.readline(),b"SG_STAGE step 1/2\n")
+        return p
+
+    def test_worker_and_cleanup(self):
+        p=self.start()
+        self.assertEqual(p.stdout.readline(),b"SG_STAGE complete\n")
+        tag,size,digest=p.stdout.readline().split()
+        self.assertEqual(tag,b"SG_RESULT")
+        data=p.stdout.read(int(size))
+        self.assertEqual(hashlib.sha256(data).hexdigest().encode(),digest)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            self.assertEqual(archive.read("result0.mp4"),b"rendered")
+        self.assertEqual(p.stdout.readline(),b"SG_DONE\n")
+        self.assertEqual(p.wait(timeout=5),0)
+        self.assertFalse(list(self.storage.glob("job-*")))
+
+    def test_disconnect_during_render(self):
+        p=self.start(True)
+        p.stdin.close()
+        p.wait(timeout=10)
+        self.assertIn(b"SG_ERROR disconnect",p.stdout.read())
+        self.assertFalse(list(self.storage.glob("job-*")))
+
+    def test_device_change_before_upload(self):
+        p=self.start(identifier="another")
+        p.wait(timeout=5)
+        self.assertEqual(p.stdout.read(),b"SG_ERROR changed\n")

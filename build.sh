@@ -11,20 +11,31 @@ res="$app/Contents/Resources"
 mkdir -p "$bin" "$res/ui" "$stage/Icon.iconset"
 cp app/Info.plist "$app/Contents/"
 cp engine/build/h3_shaders.metal engine/{LICENSE,THIRD_PARTY_NOTICES.md} "$res/"
-cp app/{pipeline,studio_server,apple_models,jobs,webui,resource_guard,model_paths,image_models,duration}.py "$res/"
+cp app/{pipeline,studio_server,apple_models,jobs,webui,resource_guard,model_paths,image_models,qwen_low_memory,duration,materials,optional_weights,model_scan,swap,storyboard,finishing,h3_stills,advanced,scale,mcp_local,refmods,longform,facefix,face_depth}.py "$res/"
 cp app/ui/*.{html,js,css,svg,json} "$res/ui/"
-clang -std=c11 -O2 -Wall -mmacosx-version-min=15.0 -Iengine/include app/renderer.c \
-  engine/build/libh3.a engine/build/libh3upscale.a \
-  -framework Foundation -framework Metal -framework MetalPerformanceShaders -framework MetalPerformanceShadersGraph \
-  -framework Accelerate -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreAudio \
-  -framework CoreGraphics -framework ImageIO -licucore -lm -o "$bin/StargateRender"
+cp app/{cloud,cloud_bridge,colab_account,colab_lease,cloud_payload,cuda_worker,colab_workbench,colab_transfer,cuda_workbench,cuda_media,cuda_weights,cuda_optim,cuda_reuse,encoder_merge,deepinfra,deepinfra_client,ssh_node,deepinfra_ssh,ssh_runner}.py "$res/"
+cp app/colab_models.json "$res/"
+for provider in colab runpod modal colab-switch deepinfra deepinfra-forget; do
+    install -m 755 app/cloud_login.command "$res/$provider.command"
+done
+compile_renderer() {
+    clang -std=c11 -O2 -Wall -mmacosx-version-min=15.0 -Iengine/include "app/$1.c" \
+        engine/build/libh3.a engine/build/libh3upscale.a \
+        -framework Foundation -framework Metal -framework MetalPerformanceShaders -framework MetalPerformanceShadersGraph \
+        -framework Accelerate -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreAudio \
+        -framework CoreGraphics -framework ImageIO -licucore -lm -o "$bin/$2"
+}
+compile_renderer renderer StargateRender
+compile_renderer media_render StargateMedia
+compile_renderer scale StargateScale
 swift=(swiftc -target arm64-apple-macosx15.0 -module-cache-path "${TMPDIR:-/tmp}/stargate-swift-cache" -swift-version 5)
 "$swift[@]" app/Icon.swift -o "$stage/draw"
 "$stage/draw" "$stage/Icon.iconset" "$res/Studio.icns"
-"$swift[@]" -framework WebKit app/{MacStudio,ProjectFolders,TaskLog}.swift -o "$bin/Stargate"
+"$swift[@]" -framework WebKit app/{MacStudio,ProjectFolders,TaskLog,VideoExport,InterfaceLanguage}.swift -o "$bin/Stargate"
 cp app/Trash.swift "$stage/main.swift"
 "$swift[@]" app/ProjectFolders.swift "$stage/main.swift" -o "$bin/StargateTrash"
-for file in StargateRender StargateTrash; do codesign --force --sign - "$bin/$file"; done
+"$swift[@]" -framework Vision app/SwapFaces.swift -o "$bin/StargateFaces"
+for file in StargateRender StargateTrash StargateFaces StargateMedia StargateScale; do codesign --force --sign - "$bin/$file"; done
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
 if [[ -e Stargate.app ]]; then

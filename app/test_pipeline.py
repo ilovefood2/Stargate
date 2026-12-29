@@ -36,14 +36,14 @@ class Pipeline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             td=Path(temp)
             source=td/"素材 1.mp4"
-            pipeline.ff("-f","lavfi","-i","testsrc2=s=192x128:r=24:d=1.625","-f","lavfi","-i",
-                  "anullsrc=r=48000:cl=stereo:d=1.625","-c:v","libx264","-c:a","aac",source)
+            pipeline.ff("-f","lavfi","-i","testsrc2=s=192x128:r=24:d=2.375","-f","lavfi","-i",
+                  "anullsrc=r=48000:cl=stereo:d=2.375","-c:v","libx264","-c:a","aac",source)
             for fmt in ["native","2x","1080","60","4k"]:
                 dest=td/(fmt+".mp4")
                 pipeline.export(source,dest,fmt,None if fmt=="2x" else 1)
                 video,sec,audio=pipeline.probe(dest)
                 self.assertTrue(audio)
-                self.assertEqual(int(video["nb_frames"]),{"2x":39,"60":60,"4k":60}.get(fmt,24))
+                self.assertEqual(int(video["nb_frames"]),{"2x":57,"60":60,"4k":60}.get(fmt,24))
             pipeline.export(source,td/"mute.mp4","native",1,mute=True)
             self.assertFalse(pipeline.probe(td/"mute.mp4")[2])
             still=td/"frame.png"
@@ -66,7 +66,7 @@ class Pipeline(unittest.TestCase):
                 with patch.object(jobs,"media",side_effect=lambda item:item):
                     estimate=duration.apply(params,jobs.media)
                     spec=jobs.resolve(dict(model=jobs.REF if ref else jobs.FL,params=params))
-                self.assertEqual(estimate["seconds"],1.625 if ref else 1)
+                self.assertEqual(estimate["seconds"],2.375 if ref else 1)
                 self.assertEqual(spec["seconds"],estimate["seconds"])
                 self.assertEqual(params["length"],spec["frames"])
                 real=pipeline.run
@@ -77,7 +77,7 @@ class Pipeline(unittest.TestCase):
                     jobs.metal(spec,td,work)
                 cmd,env=run.call_args.args
                 self.assertEqual(cmd[0],pipeline.BIN)
-                self.assertEqual((env["STARGATE_RENDER_WIDTH"],env["STARGATE_RENDER_FRAMES"]),("384","39"))
+                self.assertEqual((env["STARGATE_RENDER_WIDTH"],env["STARGATE_RENDER_FRAMES"]),("384","73" if ref else "39"))
                 if ref:
                     self.assertTrue(Path(env["STARGATE_RENDER_BOUND0"]).is_file())
                     self.assertTrue(Path(env["STARGATE_RENDER_VIDEO0"]).is_file())

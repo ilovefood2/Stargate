@@ -1,0 +1,62 @@
+#vigglePanel [hidden] {display:none!important}
+#vigglePanel .vg-group, .swControls {min-width:0}
+.swControls {display:flex;flex-direction:column;gap:10px}
+.swControls label {font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:5px;min-width:0}
+.swControls :is(select, input[type=number], input[type=text], input[type=file]) {
+  display:block;width:100%;min-width:0;padding:7px 8px;background:var(--bg-2);border:1px solid var(--border-light);
+  border-radius:8px;color:var(--text);font:inherit;font-size:12px;overflow:hidden;text-overflow:ellipsis;
+}
+.swControls :is(select,input,button):focus-visible {outline:2px solid var(--accent-2)}
+.swControls button {border:1px solid var(--border-light);color:var(--text);font-size:11px;cursor:pointer;
+ background:var(--panel-2);border-radius:7px;line-height:1.35;padding:6px 9px}
+.swControls button:hover {border-color:var(--accent-2);color:var(--accent-2)}
+.swControls button:disabled {cursor:default;opacity:.55}
+.swGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.swButtons {display:flex;gap:6px;flex-wrap:wrap}
+.swButtons button {flex:1}
+.swControls details {background:var(--bg-2);border:1px solid var(--border);border-radius:9px;padding:10px;min-width:0}
+.swControls summary {font-size:12px;cursor:pointer;color:var(--text)}
+.swControls summary + * {margin-top:10px}
+.swControls :is(.swHint,output) {color:var(--muted);font-size:11px;line-height:1.55;overflow-wrap:anywhere}
+.swControls output {font-variant-numeric:tabular-nums;color:var(--accent-2)}
+.swControls .swCheck {flex-direction:row;align-items:center;color:var(--text);cursor:pointer}
+.swControls .swCheck input {accent-color:var(--accent-2)}
+#swPreview {display:block;width:100%;max-height:210px;border-radius:10px;background:#060810}
+#swPrompt {max-height:210px;overflow:auto;white-space:pre-wrap;line-height:1.6;font:12px/1.6 -apple-system, sans-serif;color:var(--muted)}
+#vgSource .vg-src-text {overflow-wrap:anywhere}
+#vigglePanel .vg-ref.empty {cursor:pointer}
+
+#swStage {position:relative;overflow:hidden}
+#swRing {position:absolute;transform:translate(-50%,-50%);pointer-events:none;border-radius:50%;
+ border:1px solid #90f6e8;box-shadow:0 0 0 240px #05050d66,inset 0 0 10px #7ae2ff50}
+
+.swAsset {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin-bottom:4px}
+.swAsset span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--muted)}
+
+#swScrub {padding:0 7px;user-select:none;-webkit-user-select:none}
+#swStrip {position:relative;height:44px;touch-action:none;cursor:crosshair;background:var(--bg-2);
+ border-radius:5px;box-shadow:inset 0 0 0 1px var(--border-light)}
+#swThumbs {display:block;width:100%;height:100%;pointer-events:none;border-radius:inherit}
+#swBand {position:absolute;inset:0 auto 0 0;pointer-events:none;background:#7161fe0e;
+ box-shadow:inset 0 2px #a99eff,inset 0 -2px #a99eff}
+#swStrip {clip-path:inset(-6px -8px)}
+#swBand::before,#swBand::after {content:"";position:absolute;top:0;bottom:0;width:500px;background:#040413ad}
+#swBand::before {right:100%}
+#swBand::after {left:100%}
+#swSegments i {position:absolute;inset-block:3px;border-left:1px dashed #ffffffe6}
+.swGrip {position:absolute;top:-2px;bottom:-2px;width:13px;transform:translateX(-50%);cursor:ew-resize;
+ display:grid;place-items:center;border-radius:4px;background:#a99eff;box-shadow:0 0 4px #090918aa}
+.swGrip:focus-visible {outline:2px solid white;outline-offset:2px;z-index:2}
+.swGrip::after {content:"";width:3px;height:13px;border-inline:1px solid #201748}
+#swCursor {width:2px;background:white;cursor:crosshair}
+#swCursor::after {border:none;background:white;width:8px;height:6px;position:absolute;top:-1px;clip-path:polygon(0 0,100% 0,50% 100%)}
+#swStrip.swInvalid #swBand {display:none}
+.swTicks,#swStatus {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+ font-variant-numeric:tabular-nums;font-size:11px;color:var(--muted);gap:4px}
+.swTicks {padding-top:7px;color:var(--accent-2)}
+#swClock {color:var(--text)}
+#swStatus.swInvalid #swChunks {color:#fda6a6}
+#swPreviewFace {background:var(--panel-2);color:var(--accent-2);border-color:var(--accent-2);font-weight:600}
+#swGaps {display:flex;gap:5px;flex-wrap:wrap;max-height:160px;overflow:auto;font-variant-numeric:tabular-nums}
+#swGaps p {flex-basis:100%}
+#swGaps button:first-child {flex-basis:100%}

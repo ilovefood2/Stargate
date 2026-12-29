@@ -248,6 +248,9 @@ struct h3_dit {
     int use_slower_grouped_quantizer;
     int use_int8_row_fc2;
     int ssd_streaming;
+    h3_stream_config stream;
+    unsigned cached_blocks;
+    unsigned cache_hits;
     int keep_bf16_mlp;
     int activation_aliases;
     h3_dit_attention_mode attention_mode;
@@ -548,6 +551,11 @@ int h3_dit_quantize_block_attention_out(h3_dit *dit, h3_dit_block *block,
                                         char *error, size_t error_size);
 unsigned h3_dit_first_active_block(const h3_dit *dit);
 unsigned h3_dit_next_active_block(const h3_dit *dit, unsigned current);
+int h3_dit_stream_cached(const h3_dit *dit, unsigned block);
+unsigned h3_dit_stream_next(const h3_dit *dit, unsigned block);
+void h3_dit_stream_trim(h3_dit *dit, unsigned block);
+int h3_dit_stream_prepare(h3_dit *dit, unsigned block, h3_dit_block *src,
+                          char *error, size_t size);
 int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                           int disable_command_split, char *error,
                           size_t error_size);

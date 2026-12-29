@@ -75,7 +75,26 @@ def room(folder, needed):
     require(free >= needed, f"可用空间 {free/GIB:.1f} GiB，本次至少需要 {needed/GIB:.1f} GiB（含预留）。可选择外置硬盘。")
     return free
 
-def run(args, extra=None, budget=None):
+def progress_lines(stream):
+    """tqdm updates end or begin with CR. Don't wait for text mode's CRLF lookahead."""
+    pending = b""
+    while True:
+        block = stream.read1(8192)
+        if not block:
+            if pending:
+                yield pending.decode("utf8", "replace")
+            break
+        parts = (pending + block).replace(b"\r", b"\n").split(b"\n")
+        pending = parts.pop()
+        for part in parts:
+            if part:
+                yield part.decode("utf8", "replace")
+        # tqdm writes "\\r...]" with no trailing delimiter until the next step.
+        if len(pending) > 65536 or (pending.rstrip().endswith(b"]") and b"%|" in pending):
+            yield pending.decode("utf8", "replace")
+            pending = b""
+
+def run(args, extra=None, budget=None, *, live_progress=False):
     global child
     check_stop()
     child = sp.Popen(args, env={**CLEAN, **(extra or {})}, stdin=sp.DEVNULL,
@@ -86,7 +105,7 @@ def run(args, extra=None, budget=None):
     if cancelled:
         stop()
     with child as proc:
-        for line in proc.stdout:
+        for line in (progress_lines(proc.stdout.buffer) if live_progress else proc.stdout):
             if line.strip():
                 tail = tail[-3:] + [line.strip()]
                 say(line.strip())
@@ -100,7 +119,7 @@ def run(args, extra=None, budget=None):
 
 def probe(path):
     r = sp.run(["ffprobe", "-v", "error", "-show_entries",
-                "stream=codec_type,width,height,duration,nb_frames,avg_frame_rate:format=duration",
+                "stream=codec_type,width,height,duration,nb_frames,avg_frame_rate,sample_aspect_ratio:stream_side_data=rotation:format=duration",
                 "-of", "json", str(path)], capture_output=True, env=CLEAN, timeout=20)
     require(r.returncode == 0, "无法读取素材：" + Path(path).name)
     data = json.loads(r.stdout)
@@ -179,30 +198,59 @@ def model_view(folder, ref, spec):
             if config.is_file():(dest/part/"config.json").symlink_to(config)
     return folder
 
-def export(source,dest,quality,duration=None,audio=None,mute=False):
+def export(source,dest,quality,duration=None,audio=None,mute=False,crf=14,keep_end=False):
     data, length, sound = probe(source)
     require(data, "没有可用的视频流。")
     w,h = int(data["width"]),int(data["height"])
     vf = ["setpts=PTS-STARTPTS"]
+    tempo=1
+    if keep_end and duration:
+        # H3 samples complete temporal groups. Keep both anchors when
+        # reducing to the requested 24 fps frame count, even for short clips.
+        frames=int(data.get("nb_frames") or round(length*24))
+        target=round(duration*24)
+        if 1<target<frames:
+            tempo=frames/target
+            ratio=f"{target-1}/{frames-1}"
+            vf += [f"select='eq(n,round(round(n*{ratio})*{frames-1}/{target-1}))'","setpts=N/(24*TB)"]
+            say(f"STAGE 保留首尾帧 · {frames} → {target} 帧")
     if quality=="2x":
         require(w*h<=4096*2160, "2× 放大支持最高 4K 输入。")
         w,h=w*2,h*2
         vf.append(f"scale={w}:{h}:flags=lanczos")
     else:
-        require(quality in ("native","1080","60","4k"),"导出格式不支持。")
+        require(quality in ("native","1080","60","4k","fit24","fit60"),"导出格式不支持。")
         require(duration and length+0.045>=duration, "模型返回的帧数不足。")
-        if quality in ("60","4k"):
+        if quality in ("60","4k","fit60"):
             vf.extend(["tpad=stop_mode=clone:stop=3","minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"])
-        if quality!="native":
+        if quality in ("fit24","fit60"):
+            # Keep the full generated frame, including portrait and square shots.
+            factor=min(1080/min(w,h),1920/max(w,h))
+            w,h=max(2,2*round(w*factor/2)),max(2,2*round(h*factor/2))
+            vf.extend([f"scale={w}:{h}:flags=lanczos","setsar=1"])
+        elif quality!="native":
             w,h=(3840,2160) if quality=="4k" else (1920,1080)
             if data["width"]<data["height"]: w,h=h,w
             vf.extend([f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos:force_divisible_by=2",f"crop={w}:{h}","setsar=1"])
     args = ["-i",source]
     if audio: args += ["-i",audio]
-    args += ["-map","0:v:0","-vf",",".join(vf),"-c:v","libx264","-preset","fast","-crf","16","-pix_fmt","yuv420p"]
+    # Preserve the original encoded frames whenever no trim, interpolation or
+    # scaling is needed. A packet trim cannot reliably stop on a B-frame.
+    copy_video = (quality=="native" and abs(length-duration)<0.001
+                  and data.get("avg_frame_rate") in ("24/1","24/1.0"))
+    if copy_video and not audio and (not mute or not sound):
+        say(f"STAGE 原始画质 · {w} × {h} · 直接保留音画")
+        os.link(source,dest)
+        say("RESULT " + str(dest))
+        return
+    args += ["-map","0:v:0"]
+    if copy_video: args += ["-c:v","copy"]
+    else: args += ["-vf",",".join(vf),"-c:v","libx264","-preset","fast","-crf",str(crf),"-pix_fmt","yuv420p"]
     if not mute and (audio or sound):
         args += ["-map",("1" if audio else "0")+":a:0","-c:a","aac","-b:a","256k"]
-        if duration: args += ["-af","asetpts=PTS-STARTPTS,apad"]
+        if duration:
+            effect=f"atempo={tempo:.8f}," if tempo!=1 and not audio else ""
+            args += ["-af",effect+"asetpts=PTS-STARTPTS,apad"]
     if duration: args += ["-t",f"{duration:.8f}"]
     say(f"STAGE 导出 {w} × {h}")
     part = dest.with_name("encoding.mp4")
@@ -211,7 +259,7 @@ def export(source,dest,quality,duration=None,audio=None,mute=False):
     require((out["width"],out["height"])==(w,h) and abs(seconds-(duration or length))<0.10, "成片尺寸或时长未通过检查。")
     require(present==bool(not mute and (audio or sound)), "成片音轨未通过检查。")
     if duration:
-        rate = 60 if quality in ("60","4k") else 24
+        rate = 60 if quality in ("60","4k","fit60") else 24
         require(abs(int(out["nb_frames"])-duration*rate)<=1, "成片帧数不符。")
     part.rename(dest)
     say("RESULT " + str(dest))
