@@ -111,7 +111,8 @@ const studioTools = (() => {
     <div class="sfBody"><div class="sfMain">
       <div class="sfViews"><video id="sfPlayer" controls playsinline></video><video id="sfOther" muted playsinline hidden></video></div>
       <div class="sgLine"><label for="sfCompare">同步对照</label><select id="sfCompare"></select>
-        <button id="sfBack">−1f</button><button id="sfNext">+1f</button></div>
+        <button id="sfBack">−1f</button><button id="sfNext">+1f</button>
+        <button type="button" id="sfPair" disabled title="选择源视频后在本机合成，左侧作品、右侧原片，优先保留原声">生成对比视频</button></div>
       <div class="sgLine" id="sfWipeBar" hidden><label><input type="checkbox" id="sfWipe"> 滑动对比</label>
         <input id="sfSplit" aria-label="对比位置" type="range" min="0" max="100" value="50" disabled></div>
       <div id="sfInfo" translate="no"></div>
@@ -162,7 +163,7 @@ const studioTools = (() => {
   $("sfWipe").onchange=$("sfSplit").oninput=wipe;
   function resetOther(){
     other.pause();other.removeAttribute("src");other.load();other.hidden=true;
-    $("sfWipeBar").hidden=true;wipe();
+    $("sfWipeBar").hidden=true;$("sfPair").disabled=true;wipe();
   }
   function align(force=false){
     if(other.hidden || other.readyState<1)return;
@@ -173,7 +174,9 @@ const studioTools = (() => {
   compare.onchange=()=>{
     resetOther();if(!compare.value)return;
     other.hidden=false;other.src=compare.value;other.playbackRate=player.playbackRate;
-    $("sfWipeBar").hidden=false;wipe();
+    $("sfWipeBar").hidden=false;
+    $("sfPair").disabled=compare.selectedOptions[0]?.dataset.start===undefined;
+    wipe();
   };
   player.onplay=()=>align(true);
   player.onpause=()=>{other.pause();align(true)};
@@ -197,7 +200,9 @@ const studioTools = (() => {
     player.pause();resetOther();player.src=url(name);
     $("sfMaster").disabled=true;
     info=await finish("info");
-    $("sfMaster").disabled=!info.master;
+    const saveCopy=!info.master&&settings.mode==="finish";
+    $("sfMaster").textContent=saveCopy?tr("另存为…","Save As…"):tr("保存母版…","Save master…");
+    $("sfMaster").disabled=!info.master&&!saveCopy;
     $("sfStart").value=0;$("sfEnd").value=info.seconds;
     $("sfCuts").onchange=null;
     $("sfCuts").replaceChildren(new Option(tr("整段","Entire clip"),"0"));
@@ -261,7 +266,13 @@ const studioTools = (() => {
   }
   $("sfAdd").onclick=()=>$("sfFile").click();
   $("sfFile").onchange=run(async()=>{const f=$("sfFile").files[0];if(!f)return;$("sfFile").value="";await sounds(await uploadRefFile(f));message(tr("已导入音轨","Track imported"))});
-  $("sfMaster").onclick=()=>window.webkit.messageHandlers.folders.postMessage("saveMaster:"+name);
+  $("sfPair").onclick=run(async()=>{
+    if(!compare.value||compare.selectedOptions[0]?.dataset.start===undefined)return;
+    player.pause();
+    message(tr("正在本机合成左右同屏…","Exporting side by side on this Mac…"));
+    await publish(await finish("pair"));
+  });
+  $("sfMaster").onclick=()=>window.webkit.messageHandlers.folders.postMessage((info.master?"saveMaster:":"saveVideo:")+name);
   $("sfCopy").onclick=async()=>{
     try{await navigator.clipboard.writeText($("sfParams").textContent);message(tr("已复制","Copied"))}
     catch{const r=document.createRange();r.selectNodeContents($("sfParams"));getSelection().removeAllRanges();getSelection().addRange(r);message(tr("已选中参数，按 ⌘C 复制","Press ⌘C to copy"))}

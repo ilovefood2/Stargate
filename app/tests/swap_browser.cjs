@@ -212,6 +212,36 @@ $("rmBox").open=true;$("rmBox").ontoggle().then(()=>{
     assert.equal($("swGaps").hidden,true);
     await $("swPreviewFace").onclick();
     assert.equal(sent.length,1);
-    setImmediate(()=>{dom.window.close();console.log("Swap timeline, trim, prompt, preview queue, RefMod and model tests passed")});
+    // Source comparison must stay on the local finishing route even when
+    // the selected compute provider is Colab.
+    const work={name:"20261228-120000-00000001.mp4",settings:{mode:"viggle",source_video:src,swap_start:2}},
+          pair={name:"20261228-120001-00000002.mp4",settings:{mode:"finish"}};
+    const edits=[],messages=[];
+    w.webkit={messageHandlers:{folders:{postMessage:value=>messages.push(value)}}};
+    w.stargateCompute={usesWorkbench:()=>true,provider:()=>"colab",engine:()=>"Colab · CUDA"};
+    w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
+    w.fetch=async(url,request)=>{
+      if(url.endsWith("/api/history"))return {ok:true,json:async()=>({items:edits.length?[pair,work]:[work]})};
+      if(url.endsWith("/api/materials"))return {ok:true,json:async()=>({items:[]})};
+      assert.ok(url.endsWith("/api/finish"),url);
+      const body=JSON.parse(request.body);
+      if(body.op==="info")return {ok:true,json:async()=>({seconds:2,fps:24,width:256,height:160,bytes:100,audio:true,master:body.name===work.name})};
+      edits.push(body);
+      return {ok:true,json:async()=>({name:pair.name,mode:"finish"})};
+    };
+    await $("sgFinish").onclick();
+    assert.equal($("sfPair").disabled,false);
+    assert.equal($("sfCompare").selectedOptions[0].dataset.start,"2");
+    $("sfCompare").selectedIndex=0;$("sfCompare").onchange();
+    assert.equal($("sfPair").disabled,true);
+    $("sfCompare").selectedIndex=1;$("sfCompare").onchange();
+    await $("sfPair").onclick();
+    assert.deepEqual(edits,[{name:work.name,op:"pair"}]);
+    assert.equal($("sfWork").value,pair.name);
+    assert.equal($("sfPair").disabled,true);
+    assert.equal($("sfMaster").disabled,false);
+    $("sfMaster").click();
+    assert.deepEqual(messages,["saveVideo:"+pair.name]);
+    setImmediate(()=>{dom.window.close();console.log("Swap and local side-by-side export tests passed")});
   })();
 });

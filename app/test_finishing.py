@@ -1,4 +1,5 @@
 """Synthetic local clips only. No weights or GPU jobs."""
+import json
 import shutil
 import tempfile
 import unittest
@@ -52,6 +53,48 @@ class Edits(unittest.TestCase):
             self.assertEqual(g.probe(path)[2],op!="mute")
         self.assertAlmostEqual(self.op("speed",speed=1.5)["seconds"],2/1.5,delta=.05)
         self.assertTrue(self.op("material")["path"].endswith(".mp4"))
+
+    def test_pair_uses_source_offset_at_original_speed(self):
+        source="e"*32+".mp4"
+        # Source is red for the trimmed-away second, blue for the next
+        # second and green for the last. The work itself is 24 fps.
+        f._run("-f","lavfi","-i","color=red:s=160x100:r=30:d=1",
+               "-f","lavfi","-i","color=blue:s=160x100:r=30:d=1",
+               "-f","lavfi","-i","color=lime:s=160x100:r=30:d=1",
+               "-f","lavfi","-i","anullsrc=r=48000:cl=stereo",
+               "-filter_complex","[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+               "-map","[v]","-map","3:a","-t","3","-c:v","libx264","-c:a","aac",self.library.folder/source)
+        self.src.with_name("job.json").write_text(json.dumps(dict(mode="viggle",source_video=source,swap_start=1)))
+        result=self.op("pair")
+        file=jobs.video_file(result["name"])
+        v,sec,sound=g.probe(file)
+        self.assertEqual((v["width"],v["height"],v["nb_frames"],v["avg_frame_rate"]),(512,160,"48","24/1"))
+        self.assertAlmostEqual(sec,2,places=3)
+        self.assertTrue(sound)
+        self.assertEqual(result["sources"],[self.name,source])
+        for t,channel in [("0.2",2),("1.2",1)]:
+            pixel=subprocess.check_output(["ffmpeg","-v","error","-ss",t,"-i",file,"-frames:v","1","-vf",
+                 "crop=256:160:256:0,scale=1:1","-pix_fmt","rgb24","-f","rawvideo","-"],env=g.CLEAN)
+            self.assertGreater(pixel[channel],220)
+        self.assertTrue(self.src.exists() and (self.library.folder/source).exists())
+
+    def test_pair_uses_only_linked_media_and_single_audio(self):
+        source="f"*32+".mp4"
+        original=self.library.folder/source
+        f._run("-f","lavfi","-i","color=blue:s=160x100:r=30",
+               "-f","lavfi","-i","sine=frequency=430:sample_rate=48000",
+               "-t","2","-c:v","libx264","-c:a","aac",original)
+        meta=self.src.with_name("job.json")
+        with self.assertRaises(ValueError):self.op("pair",source_video=source)
+        for wrong in (None,"../source.mp4",str(original)):
+            meta.write_text(json.dumps(dict(source_video=wrong)))
+            with self.assertRaises(ValueError):self.op("pair",source_video=source)
+        meta.write_text(json.dumps(dict(refs=dict(videos=[dict(video=source)]))))
+        out=jobs.video_file(self.op("pair")["name"])
+        def audio_hash(file):
+            return subprocess.check_output(["ffmpeg","-v","error","-i",file,"-map","0:a","-c:a","copy","-f","hash","-"],env=g.CLEAN)
+        self.assertEqual(audio_hash(out),audio_hash(original))
+        self.assertNotEqual(audio_hash(out),audio_hash(self.src))
 
     def test_overshoot_and_overlap(self):
         spec=dict(backend="metal",mode="t2v",seconds=1,width=256,height=160)

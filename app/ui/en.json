@@ -704,6 +704,8 @@
   "成片工具": "Finishing",
   "保存母版…": "Save master…",
   "同步对照": "Sync comparison",
+  "生成对比视频": "Create comparison",
+  "选择源视频后在本机合成，左侧作品、右侧原片，优先保留原声": "Select Source clip to export locally with the result on the left, original on the right and source audio when available.",
   "存为素材": "Add to Media",
   "提取当前帧": "Extract frame",
   "提取声音": "Extract sound",

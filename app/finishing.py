@@ -1,4 +1,5 @@
 """Non-destructive finishing. Accept only IDs in the local gallery and media catalog."""
+import json
 import math
 from pathlib import Path
 import re
@@ -54,6 +55,62 @@ def sound_edit(path, output, length, op, track=None, volume=1., mix=False):
     _run(*args, "-c:v", "copy", "-movflags", "+faststart", output)
 
 
+def export_pair(name,src,info,tmp):
+    """Read the associated original and its offset from the work, never from a client path."""
+    meta=src.with_name("job.json")
+    require(not meta.is_symlink() and meta.is_file(),"找不到作品记录")
+    settings=json.loads(meta.read_text(encoding="utf-8"))
+    source=settings.get("source_video")
+    if not source and isinstance(settings.get("refs"),dict):
+        videos=settings["refs"].get("videos")
+        if isinstance(videos,list) and videos and isinstance(videos[0],dict):source=videos[0].get("video")
+    require(source,"这条作品没有关联的源视频")
+    original=jobs.media(source)
+    start=float(settings.get("swap_start") or 0)
+    right,length,has_audio=probe(original)
+    require(right and 0<=start<length,"原视频时间范围无效")
+    left,seconds,_=probe(src)
+    require(left.get("avg_frame_rate") not in (None,"0/0"),"无法确认作品帧率")
+    rate=Fraction(left["avg_frame_rate"])
+    frames=int(left.get("nb_frames") or round(seconds*rate))
+    require(rate>0 and frames>0,"无法确认作品的帧率和时长")
+    w,h=info["width"],info["height"]
+    # Use the same centered crop as the swap guide. Other reference videos
+    # may have an unrelated aspect ratio, so fit them without stretching.
+    crop=settings.get("mode")=="viggle"
+    fit="increase" if crop else "decrease"
+    box=f"crop={w}:{h}" if crop else f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+    graph=(f"[0:v:0]setpts=PTS-STARTPTS,setsar=1[left];"
+           f"[1:v:0]setpts=PTS-STARTPTS,fps={rate},scale={w}:{h}:force_original_aspect_ratio={fit}:"
+           f"flags=lanczos:force_divisible_by=2:reset_sar=1,{box},setsar=1,"
+           f"tpad=stop_mode=clone:stop_duration={seconds},trim=end_frame={frames}[right];"
+           "[left][right]hstack=inputs=2:shortest=1,format=yuv420p[pair]")
+    args=["-i",src]
+    if start:args+=["-ss",str(start)]
+    args+=["-i",original,"-filter_complex",graph,"-map","[pair]"]
+    # Use one track only. Keep the complete source AAC bitstream when possible.
+    if has_audio or info["audio"]:
+        args+=["-map","1:a:0" if has_audio else "0:a:0"]
+        audio=sp.check_output(["ffprobe","-v","error","-select_streams","a:0","-show_entries",
+                               "stream=codec_name,duration,start_time","-of","json",original if has_audio else src],
+                              env=CLEAN,timeout=20)
+        track=json.loads(audio)["streams"][0]
+        if (not (start and has_audio) and track.get("codec_name")=="aac" and
+                abs(float(track.get("start_time",0)))<.001 and abs(float(track.get("duration",0))-seconds)<.01):
+            args+=["-c:a","copy"]
+        else:
+            args+=["-af",f"asetpts=PTS-STARTPTS,apad,atrim=duration={seconds}","-c:a","aac","-b:a","256k"]
+    else:args+=["-an"]
+    out=tmp/"pair.mp4"
+    _run(*args,"-map_metadata","-1","-map_chapters","-1","-c:v","libx264","-crf","14","-preset","fast",
+         "-threads","4","-movflags","+faststart",out,timeout=1800)
+    result,_,_=probe(out)
+    require(result and (result["width"],result["height"])==(2*w,h) and
+            int(result["nb_frames"])==frames and Fraction(result["avg_frame_rate"])==rate,
+            "同屏导出尺寸、帧数或帧率不匹配")
+    return _publish(out,"finish",[name,source],seconds,has_audio or info["audio"])
+
+
 def handle(body, assets):
     name, op = body["name"], body["op"]
     src, info = media_info(name)
@@ -64,6 +121,8 @@ def handle(body, assets):
     with _edit_lock, tempfile.TemporaryDirectory(dir=jobs.HISTORY, prefix=".finish-") as folder:
         room(jobs.HISTORY, 3 * GIB)
         tmp = Path(folder)
+        if op == "pair":
+            return export_pair(name,src,info,tmp)
         if op == "scenes":
             return scenes(src, seconds, float(body.get("threshold", .29)))
         if op == "frame":
