@@ -150,29 +150,48 @@ def export_pair(name,src,info,tmp,body):
     edit=pair_edit(body,seconds,rate,frames)
     count=edit["frames"]
     output_seconds=float(count/rate)
-    # Establish frame correspondence first, then trim and retime the joined
-    # picture once. Both halves always drop or duplicate the same frames.
+    align=body.get("align",False)
+    smooth=body.get("smooth",False)
+    solo=body.get("solo",False)
+    require(all(type(val) is bool for val in (align,smooth,solo)) and
+            (align or not (solo or smooth)),"请检查动作校准选项")
+    args=["-i",src]
+    if start:args+=["-ss",str(start)]
+    args+=["-i",original]
+    # Normalize time and geometry once for both the pose pass and the export.
     filters=["[0:v:0]setpts=PTS-STARTPTS,setsar=1[left]",
              f"[1:v:0]setpts=PTS-STARTPTS,fps={rate},scale={w}:{h}:force_original_aspect_ratio={fit}:"
              f"flags=lanczos:force_divisible_by=2:reset_sar=1,{box},setsar=1,"
              f"tpad=stop_mode=clone:stop_duration={seconds},trim=end_frame={frames}[right]"]
-    picture=(f"[left][right]hstack=inputs=2:shortest=1,"
-             f"trim=start_frame={edit['start_frame']}:end_frame={edit['end_frame']},setpts=PTS-STARTPTS")
+    trim=f"trim=start_frame={edit['start_frame']}:end_frame={edit['end_frame']},setpts=PTS-STARTPTS"
+    timing=""
+    if align:
+        import motion_sync
+        positions=motion_sync.analyze(args,filters,edit,w,h,tmp)
+        timing,edit["alignment"]=motion_sync.map_filter(positions,rate,smooth,tmp)
+        edit["solo"]=solo
+    if timing or solo:
+        if solo:filters.pop()  # Original is still available to the audio mixer.
+        filters.append("[left]"+trim+(","+timing if timing else "")+"[retimed]")
+        if solo:picture="[retimed]null"
+        else:
+            filters.append("[right]"+trim+"[reference]")
+            picture="[retimed][reference]hstack=inputs=2:shortest=1"
+    else:
+        picture="[left][right]hstack=inputs=2:shortest=1,"+trim
+    # User-selected speed applies equally to the aligned pair and its sound.
     if edit["speed"]!=1:
         picture+=(f",settb=AVTB,setpts=PTS/{edit['speed']},fps={rate}:eof_action=pass,"
                   f"tpad=stop_mode=clone:stop=3,trim=end_frame={count}")
     filters.append(picture+",format=yuv420p[pair]")
-    args=["-i",src]
-    if start:args+=["-ss",str(start)]
-    args+=["-i",original]
     sources=[name,source]
     audio=pair_sound(args,filters,edit,body,src,original,start,info["audio"],has_audio,sources)
     out=tmp/"pair.mp4"
     _run(*args,"-filter_complex",";".join(filters),"-map","[pair]",*audio,
          "-map_metadata","-1","-map_chapters","-1","-c:v","libx264","-crf","14","-preset","fast",
-         "-threads","4","-movflags","+faststart",out,timeout=1800)
+         "-threads","4","-r",str(rate),"-movflags","+faststart",out,timeout=3600 if smooth else 1800,cwd=tmp)
     result,_,sound=probe(out)
-    require(result and (result["width"],result["height"])==(2*w,h) and
+    require(result and (result["width"],result["height"])==(w if solo else 2*w,h) and
             int(result["nb_frames"])==count and Fraction(result["avg_frame_rate"])==rate and
             sound==(audio!=["-an"]), "同屏导出尺寸、帧数、帧率或音轨不匹配")
     return _publish(out,"finish",sources,output_seconds,sound,comparison=edit)

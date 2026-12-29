@@ -33,7 +33,9 @@
 .sfPairChecks>span{color:var(--muted)}
 .sfPairChecks label{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
 #sgFilm .sfPairChecks input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;margin:0}
-#sgFilm #sfPairHint,#sgFilm #sfSoundHint{font-size:11px;line-height:1.55;color:var(--muted);margin:6px 0 0}
+#sgFilm #sfSolo{padding:4px 9px;font-size:12px;margin-left:auto;color:var(--accent-2)}
+#sgFilm #sfMotionControls{border-top:1px solid var(--border);padding-top:8px}
+#sgFilm #sfPairHint,#sgFilm #sfMotionHint,#sgFilm #sfSoundHint{font-size:11px;line-height:1.55;color:var(--muted);margin:6px 0 0}
 #sgFilm #sfPairHint.sfWarning{color:var(--amber)}
 #sgFilm .sfSide button[aria-pressed=true]{color:var(--accent-2);border-color:var(--accent);background:var(--accent-glow)}
 #sgFilm button:hover{border-color:var(--accent-2)}

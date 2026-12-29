@@ -160,6 +160,29 @@ class Edits(unittest.TestCase):
         self.assertFalse(g.probe(jobs.video_file(muted["name"]))[2])
         self.assertEqual(muted["comparison"]["audio"],"mute")
 
+    def test_alignment_export_preserves_range_audio_and_rate(self):
+        self.pair_sources()
+        def adjusted(*args):
+            n=args[2]["end_frame"]-args[2]["start_frame"]
+            return [i-min(i/2,2,(n-i-1)/2) for i in range(n)]
+        with patch("motion_sync.analyze",side_effect=adjusted):
+            for solo in (True,False):
+                for smooth in (False,True):
+                    with self.subTest(solo=solo,smooth=smooth):
+                        out=self.op("pair",start=.25,end=1.75,speed=1.5,align=True,smooth=smooth,solo=solo)
+                        video,duration,sound=g.probe(jobs.video_file(out["name"]))
+                        self.assertEqual((int(video["nb_frames"]),video["width"],video["height"],sound),
+                                         (24,256 if solo else 512,160,True))
+                        self.assertAlmostEqual(duration,1,places=4)
+                        align=out["comparison"]["alignment"]
+                        self.assertEqual(align["smooth"],smooth)
+                        self.assertTrue(align["applied"])
+        with patch("motion_sync.analyze",return_value=list(range(48))):
+            result=self.op("pair",align=True,smooth=True)
+            self.assertFalse(result["comparison"]["alignment"]["applied"])
+        for bad in [dict(align=1),dict(smooth=True),dict(solo=True),dict(align=True,solo="yes")]:
+            with self.assertRaises(ValueError):self.op("pair",**bad)
+
     def test_pair_validation(self):
         self.pair_sources()
         for bad in (dict(start=-.1),dict(start=1,end=1),dict(start=0,end=.001),dict(end=2.5),

@@ -237,12 +237,15 @@ $("rmBox").open=true;$("rmBox").ontoggle().then(()=>{
     };
     await $("sgFinish").onclick();
     assert.equal($("sfPair").disabled,false);
+    assert.equal($("sfAlign").checked,true);
+    assert.equal($("sfSmooth").checked,false);
+    assert.equal($("sfSolo").disabled,false);
     assert.equal($("sfCompare").selectedOptions[0].dataset.start,"2");
     $("sfCompare").selectedIndex=0;$("sfCompare").onchange();
     assert.equal($("sfPair").disabled,true);
     $("sfCompare").selectedIndex=1;$("sfCompare").onchange();
     await $("sfPair").onclick();
-    assert.deepEqual(edits,[{name:work.name,op:"pair",start:0,end:2,speed:1,volume:1,audio:"source",track:""}]);
+    assert.deepEqual(edits,[{name:work.name,op:"pair",start:0,end:2,speed:1,volume:1,audio:"source",track:"",align:true,smooth:false,solo:false}]);
     assert.equal($("sfWork").value,pair.name);
     assert.equal($("sfPair").disabled,true);
     assert.equal($("sfMaster").disabled,false);
@@ -257,6 +260,8 @@ $("rmBox").open=true;$("rmBox").ontoggle().then(()=>{
       assert.equal($("sfPairScale").checked,false);
     };
     await selectWork();
+    $("sfAlign").click();
+    assert.ok($("sfSolo").disabled&&$("sfSmooth").disabled);
     await $("sfDetect").onclick();
     $("sfCuts").value="1";$("sfCuts").onchange();
     assert.equal($("sfStart").value,"0.75");
@@ -313,6 +318,11 @@ $("rmBox").open=true;$("rmBox").ontoggle().then(()=>{
     await w.ex.studioTools.onJobSettled("post4",done);
     assert.equal(queued.length,4);
     w.clearInterval(state.pollTimer);
+    await $("sgFinish").onclick();await selectWork();
+    $("sfSmooth").click();$("sfPairAI").click();
+    await $("sfSolo").onclick();
+    assert.ok(edits.at(-1).align&&edits.at(-1).solo&&edits.at(-1).smooth);
+    assert.equal(queued.length,4);
     setImmediate(()=>{dom.window.close();console.log("Swap and local side-by-side export tests passed")});
   })();
 });

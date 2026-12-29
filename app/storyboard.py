@@ -94,9 +94,9 @@ def _source(body):
     return jobs.media(body["path"])
 
 
-def _run(*args, timeout=300):
+def _run(*args, timeout=300, cwd=None):
     process = sp.run(["ffmpeg", "-nostdin", "-n", "-v", "error", "-xerror",
-                      "-filter_threads", "2", *args], env=CLEAN, stderr=sp.PIPE,
+                      "-filter_threads", "2", *args], env=CLEAN, cwd=cwd, stderr=sp.PIPE,
                      stdout=sp.DEVNULL, timeout=timeout)
     require(process.returncode == 0,
             "无法处理视频 · " + process.stderr.decode("utf-8", "replace").strip()[-160:])

@@ -117,6 +117,12 @@ const studioTools = (() => {
         <input id="sfSplit" aria-label="对比位置" type="range" min="0" max="100" value="50" disabled></div>
       <section id="sfPairOptions" hidden>
         <div class="sfPairLine"><strong>对比导出</strong><output id="sfPairSummary" aria-live="polite"></output></div>
+        <div class="sfPairLine sfPairChecks" id="sfMotionControls">
+          <label><input type="checkbox" id="sfAlign">自动校准动作</label>
+          <label><input type="checkbox" id="sfSmooth">平滑补帧</label>
+          <button type="button" id="sfSolo">另存校准单片</button>
+        </div>
+        <p id="sfMotionHint"></p>
         <div class="sfPairLine sfPairChecks"><span>合成后</span>
           <label><input type="checkbox" id="sfPairAI"><span id="sfPairActionName">续写并拼接</span></label>
           <label><input type="checkbox" id="sfPairScale">视频超分</label>
@@ -163,7 +169,12 @@ const studioTools = (() => {
     finally{busy=false;dialog.classList.remove("sfBusy")}
   }}
   const finish=(op,extra={})=>post("finish",{name,op,...extra});
-  const title=x=>x.name.slice(0,-4)+"  ·  "+(x.settings?.mode||"");
+  const title=x=>{
+    const comparison=x.settings?.comparison;
+    const label=comparison?.alignment?.applied?
+      (comparison.solo?tr("动作校准","Aligned result"):tr("校准对比","Aligned comparison")):x.settings?.mode;
+    return x.name.slice(0,-4)+"  ·  "+(label||"");
+  };
   const views=player.parentElement;
   let pairAudio="source", previewRange=false;
   const pairActive=()=>!!compare.value&&compare.selectedOptions[0]?.dataset.start!==undefined;
@@ -187,6 +198,12 @@ const studioTools = (() => {
   function pairOptions(){
     if(!info||!pairActive())return;
     const ai=$("sfPairAI").checked,scale=$("sfPairScale").checked;
+    const align=$("sfAlign").checked;
+    $("sfSmooth").disabled=$("sfSolo").disabled=!align;
+    $("sfMotionHint").textContent=align?
+      tr("导出时在 Mac 分析姿态，以原片为基准调整左侧节奏。单片仅保存校准后的作品。","On export, this Mac matches body poses to retime the left side. Save aligned result exports it alone.")+
+      ($("sfSmooth").checked?tr(" 补帧会增加耗时。"," Interpolation takes longer."):""):
+      tr("按原时间轴导出，不调整动作节奏。","Use original timestamps without pose alignment.");
     const dub=$("sfAction").value==="dub";
     $("sfPairActionName").textContent=dub?tr("按提示词重配音","AI redub"):tr("续写并拼接","Extend and join");
     const hint=$("sfPairHint"),total=$("sfPairSummary");
@@ -248,7 +265,7 @@ const studioTools = (() => {
   }
   for(const id of ["sfStart","sfEnd"])$(id).oninput=changeRange;
   for(const id of ["sfGain","sfRate","sfSeconds","sfPrompt"])$(id).addEventListener("input",pairOptions);
-  for(const id of ["sfPairAI","sfPairScale","sfAction","sfOverlap"])$(id).addEventListener("change",pairOptions);
+  for(const id of ["sfPairAI","sfPairScale","sfAction","sfOverlap","sfAlign","sfSmooth"])$(id).addEventListener("change",pairOptions);
   dialog.addEventListener("scalechange",pairOptions);
   $("sfOriginal").onclick=()=>setAudio("source");
   $("sfWorkSound").onclick=()=>setAudio("work");
@@ -307,7 +324,8 @@ const studioTools = (() => {
     $("sfMaster").disabled=!info.master&&!saveCopy;
     $("sfStart").value=0;$("sfEnd").value=info.seconds;
     $("sfRate").value=1;$("sfGain").value=1;$("sfTrack").value="";
-    $("sfPairAI").checked=$("sfPairScale").checked=false;
+    $("sfPairAI").checked=$("sfPairScale").checked=$("sfSmooth").checked=false;
+    $("sfAlign").checked=settings.mode==="viggle";
     pairAudio="source";previewRange=false;player.playbackRate=1;
     setCuts([0,info.seconds]);
     const base=String(settings.encoder_path||settings.clip_name||"").split("/").pop();
@@ -326,7 +344,10 @@ const studioTools = (() => {
     if(compare.options[1]?.dataset.start!==undefined)compare.selectedIndex=1;
     compare.onchange();
     cost();
-    message(tr("所有剪辑均另存，原片保留。","Edits create a new copy. Your original is preserved."));
+    const alignment=settings.comparison?.alignment;
+    const result=alignment?.applied?tr("动作已校准 · 最大调整 ","Motion aligned · peak shift ")+alignment.max_shift_ms+" ms":
+      alignment?tr("未检测到可靠偏移，已保留原时间轴。","No reliable shift detected. Timing preserved."):"";
+    message(result||tr("所有剪辑均另存，原片保留。","Edits create a new copy. Your original is preserved."));
   }
   async function sounds(id){
     const items=(await api("/api/materials")).items;
@@ -369,7 +390,10 @@ const studioTools = (() => {
   });
   async function publish(result){
     if(result.name){await loadHistory();$("sfWork").add(new Option(title({name:result.name,settings:result}),result.name),0);await choose(result.name)}
-    message((result.name?tr("已另存到作品库","Saved in gallery"):tr("已存到素材库","Added to Media"))+" · "+(result.name||result.path));
+    const summary=result.comparison?.alignment;
+    const note=summary?(summary.applied?tr("动作已校准 · 最大调整 ","Motion aligned · peak shift ")+summary.max_shift_ms+" ms":
+      tr("未检测到可靠偏移，保留原时间轴","No reliable shift detected. Timing preserved"))+" · ":"";
+    message(note+(result.name?tr("已另存到作品库","Saved in gallery"):tr("已存到素材库","Added to Media"))+" · "+(result.name||result.path));
   }
   for(const [id,op] of [["sfTrim","excerpt"],["sfSlice","slice"]]){
     $(id).onclick=run(async()=>publish(await post("storyboard",{op,name,start:+$("sfStart").value,end:+$("sfEnd").value})));
@@ -391,17 +415,23 @@ const studioTools = (() => {
   }
   $("sfAdd").onclick=()=>$("sfFile").click();
   $("sfFile").onchange=run(async()=>{const f=$("sfFile").files[0];if(!f)return;$("sfFile").value="";await sounds(await uploadRefFile(f));message(tr("已导入音轨","Track imported"))});
-  $("sfPair").onclick=run(async()=>{
+  const exportComparison=solo=>run(async()=>{
     if(!pairActive())return;
     const plan=editPlan(),edit=plan.params;
+    if($("sfAlign").checked){
+      edit.align=true;
+      edit.smooth=$("sfSmooth").checked;
+      edit.solo=solo;
+    }else if(solo)return;
     if(["mix","replace"].includes(edit.audio)&&!edit.track)
       throw Error(tr("请先选择或导入音轨","Select or import a track first"));
-    const ai=$("sfPairAI").checked?aiRequest(plan):null;
+    const ai=!solo&&$("sfPairAI").checked?aiRequest(plan):null;
     const size=ai?.params.finish_op==="extend"?ai.params:plan;
-    const scale=$("sfPairScale").checked?dialog.pairScale(size):null;
+    const scale=!solo&&$("sfPairScale").checked?dialog.pairScale(size):null;
     const version=computeVersion;
     player.pause();
-    message(tr("正在本机合成左右同屏…","Exporting side by side on this Mac…"));
+    message(edit.align?tr("正在本机匹配人体动作并导出…","Matching body motion and exporting on this Mac…"):
+      tr("正在本机合成左右同屏…","Exporting side by side on this Mac…"));
     const result=await finish("pair",edit);
     await publish(result);
     if(!ai&&!scale)return;
@@ -414,6 +444,8 @@ const studioTools = (() => {
       toast(tr("本地对比版已保存，后续处理已排队","Comparison saved locally. Follow-up queued."),"success");
     }catch(e){throw Error(tr("本地对比版已保存，未启动后续处理 · ","Comparison saved locally. Follow-up skipped · ")+e.message)}
   });
+  $("sfPair").onclick=exportComparison(false);
+  $("sfSolo").onclick=exportComparison(true);
   $("sfMaster").onclick=()=>window.webkit.messageHandlers.folders.postMessage((info.master?"saveMaster:":"saveVideo:")+name);
   $("sfCopy").onclick=async()=>{
     try{await navigator.clipboard.writeText($("sfParams").textContent);message(tr("已复制","Copied"))}
