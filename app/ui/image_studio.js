@@ -161,7 +161,7 @@ imageStudio.innerHTML = `
       </div>
       <div class="im-task">
         <p id="imStatus" role="status"></p>
-        <button type="button" id="imageTaskLog" title="查看当前图片的任务日志（⌘L）">查看日志</button>
+        <button type="button" id="imageTaskLog" title="查看当前图片的任务日志">查看日志</button>
       </div>
       <button type="button" id="imRecovery" title="恢复提示词、参数和参考图，不会自动提交" hidden>恢复上次任务参数</button>
       <progress id="imProgress" aria-label="图片采样进度" hidden></progress>

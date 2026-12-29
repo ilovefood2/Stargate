@@ -31,8 +31,41 @@ struct LogSnapshot {
     }
 }
 
+// Directory dates order the history picker only. The selected ID must
+// come from this window's service, or from an explicit history selection.
+struct LogFocus: Decodable {
+    let job: String?
+    let status: String
+
+    static func fetch(from endpoint: URL) async throws -> Self {
+        let url=endpoint.appendingPathComponent("api").appendingPathComponent("log-focus")
+        let request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:2)
+        let (data,response)=try await URLSession.shared.data(for:request)
+        guard (response as? HTTPURLResponse)?.statusCode==200 else {throw URLError(.badServerResponse)}
+        return try JSONDecoder().decode(Self.self,from:data)
+    }
+}
+
+struct LogHistorySelection {
+    let paths:[URL]
+    let index:Int?
+
+    init(sorted:[URL],job:String?) {
+        var visible=Array(sorted.prefix(40))
+        if let job=job,let target=sorted.first(where:{$0.deletingLastPathComponent().lastPathComponent==job}) {
+            if !visible.contains(target) {visible.append(target)}
+            index=visible.firstIndex(of:target)
+        } else {index=nil}
+        paths=visible
+    }
+}
+
 final class TaskLog: NSObject, NSWindowDelegate {
     let dir:URL
+    private let endpoint:()->URL?
+    private var request:Task<Void,Never>?
+    private var focus=LogFocus(job:nil,status:"idle")
+    private var pinned:String?
     private let window=NSWindow(contentRect:NSRect(x:0,y:0,width:760,height:500),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
     private let stage=NSTextField(labelWithString:"")
     private let info=NSTextField(labelWithString:"")
@@ -53,8 +86,9 @@ final class TaskLog: NSObject, NSWindowDelegate {
         let f=DateFormatter(); f.locale=Locale(identifier:"en_US_POSIX")
         f.dateFormat="MM-dd HH:mm:ss";return f
     }()
-    init(_ history:URL) {
+    init(_ history:URL,endpoint:@escaping ()->URL?) {
         self.dir=history
+        self.endpoint=endpoint
         super.init()
         updateLanguage()
         window.isReleasedWhenClosed=false
@@ -84,8 +118,11 @@ final class TaskLog: NSObject, NSWindowDelegate {
         scroll.documentView=text
         scroll.drawsBackground=true;scroll.backgroundColor=text.backgroundColor
         auto.state = .on;auto.target=self;auto.action = #selector(goEnd)
-        follow.state = .on;follow.target=self;follow.action = #selector(update)
+        follow.state = .on;follow.target=self;follow.action = #selector(toggleFollow)
         menu.target=self;menu.action = #selector(pick)
+        menu.autoenablesItems=false
+        menu.addItem(withTitle:uiText("选择历史日志…"))
+        menu.item(at:0)?.isEnabled=false
         menu.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         copyButton.target=self;copyButton.action = #selector(copyAll)
         reveal.target=self;reveal.action = #selector(locate)
@@ -109,31 +146,50 @@ final class TaskLog: NSObject, NSWindowDelegate {
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:120).isActive=true
     }
     func updateLanguage() {
-        window.title="Stargate  ·  " + uiText("任务日志")
+        let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+        window.title="Stargate \(version)  ·  "+uiText("任务日志")+"  ·  PID \(ProcessInfo.processInfo.processIdentifier)"
         stage.stringValue=uiText("等待任务")
-        follow.title=uiText("跟随最新日志")
+        follow.title=uiText("跟随当前实例")
+        follow.toolTip=uiText("自动显示本窗口正在运行的任务，手动选择历史日志会暂停跟随")
         auto.title=uiText("自动滚动")
         copyButton.title=uiText("复制日志")
         reveal.title=uiText("在访达显示")
         closeButton.title=uiText("关闭")
         closeButton.toolTip=uiText("关闭任务日志（⌘W），生成会继续运行")
-        for (item,path) in zip(menu.itemArray,paths) {item.title=caption(path)}
+        menu.itemArray.first?.title=uiText("选择历史日志…")
+        for (item,path) in zip(menu.itemArray.dropFirst(),paths) {item.title=caption(path)}
         if window.isVisible {update()}
     }
     func show(job:String?=nil) {
-        window.makeKeyAndOrderFront(nil)
+        cancelRequest()
+        pinned=job
         follow.state = job == nil ? .on:.off
         refreshLog(preferred:job)
+        window.makeKeyAndOrderFront(nil)
+        if job==nil {update()}
         if timer==nil {
             timer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){[weak self] _ in self?.update()}
         }
     }
-    func windowWillClose(_ notification:Notification){timer?.invalidate();timer=nil}
+    private func cancelRequest(){request?.cancel();request=nil}
+    func windowWillClose(_ notification:Notification){timer?.invalidate();timer=nil;cancelRequest()}
     func close(){window.close()}
     @objc private func goEnd(){
         if auto.state == .on {text.scrollToEndOfDocument(nil)}
     }
-    @objc private func pick(){follow.state = .off;update()}
+    @objc private func pick(){
+        let index=menu.indexOfSelectedItem-1
+        guard paths.indices.contains(index) else {return}
+        cancelRequest()
+        pinned=paths[index].deletingLastPathComponent().lastPathComponent
+        follow.state = .off
+        update()
+    }
+    @objc private func toggleFollow(){
+        cancelRequest()
+        pinned=follow.state == .on ? nil : current?.deletingLastPathComponent().lastPathComponent
+        update()
+    }
     @objc private func copyAll(){
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text.string,forType:.string)
@@ -170,10 +226,21 @@ final class TaskLog: NSObject, NSWindowDelegate {
         let date=(try? path.resourceValues(forKeys:[.creationDateKey]).creationDate).map{Self.date.string(from:$0)} ?? ""
         return "\(date)   ·   \(uiText(mode))   ·   \(name.suffix(8))"
     }
-    @objc private func update() {refreshLog(preferred:nil)}
+    private func update() {
+        guard follow.state == .on else {refreshLog(preferred:pinned);return}
+        guard let endpoint=endpoint() else {refreshLog(preferred:nil);return}
+        guard request==nil else {return}
+        request=Task { @MainActor [weak self] in
+            let latest=try? await LogFocus.fetch(from:endpoint)
+            guard !Task.isCancelled,let self=self else {return}
+            self.request=nil
+            // On a temporary server error keep the last known local target.
+            if let latest=latest {self.focus=latest}
+            self.refreshLog(preferred:self.focus.job)
+        }
+    }
     private func refreshLog(preferred:String?) {
         if menu.isHighlighted {return}
-        let selected=paths.indices.contains(menu.indexOfSelectedItem) ? paths[menu.indexOfSelectedItem]:nil
         let fm=FileManager.default
         let folders=(try? fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey],options:.skipsHiddenFiles)) ?? []
         var logs:[(URL,Date)]=[]
@@ -187,31 +254,25 @@ final class TaskLog: NSObject, NSWindowDelegate {
             logs.append((p,date))
         }
         let sorted=logs.sorted{$0.1>$1.1}.map{$0.0}
-        var list=Array(sorted.prefix(40))
-        let focus:URL?
-        if let job=preferred {
-            focus=sorted.first{$0.deletingLastPathComponent().lastPathComponent==job}
-        } else {
-            focus=follow.state == .on ? nil:selected
-        }
-        if let target=focus,!list.contains(target),sorted.contains(target){list.append(target)}
-        if list != paths {
-            menu.removeAllItems();paths=list
+        let selection=LogHistorySelection(sorted:sorted,job:preferred)
+        if selection.paths != paths {
+            while menu.numberOfItems>1 {menu.removeItem(at:menu.numberOfItems-1)}
+            paths=selection.paths
             for p in paths {menu.addItem(withTitle:caption(p))}
         }
-        let index=focus.flatMap{paths.firstIndex(of:$0)} ?? 0
-        if (preferred != nil || (follow.state == .off && selected == nil)) && focus == nil {
-            stage.stringValue=uiText("这张图片暂无日志");info.stringValue=uiText("可从上方列表选择其他任务")
-            menu.select(nil);text.string="";previous="";current=nil;bar.doubleValue=0
+        guard let index=selection.index else {
+            let following=follow.state == .on
+            let waiting=following && (focus.status=="queued" || focus.status=="running")
+            let empty=following ? "当前实例暂无任务" : "已暂停跟随"
+            stage.stringValue=uiText(preferred==nil ? empty : waiting ? "等待当前任务写入日志" : "本任务暂无日志")
+            stage.toolTip=stage.stringValue
+            info.stringValue=uiText(paths.isEmpty ? "开始生成后会在这里显示进度" : "可从上方列表选择其他任务")
+            menu.selectItem(at:0)
+            text.string="";previous="";current=nil;bar.doubleValue=0
             reveal.isEnabled=false;copyButton.isEnabled=false
             return
         }
-        guard paths.indices.contains(index) else {
-            stage.stringValue=uiText("暂无任务日志");info.stringValue=uiText("开始生成后会在这里显示进度")
-            text.string="";previous="";current=nil;bar.doubleValue=0;reveal.isEnabled=false;copyButton.isEnabled=false
-            return
-        }
-        menu.selectItem(at:index)
+        menu.selectItem(at:index+1)
         let file=paths[index],folder=file.deletingLastPathComponent()
         guard let meta=try? file.resourceValues(forKeys:[.creationDateKey,.contentModificationDateKey]),
               let start=meta.creationDate,let last=meta.contentModificationDate else {return}

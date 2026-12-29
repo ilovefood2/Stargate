@@ -1,6 +1,10 @@
 const showTaskLog = () => window.webkit.messageHandlers.folders.postMessage("taskLog");
 $("taskLogButton").onclick = showTaskLog;
-$("imageTaskLog").onclick = showTaskLog;
+$("imageTaskLog").onclick = () => {
+  const job = window.imageLogID?.();
+  if (job) window.webkit.messageHandlers.folders.postMessage("imageLog:" + job);
+  else showTaskLog();
+};
 
 init().then(async () => {
   installVideoDraft();

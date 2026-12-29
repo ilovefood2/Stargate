@@ -46,6 +46,22 @@ def release_colab(body):
 
 def active():
     with guard:return [k for k,t in tasks.items() if t["status"] in ("queued","running")]
+def log_focus():
+    """Only this service's worker can choose the log to follow. History is shared."""
+    with guard:
+        # A cancelled worker can still be logging while it cleans up.
+        for key,task in tasks.items():
+            if task["status"]=="running" or key in running:
+                return dict(job=key,status=task["status"])
+        for key,task in tasks.items():
+            if task["status"]=="queued":
+                return dict(job=key,status="queued")
+        # Stay on our most recently finished task between jobs. Never use
+        # another process's timestamps or a never-started queue cancellation.
+        last=max((k for k,t in tasks.items() if "started" in t),
+                 key=lambda k:tasks[k]["started"],default=None)
+        return dict(job=last,status=tasks[last]["status"] if last else "idle")
+
 def note(line):
     with guard:logs.append(time.strftime("%H:%M:%S ")+line[:650]+"\n")
 def image_progress(line):
@@ -596,6 +612,7 @@ class Handler(BaseHTTPRequestHandler):
                 result={key:catalog[key]}
                 if key=="models":result.update(paths=mp.describe(mp.read()),encoder_paths=catalog.get("encoder_paths",{}))
                 return result
+            if key=="log-focus":return log_focus()
             if key=="logs":
                 with guard:return dict(exists=True,lines=list(logs)[-300:])
             if key.startswith("job/"):

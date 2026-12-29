@@ -11,7 +11,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     var endpoint: URL?
     var quitting = false
     private lazy var layout = ProjectFolders(root)
-    private lazy var taskLog = TaskLog(layout.history)
+    private lazy var taskLog = TaskLog(layout.history, endpoint:{ [weak self] in self?.endpoint })
     var folderAccess: URL?
     var grantedModels = [String:URL]()
     var pendingModels = [String:URL]()
@@ -181,12 +181,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         let summary=uiText("本机视频与图片工作台。常规生成使用 Metal。高级采样、Viggle 与 RelayVSR 使用实验性 MPS 路径。可从工作台打开作品目录。")
         alert("Stargate · Apple Silicon","\(version)\n\n\(summary)")
     }
-    @objc func showTaskLog(){
-        guard let web=web,endpoint != nil,web.url == endpoint else {taskLog.show();return}
-        web.evaluateJavaScript("window.imageLogID?.() ?? null"){[weak self] result,_ in
-            self?.taskLog.show(job:result as? String)
-        }
-    }
+    @objc func showTaskLog(){taskLog.show()}
     @objc func closeTaskLog(){taskLog.close()}
     @objc func models(){ NSWorkspace.shared.open(layout.runtime.appendingPathComponent("weights")) }
     @objc func openSwap(){ web.evaluateJavaScript("window.focusCharacterSwap?.();void 0") }
@@ -373,7 +368,14 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
             saveMovie(String(x.dropFirst("saveVideo:".count)))
             return
         }
-        if x=="taskLog" {showTaskLog()}
+        if x=="taskLog" {showTaskLog();return}
+        if x.hasPrefix("imageLog:"),web.url==endpoint,endpoint != nil {
+            let key=String(x.dropFirst("imageLog:".count))
+            if key.range(of:#"^[0-9]{8}-[0-9]{6}-[a-f0-9]{8}$"#,options:.regularExpression) != nil {
+                taskLog.show(job:key)
+            }
+            return
+        }
         if x=="models" {models()}
         if x=="pathsSaved" {syncModelAccess()}
         if x=="pathsCancelled" {pendingModels.removeAll()}

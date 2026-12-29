@@ -1,7 +1,7 @@
-import Foundation
+import AppKit
 @main
 struct TestTaskLog {
-    static func main() {
+    @MainActor static func main() {
         let s=LogSnapshot.parse("PROGRESS text encoder 1/50\nPROGRESS denoise enqueue 17/20\n", result:false)
         precondition(s.stage.contains("17/20") && s.fraction==0.85 && !s.ended)
         let i=LogSnapshot.parse("STAGE MLX\nPROGRESS 图片采样 12/25",result:false)
@@ -20,6 +20,25 @@ struct TestTaskLog {
         precondition(InterfaceLanguage.english.version(info) == "Version 2.7.1 (Build 89)")
         precondition(InterfaceLanguage(rawValue:"invalid") == nil)
         precondition(InterfaceLanguage.chinese.stage(q.stage) == q.stage)
+        let logs=(0..<55).map{URL(fileURLWithPath:"/history/job-\($0)/render.log")}
+        let old=LogHistorySelection(sorted:logs,job:"job-53")
+        precondition(old.paths.count==41 && old.paths[old.index!]==logs[53])
+        let newest=LogHistorySelection(sorted:logs,job:"job-0")
+        precondition(newest.paths.count==40 && newest.index==0)
+        let other=URL(fileURLWithPath:"/history/another-instance/render.log")
+        let newer=LogHistorySelection(sorted:[other]+logs,job:"job-53")
+        precondition(newer.paths[newer.index!]==logs[53])
+        precondition(LogHistorySelection(sorted:logs,job:nil).index==nil)
+        precondition(LogHistorySelection(sorted:logs,job:"not-written-yet").index==nil)
+        precondition(LogHistorySelection(sorted:[],job:"job-0").index==nil)
+        let reply=try! JSONDecoder().decode(LogFocus.self,from:Data(#"{"job":"job-53","status":"running"}"#.utf8))
+        precondition(reply.job=="job-53" && reply.status=="running")
+        if CommandLine.arguments.contains("--window-check") {
+            _=NSApplication.shared.setActivationPolicy(.prohibited)
+            let viewer=TaskLog(FileManager.default.temporaryDirectory,endpoint:{ nil })
+            viewer.updateLanguage() // No menu item exists before initial setup.
+            viewer.close()
+        }
         print("Task log checks passed")
     }
 }
