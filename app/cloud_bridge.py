@@ -183,6 +183,10 @@ async def reserve(name,cfg,info):
             if REPORT["recovered"]:stage("Colab · 已找回同一申请分配的环境，不重复申请")
             if card!=preferred:stage(f"Colab · 已按确认单从 {preferred} 改用 {card}")
             return card,result["identity"]
+        api_status=result.get("api_status")
+        if api_status in colab_allocate.API_STATUS:
+            attempts[-1]["api_status"]=api_status
+            stage(f"Colab · {card} · {api_status}")
         if code:REPORT["allocation_http"]=code
         if status=="unavailable" and code==503 and phase=="allocate":
             REPORT.update(allocation="unavailable",released=None)
@@ -199,14 +203,15 @@ async def reserve(name,cfg,info):
             if code==412 and info.get("active"):reason+=" · 申请前已有 "+" / ".join(info["active"])
             raise Failure(reason)
         if code in (502,503,504):
-            reason=f"Colab 暂时无法分配 {card}（HTTP {code}）"
+            tried=" / ".join(a["gpu"] for a in attempts if a["http"]==code)
+            reason=f"Colab 直接申请 {tried} 失败（HTTP {code}）"
             if REPORT["allocation"]=="unknown":
                 reason+="，分配结果未确认，已停止尝试，请检查活动会话"
             others=[g for g in allowed if g not in cards] if info.get("eligible") else []
             if others:
                 REPORT["alternatives"]=others
                 reason+="，可在计算资源中手选 "+" / ".join(others)
-            raise Failure(reason+"。也可在网页连接后选择「连接网页已有环境」")
+            raise Failure(reason+"。也可在「计算资源 → 网页连接」核对并使用已有环境")
         if result.get("timeout"):raise Failure(f"Colab 申请 {card} 超时，请检查活动会话")
         if phase=="inventory":raise Failure("Colab 会话已变化，已停止追加申请，请检查网页环境")
         raise Failure("Colab 分配结果异常，请检查登录和活动会话")

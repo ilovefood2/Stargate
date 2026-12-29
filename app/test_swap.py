@@ -32,6 +32,13 @@ class Geometry(unittest.TestCase):
                     received+=used-skip
                 self.assertEqual(received,n)
 
+    def test_small_windows_preserve_full_guide(self):
+        self.assertIn(73,swap.WINDOWS)
+        windows=list(swap.windows(331,73))
+        self.assertEqual([start for start,*_ in windows],[0,68,136,204,272])
+        self.assertEqual(sum(used-skip for _,_,used,skip in windows),331)
+        self.assertEqual(max(render for _,render,_,_ in windows),73)
+
     def test_preset_curves(self):
         for name,steps,tail in (("25",25,.111),("turbo8",8,.461538)):
             levels=list(map(float,swap.preset_curve(name,steps).split(",")))

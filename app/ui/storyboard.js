@@ -117,7 +117,7 @@ const stargateBoard = (() => {
       }
       if (get("segment") && !off(get("segment")) && !/^(whole|不分段|整段|关闭)$/i.test(get("segment"))) {
         const window = /(?:window|length|窗口|长度)\s*[:：=]\s*(\d+)/i.exec(get("segment"));
-        if (window && [90,141,192,243,362].includes(+window[1])) row.window = +window[1];
+        if (window && [73,90,141,192,243,362].includes(+window[1])) row.window = +window[1];
         else warnings.add("@segment " + get("segment"));
         if (/overlap|重叠/i.test(get("segment"))) warnings.add("@overlap");
       }

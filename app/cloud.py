@@ -56,6 +56,19 @@ def web_query(*action):
     return result
 
 
+def probe_web_runtime(body):
+    """Read-only, exact-target check. Accept neither notebook code nor an endpoint URL."""
+    require(isinstance(body,dict) and set(body)=={"ref","gpu"} and
+            isinstance(body["ref"],str) and re.fullmatch(r"[0-9a-f]{64}",body["ref"]) and
+            body["gpu"] in colab_account.SUPPORTED,"请选择 L4 或以上的网页会话")
+    target=web_query("probe",body["ref"],body["gpu"])["runtime"]
+    require(target.get("ref")==body["ref"] and target.get("gpu")==body["gpu"] and
+            (colab_account.valid_shape(body["gpu"],target.get("shape")) or
+             colab_web.manual_ram(body["gpu"],target.get("shape"))),
+            "网页环境或内存规格已变化，请重新扫描")
+    return dict(ready=True,ref=body["ref"],gpu=body["gpu"],shape=target["shape"])
+
+
 def balance():
     return colab_query("usage")
 
@@ -234,7 +247,7 @@ def prepare(body, media):
         account=balance()
         if config.get("web"):
             require(account.get("connected"),"请登录与网页相同的 Colab 账号")
-            target=web_query("probe",config["web"],config["gpu"])["runtime"]
+            target=probe_web_runtime(dict(ref=config["web"],gpu=config["gpu"]))
             require(colab_web.matches(config,target),"网页环境或内存规格已变化，请刷新并重新确认")
         elif item:
             # Eligibility concerns new allocations. A retained GPU may itself

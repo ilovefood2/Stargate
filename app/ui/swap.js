@@ -98,7 +98,7 @@ const swapStudio = (() => {
     '<div class="swControls" hidden id="swAudioRange"><div class="swGrid">'+num("swAudioStart","保留起点（秒）",0)+num("swAudioEnd","保留终点（秒）",1)+
     '</div><p class="swHint">按选段起点计时。仅指定区间使用原声，其余使用模型生成的声音。</p></div>'+
     '<div class="swControls" id="swNative"><div class="swGrid">'+type("swPreset","采样方案",[["pika","Pika · Euler · 6"],["lcm","Pika · LCM · 6"],["turbo4","Turbo · 4"],["turbo8","Turbo · 8"],["20","原生 20 步"],["25","标准 25 步"]])+
-    type("swWindow","窗口长度",[90,141,192,243,362].map(n=>[n,(n/24).toFixed(2)+" s · "+n+" f"]))+
+    type("swWindow","窗口长度",[73,90,141,192,243,362].map(n=>[n,(n/24).toFixed(2)+" s · "+n+" f"]))+
     '</div><output id="swModel"></output><div class="swButtons"><button type="button" id="swRemix">Remix Animate v2 + Pika</button><button type="button" id="swBase">H3 · Ref2VA</button></div>'+
     '<details id="swOther"><summary>附加视频与音频</summary><div class="swControls">'+
     '<label>附加视频<input id="swVideos" type="file" accept="video/*" multiple></label><div id="swVideoList"></div>'+

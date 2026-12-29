@@ -63,7 +63,10 @@ def idle_kernel(proxy):
     from jupyter_kernel_client.manager import KernelHttpManager
     manager=KernelHttpManager(server_url=proxy.url,token=proxy.token,headers={
         "X-Colab-Runtime-Proxy-Token":proxy.token,"X-Colab-Client-Agent":"colab-cli"})
-    kernels=manager.list_kernels(timeout=12)
+    try:
+        kernels=manager.list_kernels(timeout=12)
+    except OSError as exc:
+        raise Unavailable("initializing") from exc
     if len(kernels)!=1:raise Unavailable("kernel")
     kernel=kernels[0]
     if kernel.get("execution_state")!="idle":raise Unavailable("busy")
@@ -110,11 +113,14 @@ def dispatch(state,args):
     else:raise Unavailable("invalid")
 
 
-ERRORS={"expired":"网页会话已断开或账号已变化，请重新扫描",
+ERRORS={"login":"请在计算资源中登录与 Colab 网页相同的 Google 账号",
+        "connection":"无法访问 Colab，请检查网络并刷新",
+        "expired":"网页会话已断开或账号已变化，请重新扫描",
         "changed":"实际 GPU 或内存规格已改变，请重新选择网页环境",
         "proxy":"无法访问该网页环境，请确认已连接",
         "kernel":"请在 Colab 网页连接一个独立的 Python 3 GPU 环境，等待初始化完成",
         "busy":"网页内核仍在运行，请等它空闲后再试",
+        "initializing":"已发现显卡，但内核还未响应。请等网页连接完成后刷新",
         "worker":"网页环境执行失败，请检查 Colab 运行状态"}
 
 
@@ -127,8 +133,11 @@ def main():
             result=dispatch(state,sys.argv[1:])
         except Unavailable as exc:
             result=dict(connected=False,reason=str(exc))
-        except (Exception,SystemExit):
-            result=dict(connected=False,reason="connection")
+        except (EOFError,SystemExit):
+            result=dict(connected=False,reason="login")
+        except Exception as exc:
+            status=getattr(getattr(exc,"response",None),"status_code",None)
+            result=dict(connected=False,reason="login" if status in (401,403) else "connection")
     if result is not None:
         print(json.dumps(result))
         if not result["connected"]:sys.exit(1)

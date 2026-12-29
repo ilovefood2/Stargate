@@ -159,6 +159,30 @@ class CloudTests(unittest.TestCase):
             query.assert_called_with("release",item["name"],item["identity"])
             self.assertIsNone(colab_lease.read())
 
+    def test_read_only_web_probe_accepts_only_an_exact_supported_target(self):
+        body=dict(ref="a"*64,gpu="A100")
+        info=dict(body,shape="HIGH_RAM",endpoint="hidden",token="hidden")
+        with patch.object(cloud,"web_query",return_value=dict(runtime=info)) as query:
+            for invalid in (None,{},dict(body,gpu="T4"),dict(body,ref="invalid"),dict(body,exec="pass")):
+                with self.assertRaises(ValueError):cloud.probe_web_runtime(invalid)
+            query.assert_not_called()
+            self.assertEqual(cloud.probe_web_runtime(body),dict(body,ready=True,shape="HIGH_RAM"))
+            query.assert_called_once_with("probe",body["ref"],"A100")
+            for changes in (dict(gpu="L4"),dict(ref="b"*64),dict(shape="UNKNOWN")):
+                query.return_value=dict(runtime=dict(info,**changes))
+                with self.assertRaises(ValueError):cloud.probe_web_runtime(body)
+
+    def test_allocation_recovery_only_for_latest_colab_job_in_this_instance(self):
+        with patch.object(server,"tasks",{}) as tasks:
+            self.assertIsNone(server.failed_colab_allocation())
+            tasks["failed"]=dict(colab=True,status="error",allocation_failed=True)
+            tasks["local"]=dict(status="done")
+            self.assertEqual(server.failed_colab_allocation(),"failed")
+            tasks["new"]=dict(colab=True,status="queued")
+            self.assertIsNone(server.failed_colab_allocation())
+            tasks["new"].update(status="error",allocation_failed=False)
+            self.assertIsNone(server.failed_colab_allocation())
+
     def test_web_options_and_inventory(self):
         import colab_web
         from types import SimpleNamespace as NS
@@ -217,6 +241,12 @@ class CloudTests(unittest.TestCase):
         with patch.dict(sys.modules,{"jupyter_kernel_client.manager":NS(KernelHttpManager=manager),
                         "colab_cli.runtime":NS(ColabRuntime=run),"colab_cli.contents":NS(ContentsClient=files),
                         "colab_cli.state":NS(SessionState=NS)}),patch.object(sys,"stdin",io.StringIO("pass")):
+            manager.return_value.list_kernels.side_effect=TimeoutError("private address")
+            with self.assertRaisesRegex(colab_web.Unavailable,"^initializing$"):
+                colab_web.dispatch(state,["probe",*args])
+            manager.return_value.list_kernels.side_effect=None
+            run.assert_not_called()
+            files.assert_not_called()
             with self.assertRaisesRegex(colab_web.Unavailable,"busy"):
                 colab_web.dispatch(state,["probe",*args])
             kernel["execution_state"]="idle"
@@ -480,6 +510,20 @@ class ColabTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bridge.REPORT["allocation_http"],503)
         self.assertEqual([a for a,_ in self.calls].count("new"),1)
         self.assertNotIn("upload",[a for a,_ in self.calls])
+
+    async def test_three_503s_summarize_all_attempts_without_upload(self):
+        self.fail="new"
+        self.eligible=["A100","G4","L4","T4"]
+        self.error=dict(status="unavailable",http=503,phase="allocate",api_status="UNAVAILABLE",private="hidden")
+        cfg=dict(self.cfg,profile="workbench",fallback=True,backups=["G4","L4"])
+        with patch("asyncio.sleep"),self.assertRaisesRegex(bridge.Failure,"A100 / G4 / L4.*HTTP 503.*网页连接"):
+            await bridge.colab(cfg)
+        attempts=bridge.REPORT["attempts"]
+        self.assertEqual([a["gpu"] for a in attempts],["A100","G4","L4"])
+        self.assertEqual([a["api_status"] for a in attempts],["UNAVAILABLE"]*3)
+        self.assertNotIn("hidden",str(attempts))
+        self.assertNotIn("upload",[a for a,_ in self.calls])
+        self.assertIsNone(colab_lease.read())
 
     async def test_one_notebook_fallback_only_on_confirmed_nonallocation(self):
         cfg=dict(self.cfg,profile="workbench",fallback=True,backups=["G4","L4"],keep=True)

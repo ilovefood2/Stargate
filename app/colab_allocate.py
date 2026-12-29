@@ -23,10 +23,24 @@ def helper(python,name,gpu,notebook,previous=False):
             "next" if previous else "first"]
 
 
+# Only known machine-readable statuses may leave this process. Response
+# bodies, exception messages and headers may contain user or proxy details.
+API_STATUS=("DEADLINE_EXCEEDED","RESOURCE_EXHAUSTED","UNAVAILABLE","INTERNAL",
+            "PERMISSION_DENIED","UNAUTHENTICATED","INVALID_ARGUMENT","FAILED_PRECONDITION")
+
+
 def failure(exc,phase):
-    code=getattr(getattr(exc,"response",None),"status_code",None)
+    response=getattr(exc,"response",None)
+    code=getattr(response,"status_code",None)
     if code not in (400,401,403,409,412,429,500,502,503,504):code=None
-    return dict(status="unknown",phase=phase,http=code,timeout="timeout" in type(exc).__name__.lower())
+    result=dict(status="unknown",phase=phase,http=code,timeout="timeout" in type(exc).__name__.lower())
+    if code:
+        with contextlib.suppress(ValueError,AttributeError):
+            text=response.text
+            if text.startswith(")]}'"):text=text[4:]
+            status=json.loads(text).get("error",{}).get("status")
+            if status in API_STATUS:result["api_status"]=status
+    return result
 
 
 def provision(state,name,gpu,notebook,previous):

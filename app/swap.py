@@ -7,7 +7,7 @@ from pathlib import Path
 import pipeline as g
 from pipeline import ff, probe, require, say
 
-WINDOWS = (90, 141, 192, 243, 362)
+WINDOWS = (73, 90, 141, 192, 243, 362)
 OVERLAP = 5
 
 

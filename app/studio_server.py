@@ -31,6 +31,16 @@ def colab_busy():
     with guard:
         return releasing_colab or any(tasks[k].get("colab") for k in set(active())|set(running) if k in tasks)
 
+def failed_colab_allocation():
+    # Use only this instance's last Colab job. A new submission or success
+    # supersedes the notice, even when other instances share the output folder.
+    with guard:
+        for key in reversed(tasks):
+            task=tasks[key]
+            if task.get("colab"):
+                return key if task.get("status")=="error" and task.get("allocation_failed") else None
+
+
 def release_colab(body):
     global releasing_colab
     require(set(body)=={"name"} and type(body["name"]) is str,"请指定当前 Colab 环境")
@@ -283,6 +293,9 @@ def worker():
                 if t.get("cloud"):
                     try:
                         report=json.loads((dest/"cloud-usage.json").read_text())
+                        t["allocation_failed"]=(report.get("provider")=="colab" and
+                                                report.get("allocation") in ("unavailable","rejected","unknown") and
+                                                report.get("allocation_http") in (412,502,503,504))
                         t["release_warning"]=report.get("released") is False and not report.get("retained") and not report.get("no_active_sessions")
                     except (OSError,ValueError):
                         pass
@@ -550,11 +563,12 @@ class Handler(BaseHTTPRequestHandler):
             if key=="duration":
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 return duration.plan(json.loads(self.rfile.read(size)),j.media)
-            if key in ("cloud/prepare","cloud/confirm","cloud/discard","cloud/usage","cloud/deepinfra","cloud/switch","cloud/ssh-probe","cloud/release","cloud/web"):
+            if key in ("cloud/prepare","cloud/confirm","cloud/discard","cloud/usage","cloud/deepinfra","cloud/switch","cloud/ssh-probe","cloud/release","cloud/web","cloud/web-probe"):
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 body=json.loads(self.rfile.read(size))
                 require(isinstance(body,dict),"云端请求无效")
                 if key=="cloud/usage":return cloud.check_colab()
+                if key=="cloud/web-probe":return cloud.probe_web_runtime(body)
                 if key=="cloud/web":
                     require(not body,"网页会话查询无效")
                     return cloud.web_query("list")
@@ -591,11 +605,11 @@ class Handler(BaseHTTPRequestHandler):
                 adapter=None if cfg.get("fl2va",{}).get("flash") else j.PI4
                 return submit(dict(model=model,params=dict(mode="t2v",diagnostic=True,prompt="Morning sun shines through golden ginkgo leaves. A gentle breeze moves the leaves. Soft rustling sounds.",width=672,height=384,seconds=1,length=39,steps=4,sampler_name="euler",lora_name=adapter,lora_strength=1.,seed=42,quality="native")))
         else:
-            if key=="cloud":return dict(cloud.status(),colab_busy=colab_busy())
+            if key=="cloud":return dict(cloud.status(),colab_busy=colab_busy(),colab_failed=failed_colab_allocation())
             if key=="model-paths":
                 try:return dict(items=mp.describe(mp.read()))
                 except ValueError as e:return dict(items=mp.describe({}),error=str(e))
-            if key=="health":return dict(colab_runtime=colab_lease.public(),colab_busy=colab_busy(),comfy_connected=j.g.BIN.is_file() and (j.BASE/"tokenizer").exists(),active=[k for k in active() if not tasks[k].get("image")])
+            if key=="health":return dict(colab_runtime=colab_lease.public(),colab_busy=colab_busy(),colab_failed=failed_colab_allocation(),comfy_connected=j.g.BIN.is_file() and (j.BASE/"tokenizer").exists(),active=[k for k in active() if not tasks[k].get("image")])
             if key=="materials":return assets.list()
             if key=="optional-weights":return optional_weights.status()
             if key=="templates":return templates()
