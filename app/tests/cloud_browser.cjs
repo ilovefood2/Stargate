@@ -51,6 +51,11 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.doesNotMatch($("computeGPU").textContent,/H200/);
   assert.equal($("computeGPU").value,"A100");
   assert.equal($("colabRAM").hidden,false);
+  assert.equal($("computeMinutes").value,"120");
+  $("computeMinutes").value="37";
+  $("computeWeb").click();await tick();
+  assert.equal($("computeMinutes").value,"37");
+  $("computeWeb").click();
   assert.equal($("computeKeep").checked,false);
   assert.equal($("computeFallback").checked,true);
   assert.equal($("colabIndicator").hidden,true);
@@ -58,6 +63,7 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   $("computeLogin").click();assert.deepEqual(native,["cloudLogin:colab"]);
   assert.equal($("computeCache").checked,false);
   change("computeProvider","modal");
+  assert.equal($("computeMinutes").value,"45");
   change("computeGPU","H200");
   $("computeRate").value="4";
   $("computeApply").click();
@@ -107,6 +113,7 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   $("computeApply").click();
   const wb=w.compute.submit(data);await tick();
   assert.equal(calls.at(-1).body.cloud.profile,"workbench");
+  assert.equal(calls.at(-1).body.cloud.minutes,120);
   assert.equal(calls.at(-1).body.cloud.gpu,"A100");
   assert.equal(calls.at(-1).body.cloud.fallback,true);
   assert.match($("reviewPrice").textContent,/A100 → G4 → L4/);
@@ -172,6 +179,7 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   $("computeApply").click();
   const webPlan=w.compute.submit(data);await tick();
   assert.equal(calls.at(-1).body.cloud.gpu,"L4");
+  assert.equal(calls.at(-1).body.cloud.minutes,120);
   assert.equal(calls.at(-1).body.cloud.web,"a".repeat(64));
   assert.equal(calls.at(-1).body.cloud.keep,true);
   assert.match($("reviewGPU").textContent,/Web aaaaaaaaaa/);

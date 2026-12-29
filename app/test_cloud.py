@@ -61,6 +61,11 @@ class CloudTests(unittest.TestCase):
     def test_default_and_auto_resolve_before_review(self):
         default=cloud.options(dict(provider="colab"),"viggle")
         self.assertEqual(default["gpu"],"A100")
+        self.assertEqual(default["minutes"],120)
+        self.assertEqual(cloud.options(dict(provider="colab",minutes=65),"viggle")["minutes"],65)
+        with self.assertRaises(ValueError):cloud.options(dict(provider="colab",minutes=121),"viggle")
+        for provider in ("runpod","modal"):
+            self.assertEqual(cloud.options(dict(provider=provider),"t2v")["minutes"],45)
         self.assertIs(default["high_ram"],True)
         self.assertNotIn("high_ram",cloud.options(dict(provider="runpod"),"t2v"))
         with self.assertRaises(ValueError):cloud.options(dict(provider="colab",high_ram=False),"viggle")

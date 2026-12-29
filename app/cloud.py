@@ -104,8 +104,10 @@ def options(raw, mode):
     if profile == "auto":
         profile = "ref4" if mode == "ref2v" else "pi4"
     require((provider=="colab" and profile=="workbench") or (profile in PROFILES and (profile=="ref4") == (mode=="ref2v")), "参考生成需使用 Ref2VA，其余模式请选择 FL2VA 或 pi-H3")
-    minutes,rate,cache = raw.get("minutes",45),raw.get("rate",0),raw.get("cache",False)
-    require(type(minutes) is int and 5<=minutes<=120 and type(cache) is bool
+    max_minutes=120
+    minutes=raw.get("minutes",max_minutes if provider=="colab" else 45)
+    rate,cache=raw.get("rate",0),raw.get("cache",False)
+    require(type(minutes) is int and 5<=minutes<=max_minutes and type(cache) is bool
             and type(rate) in (int,float) and 0<=rate<=10000, "请检查 GPU 时限和费率")
     cfg=dict(provider=provider,gpu=gpu,profile=profile,cache=cache,minutes=minutes,rate=rate)
     if provider=="colab":

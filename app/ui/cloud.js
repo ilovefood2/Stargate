@@ -224,7 +224,12 @@ const videoCloud = (() => {
   function controls(reset){
     const name=$("computeProvider").value;
     ++scanId;
-    if(reset){$("computeWeb").checked=false;webCards=[]}
+    if(reset){
+      $("computeWeb").checked=false;
+      webCards=[];
+      const timeout=$("computeMinutes");
+      timeout.value=name===selected.provider?selected.minutes:name==="colab"?timeout.max:45;
+    }
     const local=name==="local";
     $("cloudControls").hidden=local;
     $("computeLocal").hidden=!local;

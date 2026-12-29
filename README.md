@@ -2,7 +2,7 @@
 
 Stargate 是一款在 Apple Silicon 上运行的本地视频和图片工作台。Swift 和 WebKit 负责窗口、文件选择和任务日志。视频使用 MiniMax-H3 和 Metal，图片可选本机 mflux 和配套的 H3 Image 引擎。工作台只监听本机回环地址。2.2 新增可选的云端视频渲染，默认仍在本地运行。
 
-## 2.9.1（构建 17）计算资源
+## 2.9.2（构建 18）计算资源
 
 在「生成视频」上方点「计算资源」，选择平台，再点「应用到本次工作台」。每次启动默认本地 Mac。保存草稿、打开作品、选择平台和验证登录都不会申请 GPU。每个云端任务在发送前单独确认，确认单 5 分钟内有效，取消后失效。分镜和图片批量生成按镜头或图片逐项确认。
 
@@ -122,7 +122,7 @@ Colab 将接收脚本、生成参数和当前任务需要的选段、参考图�
 
 [RunPod](https://docs.runpod.io/sdk/overview) 与 [Modal](https://modal.com/docs/guide/gpu) 保留 2.2 的 H200、H100、A100 入口。它们使用独立的 Euler 4 步视频方案，支持文字、首尾帧和静态图参考，单镜最多 15 秒。RunPod 可创建或复用 120 GB 网络卷，Modal 可使用持久卷，卷名均为 `stargate-h3-cache`。存储在 GPU 释放后仍可能计费。
 
-超时默认 45 分钟，包含启动和传输。Stargate 新建的 Colab 环境（默认）、RunPod 和 Modal 在完成、失败、取消或超时时请求清理本次 GPU 会话。Colab 开启保留时，成功回传后会继续保留环境，空闲费用未计入单次估算。DeepInfra SSH 节点由租户管理。网络故障、强制退出和休眠可能阻止清理。若释放未确认，请在平台核对。Colab 可在项目根目录用 `StargateRuntime/cloud-env/bin/colab sessions` 列出会话，按日志中 sg 开头的会话名运行 `StargateRuntime/cloud-env/bin/colab stop -s 会话名`。时限不是费用硬上限。估算按输入的小时费率与耗时计算，不含存储等费用。Colab 余额变化含同账户其他活动并可能延迟。任务用量摘要为作品目录中的 `cloud-usage.json`，以平台账单为准。
+Colab 新任务默认使用最长时限 120 分钟，可手动调低，包含启动、运行和传输。其他云平台默认 45 分钟。修改时限只对之后提交的任务生效。Stargate 新建的 Colab 环境（默认）、RunPod 和 Modal 在完成、失败、取消或超时时请求清理本次 GPU 会话。Colab 开启保留时，成功回传后会继续保留环境，空闲费用未计入单次估算。DeepInfra SSH 节点由租户管理。网络故障、强制退出和休眠可能阻止清理。若释放未确认，请在平台核对。Colab 可在项目根目录用 `StargateRuntime/cloud-env/bin/colab sessions` 列出会话，按日志中 sg 开头的会话名运行 `StargateRuntime/cloud-env/bin/colab stop -s 会话名`。时限不是费用硬上限。估算按输入的小时费率与耗时计算，不含存储等费用。Colab 余额变化含同账户其他活动并可能延迟。任务用量摘要为作品目录中的 `cloud-usage.json`，以平台账单为准。
 
 ### 安装和验证
 
