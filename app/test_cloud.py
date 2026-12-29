@@ -550,6 +550,37 @@ class ColabTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(seen),3)
             self.assertEqual(bridge.REPORT["allocation"],"reused")
 
+    async def test_late_a100_found_by_g4_lookup_is_retained_as_a100(self):
+        self.eligible=["A100","G4"]
+        old=bridge.command
+        async def late(*args,**kw):
+            if args[1]=="-IB" and args[3]=="new":
+                if args[5]=="A100":
+                    return 0,json.dumps(dict(status="unavailable",phase="allocate",http=503,post_seconds=30.1))
+                return 0,json.dumps(dict(status="created",gpu="A100",identity=self.identity,recovered=True))
+            return await old(*args,**kw)
+        with patch.object(bridge,"command",side_effect=late),patch("colab_transfer.transfer") as transfer,patch("asyncio.sleep"):
+            await bridge.colab(dict(self.cfg,profile="workbench",fallback=True,backups=["G4"],keep=True))
+            self.assertEqual(transfer.await_args.args[1]["gpu"],"A100")
+            self.assertEqual(colab_lease.read()["gpu"],"A100")
+            self.assertTrue(bridge.REPORT["high_ram_verified"])
+            self.assertEqual(bridge.REPORT["attempts"][0]["post_seconds"],30.1)
+            self.assertEqual(bridge.REPORT["attempts"][1]["recovered_gpu"],"A100")
+
+    async def test_retry_after_and_unapproved_hardware_stop_without_upload(self):
+        self.fail="new"
+        self.eligible=["A100","G4"]
+        for result in (dict(status="unavailable",phase="allocate",http=503,retry_after=60),
+                       dict(status="created",gpu="T4",recovered=True,identity=self.identity),
+                       dict(status="created",gpu="G4",recovered=False,identity=self.identity)):
+            self.calls.clear()
+            self.error=result
+            with self.assertRaises(bridge.Failure):
+                await bridge.colab(dict(self.cfg,profile="workbench",fallback=True,backups=["G4"]))
+            actions=[a for a,_ in self.calls]
+            self.assertEqual(actions.count("new"),1)
+            self.assertNotIn("upload",actions)
+
     async def test_ambiguous_or_limited_attempt_never_tries_backup(self):
         self.eligible=["A100","G4"]
         self.fail="new"

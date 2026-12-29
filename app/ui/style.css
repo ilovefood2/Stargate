@@ -2572,15 +2572,19 @@ html:lang(en) .vg-skel { flex-wrap: wrap; }
 #colabRelease:disabled{opacity:.5;cursor:default}
 #colabReleaseInfo{color:var(--text)}
 #webPicker{margin-bottom:12px}
-#webPanel{margin-top:8px;border-left:3px solid var(--accent)}
+#colabRoutes{flex-wrap:wrap;font-size:12px;gap:4px 10px}
+#colabRoutes label{flex:none;cursor:pointer}
+#colabRoutes label:has(:disabled){cursor:default;opacity:.55}
+#webPanel,#publicPanel{margin-top:8px;border-left:3px solid var(--accent)}
 #webPanel .sgComputeRow label{min-width:0}
 #webTargets{font-size:12px}
-#webStatus.ready{color:var(--green)}
+#webStatus.ready,#publicStatus.ready{color:var(--green)}
 #directInfo{color:var(--amber);margin:6px 0}
-#webOpen{padding-left:0}
-#webPanel p{margin-bottom:5px}
-#webRefresh,#webOpen{color:var(--accent-2)}
-#webRefresh:disabled{opacity:.55}
+#webOpen,#publicSetup{padding-left:0}
+#webPanel p,#publicPanel p{margin-bottom:5px}
+#webRefresh,#webOpen,#publicSetup,#publicCheck,#reviewProject{color:var(--accent-2)}
+#webRefresh:disabled,#publicCheck:disabled{opacity:.55;cursor:default}
+#reviewProject{overflow-wrap:anywhere}
 #colabGPUHint{color:var(--amber);margin-top:-6px}
 .sgCompute{margin:auto;padding:22px;width:min(460px,94vw);max-height:90vh;overflow:auto;
   color:var(--text);background:var(--panel);border:1px solid var(--border-light);border-radius:15px;

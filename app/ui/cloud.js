@@ -25,7 +25,7 @@ const videoCloud = (() => {
   const initialText=footer?.textContent;
   let selected={provider:"local",gpu:"auto",profile:"auto",cache:false,minutes:45,rate:0};
   let details,sshPanel,colabInfo=null,verification=0;
-  let runtime=null,colabBusy=false,releasing=false;
+  let runtime=null,colabBusy=false,releasing=false,failedRelease=null;
   let failedJob=null,acknowledgedJob=null;
   const needsRecovery=()=>!runtime&&selected.provider==="colab"&&!selected.web&&failedJob&&failedJob!==acknowledgedJob;
   const runtimeBar=document.createElement("button");
@@ -36,55 +36,84 @@ const videoCloud = (() => {
   entry.before(runtimeBar);
   function showRuntimeBar(){
     runtimeBar.hidden=!runtime&&!needsRecovery();
-    if(needsRecovery())runtimeBar.textContent=tr("Colab 直接申请失败 · 改连网页环境 ›","Colab allocation failed · Connect via browser ›");
+    if(needsRecovery())runtimeBar.textContent=tr("Colab 申请失败 · 选择其他连接方式 ›","Colab allocation failed · Choose another connection ›");
   }
   function syncRuntime(info){
-    if(releasing)return;
     const previous=runtime?.name;
     runtime=info.colab_runtime||null;
     colabBusy=!!info.colab_busy;
+    if(runtime?.public_api!==true||runtime.name!==failedRelease)failedRelease=null;
     if("colab_failed" in info)failedJob=info.colab_failed;
     showRuntimeBar();
     const box=$("colabSession");
-    if(box)box.hidden=!runtime;
+    if(box){
+      box.hidden=!runtime;
+      $("colabForget").hidden=!failedRelease||releasing||colabBusy;
+      if(previous!==runtime?.name)$("colabReleaseInfo").textContent="";
+    }
     if(runtime){
       const warning=runtime.state==="check"||runtime.state==="busy"&&!colabBusy;
-      const label=runtime.error||("Colab · "+runtime.gpu+" · "+(warning?tr("待核对","Check status"):
-        colabBusy?tr("任务中","In use"):tr("已保留","Retained")));
+      const recovery=runtime.public_api===true&&!colabBusy;
+      const label=recovery?tr("Colab · 公共 API 恢复记录","Colab · Public API recovery record"):
+        runtime.error||("Colab · "+runtime.gpu+" · "+(warning?tr("待核对","Check status"):
+          colabBusy?tr("任务中","In use"):tr("已保留","Retained")));
       runtimeBar.textContent=label+tr(" · 可能计费 ›"," · May be billed ›");
       if(box){
         $("colabSessionName").textContent=label+(runtime.name?" · "+runtime.name:"");
         $("colabSessionNote").textContent=colabBusy?
           tr("有任务运行或排队，完成后可手动释放。","Release after all Colab jobs finish."):
+          recovery?tr("尚未确认公共 API 环境已释放。请先尝试手动释放，并在 Colab「管理会话」中核对，避免继续计费。",
+            "Public API release is unconfirmed. Try releasing the runtime and check Manage sessions in Colab to avoid further charges."):
           tr("空闲或退出应用后仍可能计费。释放后可更换 GPU、云盘设置或关闭保留。","Charges may continue while idle or after quitting. Release to change GPU, Drive or retention.");
-        $("colabRelease").disabled=colabBusy||!runtime.name;
+        $("colabRelease").disabled=releasing||colabBusy||!runtime.name;
       }
     }
     if(box&&dialog.open&&previous!==runtime?.name&&$("computeProvider").value==="colab")controls(false);
   }
-  async function releaseRuntime(){
+  async function releaseRuntime(localOnly=false){
     const name=runtime?.name;
-    if(!name||colabBusy||releasing)return;
-    if(!window.confirm(tr("释放 Colab 环境 ","Release Colab runtime ")+name+tr("？临时模型缓存将丢失，Google Drive 文件会保留。","? Temporary weights will be lost. Google Drive files will remain.")))return;
+    const output=$("colabReleaseInfo"),isPublic=runtime?.public_api===true;
+    const current=()=>dialog.open&&output===$("colabReleaseInfo")&&runtime?.name===name&&
+      (runtime.public_api===true)===isPublic;
+    if(!name||releasing||colabBusy||!current()||localOnly&&(!isPublic||failedRelease!==name))return;
+    const prompt=localOnly?
+      tr("已在 Colab「管理会话」中手动核对并确认环境 ","Have you manually checked Manage sessions in Colab and confirmed runtime ")+name+
+      tr(" 已终止或不存在？此操作只清除本机恢复记录，不会停止远程环境。仍在运行的环境可能继续计费。",
+        " is terminated or absent? This clears only the local recovery record. It does not stop a remote runtime. Active runtimes may still incur charges."):
+      tr("释放 Colab 环境 ","Release Colab runtime ")+name+tr("？临时模型缓存将丢失，Google Drive 文件会保留。","? Temporary weights will be lost. Google Drive files will remain.");
+    if(!window.confirm(prompt)||!current()||colabBusy)return;
     releasing=true;
+    failedRelease=null;
+    $("colabForget").hidden=true;
     $("colabRelease").disabled=true;
-    $("colabReleaseInfo").textContent=tr("正在核对并释放…","Verifying and releasing…");
+    output.textContent=localOnly?tr("正在清除本机记录…","Clearing local record…"):tr("正在核对并释放…","Verifying and releasing…");
     try{
-      const result=await post("release",{name});
-      if(!result.ok)throw Error(tr("未确认释放，请检查 Colab。","Release unconfirmed. Check Colab."));
+      const result=localOnly?await post("forget-public",{name,confirmed:true}):await post("release",{name});
+      if(!current())return;
+      if(!result.ok)throw Error(localOnly?tr("未能清除本机记录。","Could not clear the local record."):tr("未确认释放，请检查 Colab。","Release unconfirmed. Check Colab."));
       releasing=false;
       ++verification;
       delete status.colab;
       colabInfo=null;
       $("computeBalance").disabled=false;
+      if(localOnly)acknowledgedJob=failedJob;
       syncRuntime({colab_runtime:null});
-      $("colabReleaseInfo").textContent=result.absent?
+      output.textContent=localOnly?
+        tr("已清除本机恢复记录。未停止远程环境，仍可能计费。","Local recovery record cleared. No remote stop was requested. Charges may continue."):result.absent?
         tr("当前账号未找到该环境，已清除本机记录。","Runtime absent from this account. Local record cleared."):
         tr("已确认释放 ","Release confirmed for ")+name;
     }catch(e){
-      $("colabReleaseInfo").textContent=e.message;
-      $("colabRelease").disabled=false;
-    }finally{releasing=false}
+      if(!current())return;
+      output.textContent=e.message;
+      if(isPublic){
+        failedRelease=name;
+        // Health can report this release operation itself as busy.
+        $("colabForget").hidden=colabBusy;
+      }
+    }finally{
+      releasing=false;
+      $("colabRelease").disabled=colabBusy||!runtime?.name;
+    }
   }
   const defaultColab=()=>details?.colab_default||"A100";
   const selectableRAM=gpu=>(details?.colab_high_ram||["A100"]).includes(gpu);
@@ -169,9 +198,53 @@ const videoCloud = (() => {
       }
     }
   }
+  const usingPublic=()=>!runtime&&$("computeProvider").value==="colab"&&$("computePublic").checked;
+  const publicBilling=()=>tr("每个任务最多申请一次所选 GPU，不换卡，不挂载云盘。回传后自动请求释放。若取消、超时或释放未确认，请在 Colab 检查会话，避免继续计费。",
+    "One GPU request at most per job. No fallback or Drive. Release is requested automatically after transfer. Check Colab sessions after cancellation, timeout or unconfirmed release to avoid further charges.");
+  let checkedProject=null,projectCheckId=0;
+  const publicReady=()=>usingPublic()&&checkedProject?.project===$("publicProject").value&&checkedProject.cards.includes($("computeGPU").value);
+  function resetProject(){
+    ++projectCheckId;
+    checkedProject=null;
+    const project=$("publicProject").value;
+    const valid=/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project);
+    $("publicCheck").disabled=!valid||!details.installed.colab||!usingPublic();
+    $("publicStatus").classList.remove("ready");
+    $("publicStatus").textContent=project&&!valid?
+      tr("项目 ID 需为 6–30 位小写字母、数字或连字符，以字母开头，末尾不能是连字符。","Enter a 6–30 character project ID using lowercase letters, digits and hyphens. Start with a letter and end with a letter or digit."):
+      tr("只查询可用规格和活动会话，不申请 GPU。","Checks eligibility and sessions without requesting a GPU.");
+  }
+  async function checkProject(){
+    resetProject();
+    if($("publicCheck").disabled)return;
+    const project=$("publicProject").value,seq=projectCheckId;
+    const current=()=>seq===projectCheckId&&dialog.open&&usingPublic()&&project===$("publicProject").value;
+    const output=$("publicStatus");
+    $("publicCheck").disabled=true;
+    output.textContent=tr("正在检查公共 API…","Checking the public API…");
+    colabGpus();
+    try{
+      const data=await post("public-check",{project});
+      if(!current())return;
+      if(!data.connected)throw Error(tr("请先在终端登录 Colab。","Sign in to Colab in Terminal first."));
+      if(data.assignments!==0||data.active?.length)throw Error(tr("请先在 Colab 核对并结束已有会话，或改用网页连接。","Check and end existing sessions in Colab or use Web instead."));
+      const eligible=Array.isArray(data.eligible)?data.eligible:[];
+      const cards=details.gpus.colab.filter(gpu=>["A100","H100","G4","L4"].includes(gpu)&&eligible.includes(gpu));
+      if(!cards.length)throw Error(tr("当前没有符合条件的显卡。A100 需要 High-RAM，最低卡型为 L4。","No eligible GPUs. A100 requires High-RAM and L4 is the minimum."));
+      checkedProject={project,cards};
+      output.classList.add("ready");
+      output.textContent=tr("✓ 项目可用。请选择一张显卡，实际分配以提交结果为准。","✓ Project verified. Choose one GPU. Availability is checked at allocation.");
+    }catch(e){if(current())output.textContent=e.message}
+    finally{
+      if(current()){
+        $("publicCheck").disabled=false;
+        colabGpus();
+      }
+    }
+  }
   function colabGpus(choice){
     const gpu=$("computeGPU"),allowed=colabInfo?.eligible,blocked=colabInfo?.denied||[];
-    const web=usingWeb(),target=webCard();
+    const web=usingWeb(),target=webCard(),publicApi=usingPublic();
     const available=id=>web?target?.gpu===id:runtime?.gpu?id===runtime.gpu:!blocked.includes(id)&&(!Array.isArray(allowed)||allowed.includes(id));
     const cards=details.gpus.colab;
     const preferred=defaultColab();
@@ -186,19 +259,28 @@ const videoCloud = (() => {
     });
     const automatic=new Option((auto?tr("自动 · ","Auto · ")+auto:tr("自动 · 按账号资格","Auto · Check eligibility")),"auto");
     automatic.disabled=!!colabInfo&&!auto;
-    gpu.replaceChildren(...rows,automatic);
-    gpu.value=web?(target?.gpu||""):runtime?.gpu||(choice==="auto"||cards.includes(choice)?choice:preferred);
-    gpu.disabled=web||!!runtime;
+    if(publicApi){
+      const placeholder=new Option(checkedProject?tr("请选择显卡","Select a GPU"):tr("请先检查项目","Check the project first"),"");
+      placeholder.disabled=true;
+      const eligible=checkedProject?.cards||[];
+      gpu.replaceChildren(placeholder,...eligible.map(id=>new Option(cardLabel(id)+ramLabel(id),id)));
+      gpu.value=eligible.includes(choice)?choice:"";
+      gpu.disabled=!checkedProject;
+    }else{
+      gpu.replaceChildren(...rows,automatic);
+      gpu.value=web?(target?.gpu||""):runtime?.gpu||(choice==="auto"||cards.includes(choice)?choice:preferred);
+      gpu.disabled=web||!!runtime;
+    }
     function sync(){
-      const denied=!web&&!!gpu.selectedOptions[0]?.disabled;
-      $("computeApply").disabled=!details.installed.colab||denied||(web&&(!target||webReady!==target.ref));
+      const denied=!publicApi&&!web&&!!gpu.selectedOptions[0]?.disabled;
+      $("computeApply").disabled=runtime?.public_api===true||!details.installed.colab||denied||(web&&(!target||webReady!==target.ref))||(publicApi&&!publicReady());
       $("computeEligibility").textContent=denied?tr("所选显卡不可申请，请重新选择。","Choose an eligible GPU."):"";
       $("computeEligibility").hidden=!denied;
       const card=gpu.value==="auto"?auto:gpu.value;
       $("colabHighRAM").hidden=!selectableRAM(card)||!!target?.confirm_ram;
       $("colabRAMInfo").textContent=target?.confirm_ram?
         tr("接口将这台 A100 标为 STANDARD。若网页已勾选 High-RAM，点击应用时确认即可使用原环境。","The API reports STANDARD. If High-RAM is checked in Colab, confirm it when applying to use this A100."):
-        web&&!target?"":!card?
+        (web&&!target)||(publicApi&&!card)?"":!card?
         tr("确认单将显示首选显卡、内存规格及允许的备用显卡。","Review the GPU, memory and permitted fallback order before submitting."):
         selectableRAM(card)?
         tr("上传前核实 High-RAM。规格不符将停止任务。","Verify High-RAM before uploading. Stop if unavailable."):
@@ -228,6 +310,7 @@ const videoCloud = (() => {
     if(name==="colab"){
       colabInfo=null;
       clearWebAccount();
+      resetProject();
       colabGpus($("computeGPU").value);
     }
     $("computeBalance").disabled=false;
@@ -260,7 +343,8 @@ const videoCloud = (() => {
     } finally{
       if(seq===verification){
         btn.disabled=false;
-        if(name==="colab"&&$("computeProvider").value==="colab"){
+        // The legacy usage endpoint can fail even when the project's public API works.
+        if(name==="colab"&&$("computeProvider").value==="colab"&&!usingPublic()){
           if(!colabInfo)clearWebAccount();
           colabGpus($("computeGPU").value);
         }
@@ -282,58 +366,62 @@ const videoCloud = (() => {
     if($("computeEngine"))$("computeEngine").textContent=engine();
     entry.classList.toggle("remote",c.provider!=="local");
     $("computeValue").textContent=c.provider==="local"?"Mac · Metal / MPS":names[c.provider]+" · "+(c.provider==="deepinfra"?"API":c.gpu==="auto"?(c.provider==="colab"?tr("自动","Auto"):"H100"):c.gpu)+(c.provider==="deepinfra_ssh"?" #"+c.index:c.web?tr(" · 网页"," · Web"):c.provider==="colab"?ramLabel(c.gpu):"");
+    if(c.public_project)$("computeValue").textContent+=tr(" · 公共 API"," · Public API");
     if(footer)footer.textContent=c.provider==="local"?initialText:c.web?webBilling():"每个云端任务需确认上传和费用";
   }
   function controls(reset){
     const name=$("computeProvider").value;
     stopScanning();
     if(reset){
+      $("computePublic").checked=false;
       $("computeWeb").checked=name==="colab"&&!runtime;
       webCards=[];
       $("webTargets").replaceChildren();
       const timeout=$("computeMinutes");
       timeout.value=name===selected.provider?selected.minutes:name==="colab"?timeout.max:45;
     }
-    const local=name==="local";
-    $("cloudControls").hidden=local;
+    resetProject();
+    const local=name==="local",recovering=name==="colab"&&runtime?.public_api===true;
+    $("cloudControls").hidden=local||recovering;
     $("computeLocal").hidden=!local;
-    $("computeApply").disabled=!local&&!details.installed[name];
-    if(local)return;
+    $("computeWeb").disabled=!!runtime;
+    $("computePublic").disabled=!!runtime;
+    $("computeApply").disabled=recovering||!local&&!details.installed[name];
+    if(local||recovering)return;
     const apiMode=name==="deepinfra",colab=name==="colab",host=window.webkit?.messageHandlers?.folders;
     const ssh=name==="deepinfra_ssh";
     $("sshPanel").hidden=!ssh;
     $("computeAccountBox").hidden=ssh;
     $("colabRAM").hidden=!colab;
     $("webPicker").hidden=!colab;
-    $("computeWeb").disabled=!!runtime;
-    if(runtime)$("computeWeb").checked=false;
-    const web=usingWeb();
-    $("computeDirect").checked=!web;
-    $("directInfo").hidden=web||!!runtime;
+    const web=usingWeb(),publicApi=usingPublic();
+    $("computeDirect").checked=!web&&!publicApi;
+    $("directInfo").hidden=web||publicApi||!!runtime;
+    $("publicPanel").hidden=!publicApi;
     $("webOpen").disabled=!!runtime||!details.installed.colab;
     $("webRefresh").disabled=!details.installed.colab;
     $("computeBalance").textContent=colab?tr("验证账号","Check account"):tr("验证连接","Verify connection");
     $("webPanel").hidden=!web;
-    $("managedKeep").hidden=web;
-    $("fallbackBox").hidden=web||!!runtime;
-    $("computeFallback").checked=selected.fallback??true;
+    $("managedKeep").hidden=web||publicApi;
+    $("fallbackBox").hidden=web||publicApi||!!runtime;
+    $("computeFallback").checked=!publicApi&&(selected.fallback??true);
     $("computeGPU").disabled=false;
-    $("computeCache").disabled=colab&&!!runtime;
-    $("computeKeep").disabled=!!runtime;
-    $("computeKeep").checked=colab&&(!!runtime||!!selected.keep);
+    $("computeCache").disabled=publicApi||colab&&!!runtime;
+    $("computeKeep").disabled=publicApi||!!runtime;
+    $("computeKeep").checked=colab&&!publicApi&&(!!runtime||!!selected.keep);
     $("computeCacheLabel").textContent=colab?tr("用 Google Drive 跨环境缓存模型","Cache weights on Google Drive across runtimes"):tr("跨任务保留模型缓存","Keep model weights between jobs");
     $("computeGPU").parentElement.hidden=apiMode||web;
     $("computeProfile").parentElement.hidden=apiMode||colab||ssh;
     $("computeResolution").parentElement.hidden=!apiMode;
     $("computeRate").parentElement.hidden=apiMode;
-    $("computeCache").parentElement.hidden=apiMode;
+    $("computeCache").parentElement.hidden=apiMode||publicApi;
     $("computeWorkflow").textContent=ssh?
       tr("连接已分配的节点，沿用工作台模型、LoRA 和 CUDA 优化。公钥登记后仍需取得节点地址。","Use workbench models, LoRAs and CUDA on an existing node. A registered key still needs a node address."):
       apiMode?
       tr("托管 API · Wan 3.0 视频、Qwen Image 3.0 Pro 图片、LTX 放大。无法加载本地 H3 模型或换人流程。","Hosted API · Wan 3.0 video, Qwen Image 3.0 Pro, LTX Upscale. H3 weights and swaps are unavailable."):
       colab?tr("Colab 下载并校验权重。视频沿用偏好设置中的加速模式，图片量化由 CUDA 执行。跟踪、合成和导出留在 Mac。","Colab verifies downloaded weights and applies video preferences and CUDA image quantization. Tracking, compositing and export stay on Mac."):
       tr("仅视频和图片参考生成 · Euler 4 步，最长 15 秒。图片工作台和超分在本机运行。","Video and photo references · 4 Euler steps, up to 15s. Images and upscaling stay local.");
-    $("computeBilling").textContent=web?webBilling():ssh?
+    $("computeBilling").textContent=publicApi?publicBilling():web?webBilling():ssh?
       tr("停止、超时或完成只结束渲染。节点仍在租用，空闲时间也可能计费。","Stopping, timing out or completing a job does not end the rental. Idle time may be billed."):
       apiMode?
       tr("按模型实际用量计费。停止或超时无法撤回已发送的请求，平台仍可能收费。","Billed per model. Stopping or timing out cannot recall a submitted request. Charges may still apply."):
@@ -372,7 +460,7 @@ const videoCloud = (() => {
     const [client,action]={deepinfra_ssh:["",""],deepinfra:["",""],colab:["colab","usage"],runpod:["rp","login"],modal:["modal","setup"]}[name];
     $("computeCommand").value="'"+(details.tools+"/"+client).replaceAll("'","'\\''")+"' "+action;
     $("computeCacheInfo").textContent=web?tr("请先在网页挂载 Drive。Stargate 不会为网页环境自动挂载。","Mount Drive in the browser first. Stargate will not mount it for web runtimes."):cacheText(name);
-    $("computeCacheInfo").hidden=apiMode||!$("computeCache").checked;
+    $("computeCacheInfo").hidden=apiMode||publicApi||!$("computeCache").checked;
     $("computeCache").onchange=()=>{$("computeCacheInfo").hidden=!$("computeCache").checked};
     showAccount();
     if(web)scanWeb();
@@ -380,14 +468,19 @@ const videoCloud = (() => {
   async function openCompute(preferWeb=false){
     try{ details=await api("/api/cloud"); } catch(e){toast(e.message,"error");return}
     dialog.innerHTML='<header><h2 id="computeTitle">'+tr("计算资源","Compute")+'</h2>'+button("computeClose","取消","Cancel")+'</header>'+
-      '<section id="colabSession" class="sgComputeBox" hidden><strong id="colabSessionName" translate="no"></strong><p id="colabSessionNote"></p>'+button("colabRelease","手动释放环境","Release runtime")+'</section>'+
+      '<section id="colabSession" class="sgComputeBox" hidden><strong id="colabSessionName" translate="no"></strong><p id="colabSessionNote"></p>'+button("colabRelease","手动释放环境","Release runtime")+button("colabForget","仅清除本机记录…","Clear local record only…")+'</section>'+
       '<output role="status" id="colabReleaseInfo"></output>'+
       '<label>'+tr("计算平台","Compute provider")+'<select class="select" id="computeProvider"><option value="local">'+tr("本地 Mac","Local Mac")+'</option><option value="colab">Google Colab</option><option value="runpod">RunPod</option><option value="modal">Modal</option><option value="deepinfra_ssh">DeepInfra · SSH GPU</option><option value="deepinfra">DeepInfra · API</option></select></label>'+
       '<p id="computeLocal">'+tr("使用当前工作台的模型和参数。每次启动默认在 Mac 生成。","Use the models and settings on this Mac. Each launch starts in local mode.")+'</p>'+
       '<div id="cloudControls"><section id="sshPanel" hidden></section>'+
-      '<section id="webPicker" hidden><div class="sgComputeRow"><label class="sgComputeCheck"><input type="radio" name="colabRoute" id="computeWeb">'+tr("网页连接（推荐）","Web (recommended)")+'</label>'+
-      '<label class="sgComputeCheck"><input type="radio" name="colabRoute" id="computeDirect">'+tr("直接申请","Request via CLI")+'</label></div>'+
-      '<p id="directInfo">'+tr("直接申请可能返回 HTTP 503。若网页能分配 GPU，请选「网页连接」复用它。","CLI requests may return HTTP 503. Use Web to connect to a GPU allocated in Colab.")+'</p>'+
+      '<section id="webPicker" hidden><div class="sgComputeRow" id="colabRoutes"><label class="sgComputeCheck"><input type="radio" name="colabRoute" id="computeWeb">'+tr("网页连接（推荐）","Web (recommended)")+'</label>'+
+      '<label class="sgComputeCheck"><input type="radio" name="colabRoute" id="computePublic">'+tr("公共 API（异步）","Public API (async)")+'</label>'+
+      '<label class="sgComputeCheck"><input type="radio" name="colabRoute" id="computeDirect">'+tr("CLI 直接申请","CLI")+'</label></div>'+
+      '<p id="directInfo">'+tr("直接申请遇到 HTTP 503 时，可选择「公共 API」异步申请，或用「网页连接」复用已有 GPU。","If CLI requests return HTTP 503, try the public API or use Web to connect to an existing GPU.")+'</p>'+
+      '<div id="publicPanel" class="sgComputeBox" hidden><p>'+tr("在你的 Google Cloud 项目中启用 Colab API。沿用终端登录的账号，须有该项目的服务使用权限。只填项目 ID，请勿输入 API 密钥。","Enable the Colab API in your Google Cloud project. The account signed in via Terminal needs Service Usage Consumer access. Enter only a project ID. Do not enter an API key.")+'</p>'+
+      button("publicSetup","打开 Google Cloud 控制台","Open Google Cloud Console")+
+      '<div class="sgComputeRow"><label>'+tr("配额项目 ID","Quota project ID")+'<input id="publicProject" class="select" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="my-colab-project" translate="no"></label>'+button("publicCheck","检查项目","Check project")+'</div>'+
+      '<output id="publicStatus" role="status"></output></div>'+
       '<div id="webPanel" class="sgComputeBox" hidden><p>'+tr("使用同一账号的独立 Python 3 笔记本。选择「运行时 → 更改运行时类型 → A100 + High-RAM」，保存并点「连接」。网页分配后可能开始计费。","Use a dedicated Python 3 notebook on the same account. Choose Runtime → Change runtime type → A100 + High-RAM. Save and connect. Allocation may incur charges.")+'</p>'+
       button("webOpen","打开 Colab","Open Colab")+'<div class="sgComputeRow"><label>'+tr("网页实际分配","Web runtime")+'<select class="select" id="webTargets"></select></label>'+button("webRefresh","刷新","Refresh")+'</div><output id="webStatus" role="status"></output></div></section>'+
       '<div class="sgComputeRow"><label>GPU<select class="select" id="computeGPU"></select></label>'+
@@ -407,13 +500,24 @@ const videoCloud = (() => {
       '<textarea readonly id="computeCommand" rows="2" translate="no" aria-label="Terminal"></textarea>'+
       button("computeLogin","打开终端登录","Sign in via Terminal")+button("computeBalance","验证连接","Verify connection")+button("computeSwitch","切换账号","Switch account")+'<output id="computeAccount"></output></div></div>'+
       '<button class="generate-btn" id="computeApply">'+tr("应用到本次工作台","Apply for this session")+'</button>';
+    failedRelease=null;
     syncRuntime(details);
-    $("colabRelease").onclick=releaseRuntime;
+    $("colabRelease").onclick=()=>releaseRuntime();
+    $("colabForget").onclick=()=>releaseRuntime(true);
     sshPanel=sshGPUControls($("sshPanel"),details,selected,tr,post);
     $("computeProvider").value=selected.provider;
     webCards=[];
+    $("computePublic").checked=!!selected.public_project;
     $("computeWeb").checked=!!selected.web||preferWeb||!!needsRecovery();
-    $("computeWeb").onchange=$("computeDirect").onchange=()=>controls(false);
+    $("computeWeb").onchange=$("computePublic").onchange=$("computeDirect").onchange=()=>controls(false);
+    $("publicProject").value=selected.public_project||"";
+    $("publicProject").oninput=()=>{
+      resetProject();
+      if(usingPublic())colabGpus();
+    };
+    $("publicSetup").hidden=!window.webkit?.messageHandlers?.folders;
+    $("publicSetup").onclick=()=>window.webkit.messageHandlers.folders.postMessage("colabAPI");
+    $("publicCheck").onclick=checkProject;
     $("webRefresh").onclick=()=>scanWeb();
     $("webOpen").hidden=!window.webkit?.messageHandlers?.folders;
     $("webOpen").onclick=()=>{
@@ -443,9 +547,11 @@ const videoCloud = (() => {
     $("computeBalance").onclick=verify;
     $("computeApply").onclick=()=>{
       const provider=$("computeProvider").value;
+      if(provider==="colab"&&runtime?.public_api===true)return;
       if(provider!=="local"&&(!details.installed[provider]||!$("computeMinutes").reportValidity()||!$("computeRate").reportValidity()))return;
-      const web=webCard();
+      const web=webCard(),publicApi=usingPublic();
       if(usingWeb()&&(!web||web.ref!==webReady))return;
+      if(publicApi&&!publicReady())return;
       if(web?.confirm_ram&&!window.confirm(tr("Colab 接口报告 STANDARD，无法独立验证 High-RAM。已在网页确认这台 A100 的 High-RAM 开关开启，并继续使用该环境？","The API reports STANDARD. Have you confirmed High-RAM is checked in Colab and want to use this A100?")))return;
       const was=usesWorkbench();
       selected=provider==="deepinfra_ssh"?sshPanel.config():provider==="deepinfra"?{provider,resolution:$("computeResolution").value,minutes:Number($("computeMinutes").value)}:{provider,gpu:$("computeGPU").value||"auto",profile:provider==="colab"?"workbench":$("computeProfile").value,
@@ -454,7 +560,11 @@ const videoCloud = (() => {
         acknowledgedJob=failedJob;
         selected.high_ram=selected.gpu==="auto"||selectableRAM(selected.gpu);
         selected.keep=!!web||$("computeKeep").checked;
-        if(web)selected.web=web.ref;
+        if(publicApi){
+          selected.public_project=checkedProject.project;
+          selected.cache=false;
+          selected.keep=false;
+        }else if(web)selected.web=web.ref;
         else if(!runtime)selected.fallback=$("computeFallback").checked;
         if(web?.confirm_ram)selected.web_ram_confirmed=true;
       }
@@ -470,7 +580,9 @@ const videoCloud = (() => {
   }
   entry.onclick=()=>openCompute();
   dialog.onclose=()=>{
+    failedRelease=null;
     ++verification;
+    ++projectCheckId;
     stopScanning();
   };
   window.addEventListener("focus",()=>{
@@ -479,12 +591,13 @@ const videoCloud = (() => {
   function approve(plan,params){
     const c=plan.cloud;
     review.innerHTML='<header><h2 id="reviewTitle">'+tr("确认云端生成","Review cloud render")+'</h2>'+button("reviewCancel","取消","Cancel")+'</header>'+
-      '<strong id="reviewGPU"></strong><p id="reviewJob"></p><p id="reviewPrice"></p><p id="reviewColab" hidden></p><p id="reviewCache"></p>'+
+      '<strong id="reviewGPU"></strong><p id="reviewProject" hidden></p><p id="reviewJob"></p><p id="reviewPrice"></p><p id="reviewColab" hidden></p><p id="reviewCache"></p>'+
       '<section id="reviewCUDA" hidden><h3>'+tr("CUDA 优化","CUDA optimizations")+'</h3><ul></ul></section>'+
       '<h3>'+tr("上传内容","Uploads")+'</h3>'+
       '<div id="reviewFiles"></div><pre translate="no" id="reviewPrompt"></pre><div id="reviewPhotos"></div><p>'+
       (plan.sshTarget?tr("模型由节点下载。完成或取消仅结束任务，不退租，整机可能继续计费。","The node downloads weights. Completion or cancellation ends only the job. Node charges can continue."):
       plan.deepinfra?tr("按托管 API 计费，提交后不可撤回。","Hosted API billing. Submissions cannot be recalled."):
+      c.public_project?tr("发送脚本和任务参数，模型由云端下载。","Sends scripts and settings. Colab downloads the models. ")+publicBilling():
       c.web?tr("将在所选网页环境执行脚本、安装依赖并使用模型缓存。请勿同时运行其他单元格。","Runs scripts and installs dependencies on this runtime, reusing cached weights. Do not run other cells at the same time. ")+webBilling():
       c.keep?tr("完成后清理任务文件并保留环境。空闲和退出应用后仍可能计费，请手动释放。任务时限不限制空闲费用。","Job files are removed after success. Runtime charges may continue while idle or after quitting. Release manually. The job timeout does not cap idle costs."):
       tr("发送渲染脚本及所需参数。模型由云端下载，任务结束后请求释放 GPU。","Sends render code and job settings. The cloud downloads weights and receives a GPU release request after rendering."))+'</p>'+
@@ -493,7 +606,11 @@ const videoCloud = (() => {
     const sampler=plan.workbench?[plan.sampler,plan.steps?"× "+plan.steps:""].filter(Boolean).join(" "):"Euler × 4";
     $("reviewGPU").textContent=[names[c.provider],c.provider==="colab"?cardLabel(c.gpu):c.gpu,plan.model,sampler].filter(Boolean).join(" · ");
     if(c.provider==="colab")$("reviewGPU").textContent+=(c.web_ram_confirmed?tr(" · 网页已确认，接口 STANDARD"," · User confirmed High-RAM, API STANDARD"):ramLabel(c.gpu))+(c.web?tr(" · 网页 "," · Web ")+c.web.slice(0,10):c.reuse?tr(" · 复用 "," · Reuse ")+c.reuse:c.keep?tr(" · 完成后保留"," · Keep after job"):"");
-    if(c.provider==="colab"&&plan.account){
+    if(c.public_project){
+      $("reviewProject").hidden=false;
+      $("reviewProject").textContent=tr("公共 API · 配额项目 ","Public API · Quota project ")+c.public_project;
+    }
+    if(c.provider==="colab"&&Number.isFinite(plan.account?.balance)&&Number.isFinite(plan.account?.hourly)){
       colabInfo=plan.account;
       $("reviewColab").hidden=false;
       $("reviewColab").textContent=accountLabel(plan.account);
@@ -517,7 +634,8 @@ const videoCloud = (() => {
     }
     $("reviewFiles").textContent=[...(plan.uploads||[]),...(plan.notes||[])].join("\n");
     $("reviewModels").hidden=!plan.weights||!!plan.deepinfra;
-    $("reviewModels").querySelector("pre").textContent=(c.keep||c.cache?tr("全量约 ","Full set ≈ "):"≈ ")+plan.download+" GB\n"+Object.entries(plan.weights||{}).map(([key,name])=>{
+    const download=Number.isFinite(plan.download)?(c.keep||c.cache?tr("全量约 ","Full set ≈ "):"≈ ")+plan.download+" GB\n":"";
+    $("reviewModels").querySelector("pre").textContent=download+Object.entries(plan.weights||{}).map(([key,name])=>{
       const strength=key==="adapter"?plan.loras?.[0]:key.startsWith("extra")?plan.loras?.[1+Number(key.slice(5))]:null;
       return key+" · "+name+(strength==null?"":" × "+strength);
     }).join("\n");
@@ -557,11 +675,13 @@ const videoCloud = (() => {
     if(reviewing)throw Error(tr("请先完成当前确认","Finish the open review first"));
     reviewing=true;
     try{
-      if(selected.provider==="colab"&&!selected.web&&!runtime){
-        if(needsRecovery()){
-          await openCompute(true);
-          throw Error(tr("上次直接申请失败。请先核对网页会话，再应用设置并生成。","Previous allocation failed. Check your web runtime, apply settings and submit again."));
-        }
+      if(needsRecovery()){
+        await openCompute(true);
+        throw Error(tr("上次申请失败。请选择网页连接或公共 API，应用设置后重新生成。","Previous allocation failed. Choose Web or the public API, apply settings and submit again."));
+      }
+      if(selected.public_project&&runtime)throw Error(tr("请先处理 Stargate 保留的 Colab 环境。","Resolve the retained Colab runtime first."));
+      if(selected.public_project&&body.auto_relay)throw Error(tr("公共 API 每次仅申请一台 GPU，请取消自动 RelayVSR，成片后可单独确认超分。","The public API requests one GPU per job. Turn off automatic RelayVSR and approve upscaling separately after rendering."));
+      if(selected.provider==="colab"&&!selected.web&&!selected.public_project&&!runtime){
         // Do not claim another notebook or pay for a second session by accident.
         // Bind only after explicit user selection and the regular job review.
         const live=await post("web",{}).catch(()=>null);
@@ -572,7 +692,15 @@ const videoCloud = (() => {
           throw Error(tr("选择网页环境并应用后，请重新点击生成。未申请 GPU。","Apply the web runtime and submit again. No GPU was requested."));
         }
       }
-      const plan=await post("prepare",{...body,cloud:selected});
+      const request=selected;
+      const plan=await post("prepare",{...body,cloud:request});
+      const c=plan.cloud;
+      if((request.public_project||c.public_project)&&(c.provider!=="colab"||c.profile!=="workbench"||
+          c.public_project!==request.public_project||c.gpu!==request.gpu||c.high_ram!==request.high_ram||
+          c.keep||c.cache||c.web||c.reuse||c.fallback||c.backups?.length)){
+        await post("discard",{ticket:plan.ticket});
+        throw Error(tr("公共 API 申请信息已变化，请重新检查项目。","Public API settings changed. Check the project again."));
+      }
       if(!await approve(plan,body.params)){
         await post("discard",{ticket:plan.ticket});
         throw Error(tr("已取消云端生成","Cloud render cancelled"));

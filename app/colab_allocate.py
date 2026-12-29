@@ -35,6 +35,9 @@ def failure(exc,phase):
     if code not in (400,401,403,409,412,429,500,502,503,504):code=None
     result=dict(status="unknown",phase=phase,http=code,timeout="timeout" in type(exc).__name__.lower())
     if code:
+        delay=getattr(response,"headers",{}).get("Retry-After")
+        if isinstance(delay,str) and re.fullmatch(r"[0-9]{1,9}",delay.strip()):
+            result["retry_after"]=int(delay)
         with contextlib.suppress(ValueError,AttributeError):
             text=response.text
             if text.startswith(")]}'"):text=text[4:]
@@ -66,6 +69,7 @@ def provision(state,name,gpu,notebook,previous):
         return dict(failure(exc,"preflight"),status="rejected" if not previous else "unknown")
 
     recovered=False
+    diagnostics={}
     if isinstance(ticket,Assignment):
         # Only this job knows the random notebook ID. Never bind to an
         # unexpected pre-existing VM on the first request.
@@ -76,10 +80,12 @@ def provision(state,name,gpu,notebook,previous):
         if previous and before:return dict(status="unknown",phase="inventory")
         if not isinstance(ticket,GetAssignmentResponse) or ticket.acc.upper()!=gpu or ticket.variant!=params[0]:
             return dict(status="rejected",phase="mismatch")
+        started=time.monotonic()
         try:
             res=client._post_assignment(key,ticket.token,*params)
         except Exception as exc:
-            error=failure(exc,"allocate")
+            elapsed=round(time.monotonic()-started,3)
+            error=dict(failure(exc,"allocate"),post_seconds=elapsed)
             if error["http"] in (400,401,403,409,412,429):
                 return dict(error,status="rejected")
             # The backend can finish after the gateway times out. Re-read
@@ -90,6 +96,7 @@ def provision(state,name,gpu,notebook,previous):
                     res=lookup()
                     if isinstance(res,Assignment):
                         recovered=True
+                        diagnostics=error
                         break
                     if not isinstance(res,GetAssignmentResponse) or inventory()!=before:
                         return dict(error,phase="inventory")
@@ -99,19 +106,40 @@ def provision(state,name,gpu,notebook,previous):
                     return error
             except Exception:
                 return dict(error,phase="reconcile")
-    if not recovered and res.endpoint in before:
-        return dict(status="rejected",phase="collision")
+        else:
+            diagnostics["post_seconds"]=round(time.monotonic()-started,3)
+        # Even a response found by a post-timeout GET must never take over a
+        # VM that already existed before this job submitted its request.
+        if res.endpoint in before:
+            return dict(diagnostics,status="rejected",phase="collision")
+    if not res.endpoint:
+        return dict(diagnostics,status="unknown",phase="inventory")
+    shape=params[2].name
+    if recovered:
+        # The lookup was scoped to this exact notebook UUID. It only returns
+        # an endpoint and proxy; the current fallback card may never have
+        # been requested. Resolve the *original* hardware by endpoint alone.
+        try:
+            matches=[a for a in client.list_assignments() if a.endpoint==res.endpoint]
+            if len(matches)!=1:
+                return dict(diagnostics,status="unknown",phase="inventory")
+            gpu=matches[0].accelerator.value
+            shape=matches[0].machine_shape.name
+        except Exception:
+            return dict(diagnostics,status="unknown",phase="inventory")
+    else:
+        gpu=getattr(getattr(res,"accelerator",None),"value",gpu)
     # The CLI owns credential storage. Never print the endpoint or proxy token.
     proxy=res.runtime_proxy_info
     record=SessionState(name=name,token=proxy.token,url=proxy.url,endpoint=res.endpoint,
                         token_expires_at=proxy.expires_at(),variant=params[0].value,
-                        accelerator=gpu,machine_shape=params[2].name)
+                        accelerator=gpu,machine_shape=shape)
     try:
         state.store.add(record)
     except Exception:
         with contextlib.suppress(Exception):client.unassign(res.endpoint)
-        return dict(status="unknown",phase="storage")
-    return dict(status="created",recovered=recovered,identity=colab_account.identity(res.endpoint))
+        return dict(diagnostics,status="unknown",phase="storage")
+    return dict(diagnostics,status="created",gpu=gpu,recovered=recovered,identity=colab_account.identity(res.endpoint))
 
 
 def main():

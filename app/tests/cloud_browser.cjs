@@ -5,15 +5,18 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
     {runScripts:"outside-only"});
   let retained=null,confirmRelease=false,webA100Only=false,webAvailable=false;
   let probeReply=null,failedJob=null,signedIn=true;
+  let publicReply,overridePlan,releaseReply,forgetReply;
+  const confirmations=[];
   const w=dom.window,$=id=>w.document.getElementById(id),calls=[],native=[];
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
   w.HTMLDialogElement.prototype.close=function(answer){this.open=false;this.returnValue=answer;this.dispatchEvent(new w.Event("close"))};
   const tick=()=>new Promise(r=>setImmediate(r));
-  Object.assign(w,{$,confirm:()=>confirmRelease,API:"/mock",studioEnglish:{},checkService(){},toast(message){throw Error(message)},
+  Object.assign(w,{$,confirm:message=>{confirmations.push(message);return confirmRelease},API:"/mock",studioEnglish:{},checkService(){},toast(message){throw Error(message)},
     webkit:{messageHandlers:{folders:{postMessage:x=>native.push(x)}}},
     async api(url,opts){
       const body=JSON.parse(opts?.body||"{}");
       calls.push({url,body});
+      if(url==="/api/cloud/public-check")return publicReply(body);
       if(url==="/api/cloud/web"&&!webAvailable)return {connected:true,runtimes:[]};
       if(url==="/api/cloud/web"&&webA100Only)return {connected:true,runtimes:[
         {ref:"b".repeat(64),gpu:"A100",shape:"STANDARD",compatible:true,confirm_ram:true}]};
@@ -25,7 +28,16 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
         if(probeReply)return probeReply(body);
         return {ready:true,...body,shape:"STANDARD"};
       }
-      if(url==="/api/cloud/release"){retained=null;return {ok:true}}
+      if(url==="/api/cloud/release"){
+        if(releaseReply)return releaseReply();
+        retained=null;
+        return {ok:true};
+      }
+      if(url==="/api/cloud/forget-public"){
+        if(forgetReply)return forgetReply();
+        retained=null;
+        return {ok:true};
+      }
       if(url==="/api/cloud")return {colab_runtime:retained,colab_failed:failedJob,installed:{colab:true,runpod:true,modal:true,deepinfra:true,deepinfra_ssh:true},ssh:{key:true,rates:{H200:27.92,B200:39.12,B300:47.12}},tools:"/path with spaces",
         colab_high_ram:["A100"],gpus:{colab:["A100","H100","G4","L4"],runpod:["H100","H200","A100"],modal:["H100","H200","A100"]}};
       if(url==="/api/cloud/ssh-probe"){
@@ -37,6 +49,9 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
         ticket:"ssh-only",cloud:body.cloud,workbench:true,sshTarget:"user@render.example:22",model:"Remix",
         prompt:"Synthetic",photos:[],width:640,height:384,sampler:"euler",steps:6,windows:2};
       if(url==="/api/cloud/usage")return {connected:signedIn,retained:retained&&{name:retained.name,verified:true},balance:31.5,hourly:1.32,assignments:1,active:["T4"],eligible:["A100","G4","L4","T4"],denied:["H100"]};
+      if(url==="/api/cloud/prepare"&&body.cloud.public_project)return {
+        ticket:"async-only",cloud:{...body.cloud,...overridePlan},workbench:true,account:null,
+        prompt:"Clouds",photos:[],width:640,height:384,sampler:"euler",steps:6,windows:1};
       if(url==="/api/cloud/deepinfra")return {connected:true};
       if(url==="/api/cloud/prepare" && ["deepinfra","colab"].includes(body.cloud.provider))return {
         acceleration:body.cloud.provider==="colab"?{en:["BF16 · SDPA","Window cache"],zh:["BF16"]}:null,
@@ -149,6 +164,10 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.deepEqual(calls.slice(recoveryStart).map(c=>c.url),["/api/cloud","/api/cloud/web"]);
   assert.equal($("computeWeb").checked,true);
   assert.equal($("computeApply").disabled,true);
+  $("computePublic").click();
+  assert.equal($("publicPanel").hidden,false);
+  assert.equal($("computeApply").disabled,true);
+  assert.equal(calls.length,recoveryStart+2);
   $("computeDirect").click();
   assert.equal($("computeKeep").disabled,false);
   $("computeFallback").click();
@@ -167,6 +186,7 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.equal($("colabIndicator").hidden,false);
   $("colabIndicator").click();await tick();
   assert.equal($("computeWeb").disabled,true);
+  assert.equal($("computePublic").disabled,true);
   assert.equal($("computeDirect").checked,true);
   assert.equal($("computeKeep").checked,true);
   assert.equal($("computeKeep").disabled,true);
@@ -188,10 +208,64 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   $("colabRelease").click();await tick();
   assert.equal(calls.length,before);
   confirmRelease=true;
+  releaseReply=()=>{throw Error("Release failed")};
+  $("colabRelease").click();await tick();
+  assert.equal($("colabForget").hidden,true); // A failed CLI release never enables forgetting.
+  releaseReply=null;
   $("colabRelease").click();await tick();
   assert.deepEqual(calls.at(-1),{url:"/api/cloud/release",body:{name:"sg123456abcdef"}});
   assert.match($("colabReleaseInfo").textContent,/Release confirmed/);
   assert.equal($("colabIndicator").hidden,true);
+  // Public API recovery is scoped to a failed release in the current dialog.
+  retained={name:"sg111111112222",gpu:"A100",state:"check",public_api:true};
+  w.compute.syncRuntime({colab_runtime:retained});
+  assert.match($("colabSessionName").textContent,/Public API recovery record/);
+  assert.equal($("colabForget").hidden,true);
+  const beforeRecovery=calls.length;
+  $("colabForget").click();await tick();
+  assert.equal(calls.length,beforeRecovery);
+  releaseReply=()=>{throw Error("Release unconfirmed")};
+  $("colabRelease").click();await tick();
+  assert.equal($("colabForget").hidden,false);
+  w.compute.syncRuntime({colab_runtime:retained,colab_busy:true});
+  assert.equal($("colabForget").hidden,true);
+  $("colabForget").click();await tick();
+  assert.equal(calls.length,beforeRecovery+1);
+  w.compute.syncRuntime({colab_runtime:retained});
+  $("colabRelease").click();await tick();
+  $("computeClose").click();
+  $("colabIndicator").click();await tick();
+  assert.equal($("colabForget").hidden,true);
+  let finishRelease;
+  releaseReply=()=>new Promise(resolve=>{finishRelease=()=>resolve({ok:false})});
+  $("colabRelease").click();
+  retained={...retained,name:"sg222222223333"};
+  w.compute.syncRuntime({colab_runtime:retained});
+  finishRelease();await tick();
+  assert.equal($("colabForget").hidden,true);
+  releaseReply=()=>({ok:false});
+  $("colabRelease").click();await tick();
+  assert.equal($("colabForget").hidden,false);
+  const beforeForget=calls.length;
+  confirmRelease=false;
+  $("colabForget").click();await tick();
+  assert.equal(calls.length,beforeForget);
+  assert.match(confirmations.at(-1),/sg222222223333.*terminated or absent.*only the local.*does not stop.*incur charges/);
+  assert.equal($("colabIndicator").hidden,false);
+  confirmRelease=true;
+  forgetReply=()=>{throw Error("Still busy")};
+  $("colabForget").click();await tick();
+  assert.equal($("colabIndicator").hidden,false);
+  assert.match($("colabReleaseInfo").textContent,/Still busy/);
+  forgetReply=null;
+  $("colabForget").click();await tick();
+  assert.deepEqual(calls.at(-1),{url:"/api/cloud/forget-public",body:{name:"sg222222223333",confirmed:true}});
+  assert.equal(calls.length,beforeForget+2);
+  assert.equal($("colabIndicator").hidden,true);
+  assert.equal($("colabSession").hidden,true);
+  assert.match($("colabReleaseInfo").textContent,/Local recovery record cleared.*No remote stop.*Charges may continue/);
+  assert.doesNotMatch($("colabReleaseInfo").textContent,/Release confirmed/);
+  releaseReply=null;
   change("computeProvider","colab");await tick();
   $("webOpen").click();await tick();
   assert.equal(native.at(-1),"colabWeb");
@@ -273,6 +347,103 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.match($("reviewGPU").textContent,/API STANDARD/);
   $("reviewCancel").click();await assert.rejects(a100,/cancelled/);
   $("computeButton").click();await tick();await tick();
+  // Public API checks are opt-in, scoped to the exact project, and never create a GPU.
+  $("computeCache").click();
+  $("computePublic").click();
+  assert.equal($("webPanel").hidden,true);
+  assert.equal($("directInfo").hidden,true);
+  assert.equal($("managedKeep").hidden,true);
+  assert.equal($("fallbackBox").hidden,true);
+  assert.equal($("computeCache").parentElement.hidden,true);
+  assert.equal($("computeCacheInfo").hidden,true);
+  assert.equal($("computeGPU").disabled,true);
+  assert.equal($("computeApply").disabled,true);
+  $("publicSetup").click();
+  assert.equal(native.at(-1),"colabAPI");
+  const setProject=value=>{
+    $("publicProject").value=value;
+    $("publicProject").dispatchEvent(new w.Event("input"));
+  };
+  const beforeProject=calls.length;
+  for(const invalid of ["","abcde","invalid-","BAD-project","3-first","no space","a".repeat(31)]){
+    setProject(invalid);
+    assert.equal($("publicCheck").disabled,true);
+    $("publicCheck").click();
+  }
+  assert.equal(calls.length,beforeProject);
+  const available={connected:true,assignments:0,active:[],eligible:["L4","A100","T4","H100"]};
+  setProject("test-project");
+  publicReply=()=>{throw Error("SERVICE_DISABLED")};
+  $("publicCheck").click();await tick();
+  assert.deepEqual(calls.at(-1),{url:"/api/cloud/public-check",body:{project:"test-project"}});
+  assert.match($("publicStatus").textContent,/SERVICE_DISABLED/);
+  assert.equal($("computeApply").disabled,true);
+  publicReply=()=>({...available,assignments:1,active:["L4"]});
+  $("publicCheck").click();await tick();
+  assert.match($("publicStatus").textContent,/existing sessions/);
+  assert.equal($("computeApply").disabled,true);
+  publicReply=()=>({...available,eligible:["T4"]});
+  $("publicCheck").click();await tick();
+  assert.match($("publicStatus").textContent,/No eligible GPUs/);
+  assert.equal($("computeApply").disabled,true);
+  let finishCheck;
+  publicReply=()=>new Promise(resolve=>{finishCheck=()=>resolve(available)});
+  $("publicCheck").click();
+  assert.equal($("publicCheck").disabled,true);
+  setProject("second-project");
+  finishCheck();await tick();
+  assert.equal($("computeGPU").disabled,true);
+  assert.equal($("computeApply").disabled,true);
+  publicReply=()=>available;
+  $("publicCheck").click();await tick();
+  assert.equal($("computeApply").disabled,true);
+  assert.deepEqual([...$("computeGPU").options].map(o=>o.value),["","A100","H100","L4"]);
+  change("computeGPU","L4");
+  assert.equal($("computeApply").disabled,false);
+  assert.equal($("colabHighRAM").hidden,true);
+  setProject("other-project");
+  assert.equal($("computeApply").disabled,true);
+  $("publicCheck").click();await tick();
+  change("computeGPU","A100");
+  assert.equal($("colabHighRAM").hidden,false);
+  assert.equal($("computeApply").disabled,false);
+  assert.ok(calls.slice(beforeProject).every(c=>c.url==="/api/cloud/public-check"));
+  $("computeApply").click();
+  assert.match($("computeValue").textContent,/Public API/);
+  const beforePrepare=calls.length;
+  await assert.rejects(w.compute.submit({...data,auto_relay:true}),/automatic RelayVSR/);
+  assert.equal(calls.length,beforePrepare);
+  const publicJob=w.compute.submit(data);await tick();
+  assert.equal(calls.length,beforePrepare+1);
+  assert.equal(calls.at(-1).url,"/api/cloud/prepare");
+  assert.deepEqual(calls.at(-1).body.cloud,{gpu:"A100",high_ram:true,profile:"workbench",provider:"colab",
+    public_project:"other-project",cache:false,keep:false,minutes:120,rate:0});
+  assert.match($("reviewGPU").textContent,/A100.*High-RAM/);
+  assert.match($("reviewProject").textContent,/other-project/);
+  assert.match($("computeReview").textContent,/One GPU request at most/);
+  assert.match($("computeReview").textContent,/Release is requested automatically after transfer/);
+  assert.doesNotMatch($("computeReview").textContent,/undefined|NaN/);
+  $("reviewApprove").click();await publicJob;
+  assert.deepEqual(calls.at(-1),{url:"/api/cloud/confirm",body:{ticket:"async-only"}});
+  overridePlan={gpu:"L4"};
+  await assert.rejects(w.compute.submit(data),/settings changed/);
+  assert.equal(calls.at(-1).url,"/api/cloud/discard");
+  overridePlan=null;
+  $("computeButton").click();await tick();
+  assert.equal($("computePublic").checked,true);
+  assert.equal($("publicProject").value,"other-project");
+  assert.equal($("computeApply").disabled,true);
+  $("publicCheck").click();await tick();
+  change("computeGPU","H100");
+  signedIn=false;
+  $("computeBalance").click();await tick();
+  assert.equal(calls.at(-1).url,"/api/cloud/usage");
+  assert.equal($("computeApply").disabled,false);
+  assert.equal($("computeGPU").value,"H100");
+  assert.match($("publicStatus").textContent,/Project verified/);
+  signedIn=true;
+  $("computeLogin").click();
+  assert.equal($("computeApply").disabled,true);
   change("computeProvider","deepinfra");
   assert.equal($("computeGPU").parentElement.hidden,true);
   assert.equal($("colabRAM").hidden,true);

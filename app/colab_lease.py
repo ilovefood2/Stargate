@@ -28,6 +28,9 @@ def exclusive():
 
 
 def valid(item):
+    if isinstance(item,dict) and "public_project" in item:
+        import colab_public
+        return colab_public.valid_lease(item)
     return (type(item) is dict and set(item)=={"name","identity","gpu","cache","state"}
             and type(item["name"]) is str and re.fullmatch(r"sg[0-9a-f]{12}",item["name"])
             and type(item["identity"]) is str and re.fullmatch(r"[0-9a-f]{64}",item["identity"])
@@ -51,7 +54,10 @@ def read():
 def public():
     try:item=read()
     except ValueError as exc:return dict(error=str(exc))
-    if item:return {key:item[key] for key in ("name","gpu","cache","state")}
+    if item:
+        result={key:item[key] for key in ("name","gpu","cache","state")}
+        if "public_project" in item:result["public_api"]=True
+        return result
 
 
 def save(item,state):
@@ -72,6 +78,8 @@ def clear(item):
 def match(cfg,*,starting=False):
     """Called before review, then again under the exclusive lock before transfer."""
     item=read()
+    if item and "public_project" in item:
+        raise ValueError("公共 API 创建的环境尚未确认释放，请先在计算资源中核对")
     if cfg.get("web") and item:
         raise ValueError("请先释放 Stargate 保留的环境，再连接网页环境")
     if cfg.get("reuse") and (not item or item["name"]!=cfg["reuse"]):

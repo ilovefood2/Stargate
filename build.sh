@@ -13,7 +13,7 @@ cp app/Info.plist "$app/Contents/"
 cp engine/build/h3_shaders.metal engine/{LICENSE,THIRD_PARTY_NOTICES.md} "$res/"
 cp app/{pipeline,studio_server,apple_models,jobs,webui,resource_guard,model_paths,image_models,qwen_low_memory,duration,materials,optional_weights,model_scan,swap,storyboard,finishing,motion_sync,h3_stills,advanced,scale,mcp_local,refmods,longform,facefix,face_depth}.py "$res/"
 cp app/ui/*.{html,js,css,svg,json} "$res/ui/"
-cp app/{cloud,cloud_bridge,colab_allocate,colab_web,colab_account,colab_lease,cloud_payload,cuda_worker,colab_workbench,colab_transfer,cuda_workbench,cuda_media,cuda_weights,cuda_optim,cuda_reuse,encoder_merge,deepinfra,deepinfra_client,ssh_node,deepinfra_ssh,ssh_runner}.py "$res/"
+cp app/{cloud,cloud_bridge,colab_allocate,colab_web,colab_public,colab_account,colab_lease,cloud_payload,cuda_worker,colab_workbench,colab_transfer,cuda_workbench,cuda_media,cuda_weights,cuda_optim,cuda_reuse,encoder_merge,deepinfra,deepinfra_client,ssh_node,deepinfra_ssh,ssh_runner}.py "$res/"
 cp app/colab_models.json "$res/"
 for provider in colab runpod modal colab-switch deepinfra deepinfra-forget; do
     install -m 755 app/cloud_login.command "$res/$provider.command"

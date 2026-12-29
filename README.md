@@ -2,6 +2,12 @@
 
 Stargate 是一款在 Apple Silicon 上运行的本地视频和图片工作台。Swift 和 WebKit 负责窗口、文件选择和任务日志。视频使用 MiniMax-H3 和 Metal，图片可选本机 mflux 和配套的 H3 Image 引擎。工作台只监听本机回环地址。2.2 新增可选的云端视频渲染，默认仍在本地运行。
 
+## 2.14（构建 23）Colab 异步申请
+
+选择「计算资源 → Google Colab → 公共 API（异步）」可通过 Google 的运行时 API 提交一次申请，再等待同一操作完成。适用于网页能分配 GPU、CLI 却在约 30 秒后返回 HTTP 503 的情况。默认仍使用本地 Mac，进入 Colab 时仍优先显示网页连接。设置步骤见[公共 API（异步）](#colab-public-api)。
+
+CLI 直接申请也修复了一处错误。如果先申请的 A100 在准备备用显卡时才分配成功，Stargate 会按该运行时的实际显卡和内存规格核对，避免把它误记为备用卡并释放。
+
 ## 2.13（构建 22）Colab 网页连接
 
 工作台启动时仍使用本地 Mac。选择 Google Colab 后，默认查找网页已连接的 GPU。应用前检查显卡、内存规格和 Python 内核状态。直接申请失败时，当前工作台提供切换到网页连接的入口，不会自动重提任务。具体步骤见 [Google Colab](#google-colab)。
@@ -62,11 +68,34 @@ Stargate 是一款在 Apple Silicon 上运行的本地视频和图片工作台�
 3. 推荐选「网页连接」，在同一账号下连接独立的 Python 3 笔记本，选择 **A100 + High-RAM**。切回工作台核对实际显卡，等待显示「Python 内核空闲」再应用。最低为 L4，T4 即使开启 High-RAM 也不能用于任务。已有 Stargate 保留环境时先复用或手动释放。Colab 单次任务默认时限 120 分钟。网页会话由你手动终止。
 4. 点生成。检查确认单中的提示词、参考图、选段与音轨、种子、步数、下载清单和费用。点「同意上传并使用付费算力」后进入本机队列。按 ⌘L 查看下载、采样、回传和释放进度。长片的多个窗口共用一次会话。若勾选二采后自动 RelayVSR，确认单也包含后续超分和向云端发送刚生成的成片。开启保留后，超分也可复用原环境。
 
-#### 直接申请与备用显卡
+<a id="colab-public-api"></a>
+#### 公共 API（异步）
 
-如需由 Stargate 新建环境，选择「直接申请」。默认使用 A100 + High-RAM，也可以手选 H100、G4 或 L4。选「自动」时按 A100、H100、G4、L4 的顺序选第一张有资格申请的卡。当前 Colab CLI 没有 H200。新建环境默认开启备用显卡。只有「确认云端生成」列出的卡型可以使用，费率、显存及可用内存会因型号不同而变化。需要固定费用估算或只用特定型号时请先关闭备用选项。网页已有环境和保留的机器不会自动改配。
+| 连接方式 | 谁创建环境 | 模型缓存与释放 |
+| --- | --- | --- |
+| 网页连接（推荐） | 你在 Colab 网页连接 | 可复用，请在网页终止 |
+| 公共 API（异步） | Stargate 向 Google 公共 API 提交一次申请 | 本次任务所有窗口共享，回传后请求自动释放 |
+| CLI 直接申请 | Stargate 使用官方 CLI 的分配接口 | 可选保留、手动释放和 Drive 缓存 |
 
-Stargate 使用安装的 Google Colab CLI 客户端和原有登录。每个型号最多提交一次。正式申请返回 HTTP 503 后，先用相同的笔记本 ID 复查分配结果和账号活动会话。找回迟到的分配后核实型号和归属，不重复申请。仅在两次复查均未分配且账号没有其他活动会话时才继续下一张已确认的卡。网络状态不明、会话变化、身份不符或遇到 412、429 等错误就停止。实际分配过程记录在作品的 `cloud-usage.json` 中。若 Google 返回已知的结构化错误状态，还会记录 `api_status`。不记录原始响应体、请求头或凭据。直接申请遇到 412、502、503 或 504 后，可点击「改连网页环境」。请先核对是否已有活动会话。若要再次直接申请，需重新选定并应用。Google 仍可能无法提供任何符合条件的 GPU。
+1. 用「打开终端登录」授权 Colab。用相同账号在 [Google Cloud 控制台](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com) 选择有权使用的项目，启用 **Colab API**（`colaboratory.googleapis.com`）。需要该项目的 [`serviceusage.services.use` 权限](https://docs.cloud.google.com/docs/quotas/set-quota-project)。Stargate 不会替你开通服务或更改全局 Google Cloud 设置。
+2. 在「公共 API（异步）」填写 **项目 ID**，例如 `my-colab-project`。此处无需 API Key、私钥、OAuth 令牌或项目编号。点「检查项目」只查询显卡资格及已有会话。看到 `SERVICE_DISABLED` 时核对项目和 API 开关，看到 `USER_PROJECT_DENIED` 时核对项目权限，看到 `ACCESS_TOKEN_SCOPE_INSUFFICIENT` 时重新登录并允许 Colab 访问。
+3. 如果已有环境，先核对会话，或改用「网页连接」。选择有资格的一张显卡并应用。A100 只接受 High-RAM，最低型号为 L4。确认任务前，检查配额项目、显卡、素材和费用。资格检查成功不代表一定有库存。
+4. 同意后，Stargate 用唯一请求 ID 创建运行时，每次等待最多 30 秒，继续查询同一个操作。此路径不切换显卡、不调用旧分配接口，不会因等待超时重复提交。分配成功后会在上传前核实运行时名称、显卡与内存规格。若返回 `NO_RUNTIMES`，表示此次没有符合要求的运行时。配额、权限、并发上限和网络故障会分别提示。
+5. 回传后立即请求释放，再在本机导出。此方式不挂载 Drive，不跨任务保留环境。后续 RelayVSR 超分需单独确认。若中断或释放未确认，先在计算资源中点「手动释放环境」，并在原账号的 Colab「管理会话」中检查。仅在确认环境已不存在、手动释放仍失败时使用「仅清除本机记录」。清除记录不会终止云端运行时。
+
+#### 为什么 CLI 和网页的结果可能不同
+
+本项目固定使用的 CLI 0.8.1 通过 `/tun/m/assign` 同步申请，套用 `--public-api` 仍不会改变该版本创建环境的请求。Google 的[扩展维护者说明](https://github.com/googlecolab/colab-vscode/issues/502)提到网页会等待并可能回退到相近硬件。其他用户也报告过[网页能用 A100 但 CLI 在约 30 秒后报错](https://github.com/googlecolab/google-colab-cli/issues/292)。单凭 HTTP 503 无法判断该次失败是否因库存、排队时间或其他服务端原因导致。
+
+Google [运行时创建接口](https://developers.google.com/colab/api/reference/rest/v1beta/runtimes/create)与[异步等待接口](https://developers.google.com/colab/api/reference/rest/v1beta/operations/wait)可将申请和等待分开。上游 [PR #260 的测试反馈](https://github.com/googlecolab/google-colab-cli/pull/260)中，用户在第二轮等待取得 L4，也收到过明确的资源不足状态。Stargate 直接对接已发布的 REST 接口，沿用现有 CLI 的用户 OAuth，并单独指定配额项目。实际可用性取决于该账号授权、项目配置与当时的供给。
+
+所有连接方式都适用 [Colab 使用限制](https://research.google.com/colaboratory/faq.html)。Google 禁止在托管运行时制作 deepfake。此类任务请留在本机处理。
+
+#### CLI 直接申请与备用显卡
+
+使用旧接口时选择「CLI 直接申请」。默认使用 A100 + High-RAM，也可以手选 H100、G4 或 L4。选「自动」时按 A100、H100、G4、L4 的顺序选第一张有资格申请的卡。当前 Colab CLI 没有 H200。新建环境默认开启备用显卡。只有「确认云端生成」列出的卡型可以使用，费率、显存及可用内存会因型号不同而变化。需要固定费用估算或只用特定型号时请先关闭备用选项。网页已有环境和保留的机器不会自动改配。
+
+Stargate 使用安装的 Google Colab CLI 客户端和原有登录。每个型号最多提交一次。正式申请返回 HTTP 503 后，先用相同的笔记本 ID 复查分配结果和账号活动会话。找回迟到的分配后核实型号和归属，不重复申请。仅在两次复查均未分配且账号没有其他活动会话时才继续下一张已确认的卡。网络状态不明、会话变化、身份不符或遇到 412、429 等错误就停止。实际分配过程记录在作品的 `cloud-usage.json` 中。若 Google 返回已知的结构化错误状态，还会记录 `api_status`。不记录原始响应体、请求头或凭据。直接申请遇到 412、502、503 或 504 后，可点击「选择其他连接方式」。请先核对是否已有活动会话。若要再次直接申请，需重新选定并应用。日志中的 `post_seconds` 仅统计分配请求，`seconds` 还包括查询及核对时间。若服务端给出等待秒数，应用会停止追加申请并显示等待时间。Google 仍可能无法提供任何符合条件的 GPU。
 
 可参考 [官方 CLI 的分配与重试说明](https://github.com/googlecolab/google-colab-cli/blob/main/docs/01_session_management.md)、[Google 官方 VS Code 插件的备用显卡逻辑](https://github.com/googlecolab/colab-vscode/blob/main/src/jupyter/assignments.ts)及[网页能分配 L4 而 CLI 返回 503 的报告](https://github.com/googlecolab/google-colab-cli/issues/282)。
 

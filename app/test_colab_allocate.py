@@ -32,6 +32,9 @@ class Allocation(unittest.TestCase):
         self.fail=None
         self.late=False
         self.extra=False
+        self.before=[]
+        self.after=[]
+        self.retry_after=None
         self.posted=False
         self.post_result={"endpoint":"ours","runtimeProxyInfo":{"url":"https://example.invalid/",
             "token":"fake-private","tokenExpiresInSeconds":3600},"variant":1,"accelerator":"A100"}
@@ -46,7 +49,7 @@ class Allocation(unittest.TestCase):
         self.calls.append((method,parts.path,params))
         status=200
         if parts.path.endswith("/assignments"):
-            result={"assignments":[]}
+            result={"assignments":list(self.after if self.posted else self.before)}
             if self.posted and self.extra:
                 result["assignments"].append(dict(self.post_result,endpoint="other",machineShape=1))
         elif parts.path.endswith("/assign"):
@@ -67,6 +70,8 @@ class Allocation(unittest.TestCase):
                 result=self.post_result if status==200 else {"error":"redacted"}
         else:raise AssertionError("Unexpected request")
         resp=requests.Response()
+        if status==503 and self.retry_after is not None:
+            resp.headers["Retry-After"]=self.retry_after
         resp._content=(")]}'\n"+json.dumps(result)).encode()
         resp.status_code=status
         resp.request=requests.Request(method,url).prepare()
@@ -116,6 +121,31 @@ class Allocation(unittest.TestCase):
         self.assertEqual(self.assign_requests[:2],official[:2])
         self.assertEqual([req[0] for req in self.assign_requests],["GET","POST","GET","GET"])
 
+    def test_public_project_uses_a_scoped_copy_and_never_replays_401(self):
+        import colab_public
+        from colab_cli import common
+        from google.auth.transport.requests import AuthorizedSession
+        from google.oauth2.credentials import Credentials
+        credentials=Credentials(token="dummy",quota_project_id="initial-project")
+        session=AuthorizedSession(credentials)
+        captured=[]
+        def respond(req,**kwargs):
+            captured.append((req.method,req.headers.get("x-goog-user-project")))
+            resp=requests.Response()
+            resp.status_code=401
+            resp._content=b"{}"
+            resp.request=req
+            return resp
+        with patch.object(common,"state",NS(client=NS(session=session))), \
+             patch.object(common,"get_credentials",side_effect=AssertionError("unexpected login")), \
+             patch("socket.socket.connect",side_effect=AssertionError("unexpected network")):
+            api=colab_public.Service("test-project")
+            with patch.object(api.session,"send",side_effect=respond),self.assertRaisesRegex(
+                    colab_public.Error,"UNAUTHENTICATED"):
+                api.request("POST","runtimes",body={})
+        self.assertEqual(captured,[("POST","test-project")])
+        self.assertEqual(credentials.quota_project_id,"initial-project")
+
     def test_server_status_never_forwards_response_or_arbitrary_strings(self):
         for text,expected in [
             (")]}'\n"+json.dumps({"error":{"status":"DEADLINE_EXCEEDED","message":"private"}}),"DEADLINE_EXCEEDED"),
@@ -157,9 +187,70 @@ class Allocation(unittest.TestCase):
     def test_late_assignment_recovered_without_another_post(self):
         self.fail=503
         self.late=True
-        self.assertTrue(self.run_card()["recovered"])
+        self.after=[dict(self.post_result,machineShape=1)]
+        result=self.run_card()
+        self.assertTrue(result["recovered"])
+        self.assertEqual(result["gpu"],"A100")
+        self.assertEqual(result["http"],503)
         self.assertEqual(self.store.get(self.name).endpoint,"ours")
         self.assertEqual(sum(m=="POST" for m,_,_ in self.calls),1)
+
+    def test_late_primary_seen_during_fallback_uses_original_gpu_and_shape(self):
+        self.fail=503
+        self.assertEqual(self.run_card()["status"],"unavailable")
+        # A100 only becomes visible after reconciliation. The G4 GET returns
+        # the endpoint of that same notebook, with no accelerator metadata.
+        self.late=True
+        self.after=[dict(self.post_result,endpoint="other",accelerator="G4",machineShape=0),
+                    dict(self.post_result,machineShape=1)]
+        result=self.run_card("G4",previous=True)
+        self.assertEqual(result["status"],"created")
+        self.assertTrue(result["recovered"])
+        self.assertEqual(result["gpu"],"A100")
+        self.assertNotIn("post_seconds",result)
+        self.assertNotIn("fake-private",str(result))
+        session=self.store.get(self.name)
+        self.assertEqual((session.endpoint,session.accelerator,session.machine_shape),("ours","A100","HIGH_RAM"))
+        self.assertEqual(sum(m=="POST" for m,_,_ in self.calls),1)
+        self.assertEqual(len({p["nbh"][0] for _,path,p in self.calls if path.endswith("/assign")}),1)
+
+    def test_recovery_never_takes_over_preexisting_endpoint(self):
+        self.fail=503
+        self.late=True
+        self.before=self.after=[dict(self.post_result,machineShape=1)]
+        result=self.run_card()
+        self.assertEqual((result["status"],result["phase"]),("rejected","collision"))
+        self.assertIsNone(self.store.get(self.name))
+
+    def test_recovery_requires_one_matching_endpoint(self):
+        self.fail=503
+        self.late=True
+        item=dict(self.post_result,machineShape=1)
+        for rows in ([],[dict(item,endpoint="other")],[item,item]):
+            with self.subTest(count=len(rows)):
+                self.posted=False
+                self.after=rows
+                result=self.run_card()
+                self.assertEqual((result["status"],result["phase"]),("unknown","inventory"))
+                self.assertIsNone(self.store.get(self.name))
+
+    def test_fresh_post_reports_observed_card(self):
+        self.post_result["accelerator"]="L4"
+        result=self.run_card("G4")
+        self.assertEqual(result["gpu"],"L4")
+        self.assertFalse(result["recovered"])
+        self.assertEqual(self.store.get(self.name).accelerator,"L4")
+
+    def test_post_elapsed_excludes_reconciliation_and_sanitizes_retry_after(self):
+        self.fail=503
+        self.retry_after=" 30 "
+        with patch.object(alloc,"time",monotonic=Mock(side_effect=[1,31.125])):
+            result=self.run_card()
+        self.assertEqual(result["post_seconds"],30.125)
+        self.assertEqual(result["retry_after"],30)
+        for invalid in ("12.5","-1","secret","9"*99,"Sun, 06 Nov 1994 08:49:37 GMT"):
+            exc=NS(response=NS(status_code=503,headers={"Retry-After":invalid}))
+            self.assertNotIn("retry_after",alloc.failure(exc,"allocate"))
 
     def test_concurrent_session_never_adopted(self):
         self.fail=503

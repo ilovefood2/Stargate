@@ -41,6 +41,17 @@ def failed_colab_allocation():
                 return key if task.get("status")=="error" and task.get("allocation_failed") else None
 
 
+def forget_public(body):
+    require(set(body)=={"name","confirmed"} and body["confirmed"] is True,"请先核对并终止 Colab 会话")
+    with guard,colab_lease.exclusive():
+        require(not colab_busy(),"请先等待 Colab 任务结束")
+        item=colab_lease.read()
+        require(item and "public_project" in item and item["state"]=="check" and item["name"]==body["name"],
+                "无法清除记录，请先尝试释放并核对当前环境")
+        colab_lease.clear(item)
+    return dict(ok=True)
+
+
 def release_colab(body):
     global releasing_colab
     require(set(body)=={"name"} and type(body["name"]) is str,"请指定当前 Colab 环境")
@@ -202,6 +213,8 @@ def submit(body,*,ticket=None):
             if spec.get("workbench"):
                 settings["cloud_render"]=dict(spec["cloud"],steps=spec.get("steps"),sampler=spec.get("sampler"),
                     weights=spec["weight_names"],windows=spec["windows"])
+                if settings["cloud_render"].pop("public_project",None):
+                    settings["cloud_render"]["allocation_api"]="public"
                 if "cuda" in spec:settings["cloud_render"]["cuda"]=spec["cuda"]
             else:settings["cloud_render"]=dict(spec["cloud"],steps=4,sampler="euler")
         if image:
@@ -563,11 +576,13 @@ class Handler(BaseHTTPRequestHandler):
             if key=="duration":
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 return duration.plan(json.loads(self.rfile.read(size)),j.media)
-            if key in ("cloud/prepare","cloud/confirm","cloud/discard","cloud/usage","cloud/deepinfra","cloud/switch","cloud/ssh-probe","cloud/release","cloud/web","cloud/web-probe"):
+            if key in ("cloud/prepare","cloud/confirm","cloud/discard","cloud/usage","cloud/deepinfra","cloud/switch","cloud/ssh-probe","cloud/release","cloud/web","cloud/web-probe","cloud/public-check","cloud/forget-public"):
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 body=json.loads(self.rfile.read(size))
                 require(isinstance(body,dict),"云端请求无效")
                 if key=="cloud/usage":return cloud.check_colab()
+                if key=="cloud/forget-public":return forget_public(body)
+                if key=="cloud/public-check":return cloud.check_project(body)
                 if key=="cloud/web-probe":return cloud.probe_web_runtime(body)
                 if key=="cloud/web":
                     require(not body,"网页会话查询无效")

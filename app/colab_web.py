@@ -84,12 +84,16 @@ def dispatch(state,args):
     if action=="probe":
         idle_kernel(proxy)
         return dict(connected=True,runtime=info)
+    return transfer_action(proxy,action,params)
+
+
+def transfer_action(proxy,action,params,*,managed=False):
     if action=="exec":
         from colab_cli.runtime import ColabRuntime
         if params not in (["--timeout","0"],["--timeout","120"]):raise Unavailable("invalid")
-        # Bind the existing idle Python kernel. Closing our websocket must not
-        # shut down the browser's kernel. Only the bridge supplies code on stdin.
-        kernel=idle_kernel(proxy)
+        # A new, owned public runtime can start a private kernel. A web
+        # runtime must use the existing idle kernel and leave it running.
+        kernel=None if managed else idle_kernel(proxy)
         runtime=ColabRuntime(proxy.url,proxy.token,kernel_id=kernel)
         def stream(msg):
             if msg.get("output_type")=="stream":
@@ -98,7 +102,7 @@ def dispatch(state,args):
             output=runtime.execute_code(sys.stdin.read(),output_hook=stream,timeout=int(params[1]))
             if any(o.get("output_type")=="error" for o in output):raise Unavailable("worker")
         finally:
-            runtime.stop(shutdown_kernel=False)
+            runtime.stop(shutdown_kernel=managed)
         return
     from colab_cli.contents import ContentsClient
     from colab_cli.state import SessionState

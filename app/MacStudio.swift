@@ -322,6 +322,12 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage){
         guard message.frameInfo.isMainFrame,let x=message.body as? String else{return}
         if web.url == endpoint, endpoint != nil {
+            if x=="colabAPI" {
+                if let url=URL(string:"https://console.cloud.google.com/apis/library/colaboratory.googleapis.com") {
+                    NSWorkspace.shared.open(url)
+                }
+                return
+            }
             if x=="colabWeb" {
                 if let url=URL(string:"https://colab.research.google.com/notebooks/pro.ipynb") {
                     NSWorkspace.shared.open(url)

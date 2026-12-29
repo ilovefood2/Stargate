@@ -293,6 +293,30 @@ class Workbench(unittest.TestCase):
                 _,queued=server.waiting.get_nowait()
                 self.assertEqual(queued["cloud"],review["cloud"])
 
+    def test_public_review_is_single_card_and_independent_of_tunnel(self):
+        info=dict(connected=True,eligible=["A100","T4"],assignments=0,active=[])
+        body=request()
+        body["cloud"].update(gpu="A100",public_project="test-project")
+        with patch.object(cloud,"public_query",return_value=info) as check:
+            for changes in (dict(gpu="auto"),dict(gpu="T4"),dict(cache=True),dict(keep=True),
+                            dict(fallback=True),dict(web="a"*64),dict(public_project="malformed ID")):
+                with self.assertRaises(ValueError):cloud.options(dict(body["cloud"],**changes),"t2v")
+            with self.assertRaises(ValueError):cloud.prepare(dict(body,auto_relay=True),jobs.media)
+            check.assert_not_called()
+            info["assignments"]=1
+            with self.assertRaisesRegex(ValueError,"已有活动会话"):cloud.prepare(body,jobs.media)
+            info["assignments"]=0
+            plan=cloud.prepare(body,jobs.media)
+            check.assert_called_with("check","test-project")
+            cloud.balance.assert_not_called()
+            self.assertIsNone(plan["account"])
+            self.assertTrue(plan["cloud"]["high_ram"])
+            self.assertNotIn("backups",plan["cloud"])
+            job=server.submit(None,ticket=plan["ticket"])["job_id"]
+            self.assertNotIn("test-project",(self.root/job/"job.json").read_text())
+            _,queued=server.waiting.get_nowait()
+            self.assertEqual(queued["cloud"]["public_project"],"test-project")
+
     def test_web_review_pins_actual_gpu_without_new_allocation(self):
         cloud.balance.return_value=dict(connected=True,eligible=[],assignments=1)
         ref="a"*64

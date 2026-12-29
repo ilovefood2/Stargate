@@ -15,6 +15,7 @@ import zipfile
 import pipeline as g
 import ssh_node
 import colab_account
+import colab_public
 import colab_web
 import colab_lease
 from pipeline import require
@@ -69,6 +70,30 @@ def probe_web_runtime(body):
     return dict(ready=True,ref=body["ref"],gpu=body["gpu"],shape=target["shape"])
 
 
+def public_query(action,project,item=None):
+    require(colab_public.project_id(project),"请输入有效的 Google Cloud 项目 ID")
+    try:
+        out=subprocess.run(colab_public.helper(BIN/"python",action,project),env=g.CLEAN,
+                           input=json.dumps(item) if item else "",capture_output=True,text=True,timeout=55)
+        data=json.loads(out.stdout)
+        if not isinstance(data,dict):raise ValueError()
+    except (OSError,subprocess.TimeoutExpired,ValueError):
+        raise ValueError("无法连接 Colab 公共 API，请检查登录和网络") from None
+    if out.returncode or data.get("reason"):
+        raise ValueError(str(colab_public.Error(data.get("reason"))))
+    return data
+
+
+def check_project(body):
+    require(isinstance(body,dict) and set(body)=={"project"},"请只填写配额项目 ID")
+    require(not colab_lease.read(),"请先处理 Stargate 保留的 Colab 环境")
+    info=public_query("check",body["project"])
+    require(info.get("connected") is True and type(info.get("assignments")) is int
+            and isinstance(info.get("eligible"),list),"无法核实 Colab 公共 API 的显卡资格")
+    return dict(connected=True,eligible=colab_account.devices(info["eligible"]),assignments=info["assignments"],
+                active=[card for card in info.get("active",[]) if card in colab_account.KNOWN])
+
+
 def balance():
     return colab_query("usage")
 
@@ -82,7 +107,7 @@ def matches_runtime(item):
 def check_colab():
     info=balance()
     item=colab_lease.read()
-    if item and info.get("connected"):
+    if item and "public_project" not in item and info.get("connected"):
         info["retained"]=dict(name=item["name"],verified=matches_runtime(item))
     return info
 
@@ -92,6 +117,11 @@ def release_colab(name):
         item=colab_lease.read()
         require(item and item["name"]==name,"Colab 环境已变化，请重新打开计算资源")
         colab_lease.save(item,"check")
+        if "public_project" in item:
+            result=public_query("release",item["public_project"],item)
+            require(result.get("released") is True,"未确认公共 API 环境已释放，请检查 Colab 会话")
+            colab_lease.clear(item)
+            return dict(ok=True,absent=bool(result.get("absent")))
         try:
             result=colab_query("release",name,item["identity"])
         except ValueError:
@@ -103,7 +133,7 @@ def release_colab(name):
 
 
 def options(raw, mode):
-    require(type(raw) is dict and set(raw) <= {"provider","gpu","profile","cache","minutes","rate","high_ram","keep","reuse","web","web_ram_confirmed","fallback","backups"},
+    require(type(raw) is dict and set(raw) <= {"provider","gpu","profile","cache","minutes","rate","high_ram","keep","reuse","web","web_ram_confirmed","fallback","backups","public_project"},
             "云端配置无效")
     provider = raw.get("provider")
     require(provider in PROVIDERS, "请选择云平台")
@@ -123,6 +153,12 @@ def options(raw, mode):
     require(type(minutes) is int and 5<=minutes<=max_minutes and type(cache) is bool
             and type(rate) in (int,float) and 0<=rate<=10000, "请检查 GPU 时限和费率")
     cfg=dict(provider=provider,gpu=gpu,profile=profile,cache=cache,minutes=minutes,rate=rate)
+    if "public_project" in raw:
+        require(provider=="colab" and profile=="workbench" and gpu!="auto" and
+                not cache and not raw.get("keep") and colab_public.project_id(raw["public_project"]) and
+                not set(raw).intersection({"fallback","web","web_ram_confirmed","reuse","backups"}),
+                "公共 API 需选择指定显卡和配额项目，单次使用后自动释放")
+        cfg["public_project"]=raw["public_project"]
     if provider=="colab":
         # High-RAM is mandatory where selectable. Fixed shapes have no switch.
         selectable=gpu=="auto" or gpu in colab_account.HIGH_RAM
@@ -174,6 +210,8 @@ def resolve(data, media):
     if isinstance(raw,dict) and raw.get("provider")=="colab" and raw.get("profile","auto") in ("workbench","auto"):
         import colab_workbench as wb
         require(status()["installed"]["colab"],"请先安装 Colab 客户端")
+        require("public_project" not in raw or not data.get("auto_relay"),
+                "公共 API 每次仅申请一台 GPU，请取消自动 RelayVSR，成片后可单独确认超分")
         return wb.resolve(data,options(raw,mode))
     require(mode in ("t2v","i2v","flf2v","ref2v"),"云端仅支持文生视频、首帧、首尾帧和图片参考。请切换到本地处理其他任务。")
     require(not data.get("auto_relay") and not any(p.get(k) for k in (
@@ -244,24 +282,29 @@ def prepare(body, media):
             held=colab_lease.read()
             if held:config["gpu"]=held["gpu"]
         item=colab_lease.match(config)
-        account=balance()
-        if config.get("web"):
-            require(account.get("connected"),"请登录与网页相同的 Colab 账号")
-            target=probe_web_runtime(dict(ref=config["web"],gpu=config["gpu"]))
-            require(colab_web.matches(config,target),"网页环境或内存规格已变化，请刷新并重新确认")
-        elif item:
-            # Eligibility concerns new allocations. A retained GPU may itself
-            # occupy the account's only slot. Pin the reviewed session instead.
-            require(account.get("connected"),"请先登录保留环境所用的 Colab 账号")
-            require(matches_runtime(item),"无法核实原 Colab 环境，请检查登录或手动释放。未申请新 GPU")
-            config.update(gpu=item["gpu"],reuse=item["name"])
+        if config.get("public_project"):
+            checked=check_project(dict(project=config["public_project"]))
+            require(checked["assignments"]==0,"已有活动会话，请先在 Colab 管理会话中核对")
+            require(config["gpu"] in checked["eligible"],"公共 API 当前不可申请该显卡或内存规格")
         else:
-            config["gpu"]=colab_account.choose(config["gpu"],account)
-        if config.get("fallback"):
-            # Derivatives may narrow a reviewed list, never expand it.
-            permitted=config.get("backups",colab_account.SUPPORTED)
-            config["backups"]=[g for g in colab_account.allowed_gpus(account)
-                               if g in permitted and g!=config["gpu"] and account.get("eligible") and not item]
+            account=balance()
+            if config.get("web"):
+                require(account.get("connected"),"请登录与网页相同的 Colab 账号")
+                target=probe_web_runtime(dict(ref=config["web"],gpu=config["gpu"]))
+                require(colab_web.matches(config,target),"网页环境或内存规格已变化，请刷新并重新确认")
+            elif item:
+                # Eligibility concerns new allocations. A retained GPU may itself
+                # occupy the account's only slot. Pin the reviewed session instead.
+                require(account.get("connected"),"请先登录保留环境所用的 Colab 账号")
+                require(matches_runtime(item),"无法核实原 Colab 环境，请检查登录或手动释放。未申请新 GPU")
+                config.update(gpu=item["gpu"],reuse=item["name"])
+            else:
+                config["gpu"]=colab_account.choose(config["gpu"],account)
+            if config.get("fallback"):
+                # Derivatives may narrow a reviewed list, never expand it.
+                permitted=config.get("backups",colab_account.SUPPORTED)
+                config["backups"]=[g for g in colab_account.allowed_gpus(account)
+                                   if g in permitted and g!=config["gpu"] and account.get("eligible") and not item]
         config["high_ram"]=config["gpu"] in colab_account.HIGH_RAM
         if "cuda" in spec:
             # Auto now has a concrete card. Stamp exactly the plan that will run.

@@ -17,6 +17,7 @@ from cloud_payload import render_packet
 import colab_account
 import colab_allocate
 import colab_lease
+import colab_public
 import colab_web
 from cuda_worker import matches_gpu
 
@@ -177,12 +178,24 @@ async def reserve(name,cfg,info):
         code=result.get("http")
         phase=result.get("phase","allocate")
         attempts.append(dict(gpu=card,http=code,phase=phase,seconds=round(time.monotonic()-start,2)))
+        for field in ("post_seconds","retry_after"):
+            value=result.get(field)
+            if type(value) in (int,float) and 0<=value<1e9:attempts[-1][field]=value
         if status=="created":
-            REPORT.update(allocation="created",gpu=card,recovered=bool(result.get("recovered")))
+            actual=result.get("gpu",card)
+            recovered=bool(result.get("recovered"))
+            REPORT.update(allocation="created",recovered=recovered)
             REPORT.pop("allocation_http",None)
-            if REPORT["recovered"]:stage("Colab · 已找回同一申请分配的环境，不重复申请")
-            if card!=preferred:stage(f"Colab · 已按确认单从 {preferred} 改用 {card}")
-            return card,result["identity"]
+            # A previous request can finish during the next card's GET.
+            # Only accept hardware this job has actually requested.
+            if actual not in (cards[:i+1] if recovered else [card]):
+                raise Failure("Colab 返回未申请的显卡，已停止上传")
+            REPORT.update(gpu=actual,high_ram_requested=actual in colab_account.HIGH_RAM)
+            if recovered:
+                attempts[-1]["recovered_gpu"]=actual
+                stage(f"Colab · 已找回同一申请分配的 {actual}，不重复申请")
+            if actual!=preferred:stage(f"Colab · 已按确认单从 {preferred} 改用 {actual}")
+            return actual,result["identity"]
         api_status=result.get("api_status")
         if api_status in colab_allocate.API_STATUS:
             attempts[-1]["api_status"]=api_status
@@ -191,6 +204,9 @@ async def reserve(name,cfg,info):
         if status=="unavailable" and code==503 and phase=="allocate":
             REPORT.update(allocation="unavailable",released=None)
             stage(f"Colab · {card} 返回 HTTP 503，复查未分配 · {attempts[-1]['seconds']:.0f} s")
+            retry=attempts[-1].get("retry_after",0)
+            if retry:
+                raise Failure(f"Colab 返回 HTTP 503，要求等待 {retry} 秒。已停止追加申请")
             if i+1<len(cards):
                 await asyncio.sleep(1)
                 continue
@@ -301,13 +317,82 @@ async def colab_browser(cfg):
     REPORT["remote_cleanup"]="confirmed"
 
 
+async def colab_async_runtime(cfg):
+    """Allocate through the public API, never via CLI new or a web notebook."""
+    import colab_transfer,threading
+    project,gpu=cfg["public_project"],cfg["gpu"]
+    item=colab_public.receipt(project,gpu)
+    name=item["name"]
+    REPORT.update(allocation_api="public",session=name,allocation="checking")
+    if (cfg.get("cache") or cfg.get("keep") or cfg.get("fallback") or cfg.get("web")
+            or cfg.get("reuse") or cfg.get("profile")!="workbench" or gpu not in colab_account.SUPPORTED):
+        raise Failure("公共 API 只接受一次已确认的指定显卡申请")
+
+    async def call(action,*args,**kwargs):
+        rc,out=await command(*colab_public.helper(sys.executable,action,project,name,gpu,*args),**kwargs)
+        if rc:
+            if "SG_STAGE failed OutOfMemoryError" in out:
+                raise Failure(f"Colab {gpu} 显存不足，请降低分辨率或窗口长度")
+            try:reason=json.loads(out.strip().splitlines()[-1]).get("reason")
+            except (IndexError,ValueError,AttributeError):reason="TRANSFER"
+            raise Failure(str(colab_public.Error(reason)))
+        return out
+
+    try:
+        stage("Colab · 公共 API 核对配额项目和活动会话")
+        api=await asyncio.to_thread(colab_public.Service,project)
+        key=await asyncio.to_thread(api.selected,gpu)
+        stop=threading.Event()
+        started=time.monotonic()
+        REPORT.update(allocation="unknown",released=False)
+        stage("Colab · 公共 API 异步申请 "+gpu+(" · High-RAM" if cfg["high_ram"] else ""))
+        task=asyncio.create_task(asyncio.to_thread(api.start,item,key,colab_lease.save,stage,stop))
+        try:
+            try:
+                shape=await asyncio.shield(task)
+            except asyncio.CancelledError:
+                # Do not let a detached POST finish after cleanup has run.
+                stop.set()
+                with contextlib.suppress(Exception):await task
+                raise
+            REPORT.update(allocation="created",machine_shape=shape,high_ram_verified=shape=="HIGH_RAM",
+                          allocation_seconds=round(time.monotonic()-started,2))
+            stage(f"Colab · 已分配 {gpu} · {shape} · {REPORT['allocation_seconds']:.1f} s")
+            await check_gpu(call,cfg)
+            await colab_transfer.transfer(call,cfg,stage,Failure)
+            REPORT["remote_cleanup"]="confirmed"
+        finally:
+            if item["operation"]=="rejected":
+                REPORT.update(allocation="rejected",released=None)
+                with contextlib.suppress(OSError,ValueError):colab_lease.clear(item)
+            else:
+                stage("Colab · 公共 API 核对并释放本次环境")
+                # Failure to update the local receipt must not prevent DELETE.
+                with contextlib.suppress(OSError,ValueError):colab_lease.save(item,"check")
+                try:
+                    result=await finish(asyncio.to_thread(api.release,item))
+                    if result.get("released"):
+                        REPORT["released"]=True
+                        with contextlib.suppress(OSError,ValueError):colab_lease.clear(item)
+                except (colab_public.Error,OSError) as exc:
+                    stage("Colab · 释放未确认，请在计算资源中手动释放并检查管理会话")
+                    if isinstance(exc,colab_public.Error):REPORT["release_error"]=exc.reason
+    except colab_public.Error as exc:
+        if REPORT["allocation"]=="checking":REPORT["allocation"]="rejected"
+        REPORT["api_status"]=exc.reason
+        if exc.code:REPORT["allocation_http"]=exc.code
+        raise Failure("Colab 公共 API · "+str(exc)) from None
+
+
 async def colab(cfg):
     REPORT.update(allocation="not_requested",released=None,high_ram_requested=cfg["gpu"] in colab_account.HIGH_RAM,
                   high_ram_verified=False,retained=False,keep_requested=bool(cfg.get("keep")))
     try:
         with colab_lease.exclusive():
             item=colab_lease.match(cfg,starting=True)
-            if cfg.get("web"):
+            if cfg.get("public_project"):
+                await colab_async_runtime(cfg)
+            elif cfg.get("web"):
                 await colab_browser(cfg)
             else:
                 await colab_locked(cfg,item)
@@ -533,6 +618,8 @@ async def dispatch(cfg):
             stage("Colab · 备用显卡已释放，费用按平台实际费率计算")
         elif provider=="colab" and REPORT.get("retained"):
             stage("Colab · 已保留 "+REPORT["session"]+" · 空闲可能继续计费，请在计算资源中手动释放")
+        elif provider=="colab" and cfg.get("public_project") and REPORT.get("released") is False:
+            stage("公共 API 释放未确认，请在计算资源中手动释放并检查 Colab 会话")
         elif provider=="colab" and REPORT.get("allocation")=="checking":
             stage("Colab · 未核实原环境，已保留记录，请在计算资源中检查")
         elif provider=="colab" and REPORT.get("no_active_sessions"):
