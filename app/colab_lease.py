@@ -72,6 +72,8 @@ def clear(item):
 def match(cfg,*,starting=False):
     """Called before review, then again under the exclusive lock before transfer."""
     item=read()
+    if cfg.get("web") and item:
+        raise ValueError("请先释放 Stargate 保留的环境，再连接网页环境")
     if cfg.get("reuse") and (not item or item["name"]!=cfg["reuse"]):
         raise ValueError("已确认的 Colab 环境已改变，请重新提交，未申请新 GPU")
     if item:

@@ -1,0 +1,121 @@
+"""Use an explicitly selected, already-running Colab VM. No create, mount or unassign."""
+import contextlib
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.parse import urlsplit
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import colab_account as account
+
+
+class Unavailable(Exception):
+    pass
+
+
+def helper(python,*args):
+    return [str(python),"-IBu",str(Path(__file__).resolve()),*args]
+
+
+def candidates(state):
+    # Server inventory includes CLI-created sessions too. Only show untracked
+    # GPUs. Do not fetch notebook names, file contents or proxy URLs into the UI.
+    local={s.endpoint for s in state.store.list().values()}
+    for entry in state.client.list_assignments():
+        gpu=entry.accelerator.value
+        if not entry.endpoint or entry.endpoint in local or gpu not in account.SUPPORTED:
+            continue
+        shape=entry.machine_shape.name
+        ref=account.identity(entry.endpoint)
+        yield dict(ref=ref,gpu=gpu,shape=shape,compatible=account.valid_shape(gpu,shape)),entry
+
+
+def target(state,ref,gpu):
+    matches=[(info,entry) for info,entry in candidates(state) if info["ref"]==ref]
+    if len(matches)!=1:raise Unavailable("expired")
+    info,entry=matches[0]
+    if not info["compatible"] or info["gpu"]!=gpu:raise Unavailable("changed")
+    p=entry.runtime_proxy_info
+    if urlsplit(p.url).scheme!="https" or not p.token:raise Unavailable("proxy")
+    return info,p
+
+
+def idle_kernel(proxy):
+    from jupyter_kernel_client.manager import KernelHttpManager
+    manager=KernelHttpManager(server_url=proxy.url,token=proxy.token,headers={
+        "X-Colab-Runtime-Proxy-Token":proxy.token,"X-Colab-Client-Agent":"colab-cli"})
+    kernels=manager.list_kernels(timeout=12)
+    if len(kernels)!=1:raise Unavailable("kernel")
+    kernel=kernels[0]
+    if kernel.get("execution_state")!="idle":raise Unavailable("busy")
+    if not kernel.get("name","").lower().startswith("python") or not re.fullmatch(
+            r"[\w.-]{1,128}",kernel.get("id",""),re.ASCII):
+        raise Unavailable("kernel")
+    return kernel["id"]
+
+
+def dispatch(state,args):
+    if args==["list"]:
+        return dict(connected=True,runtimes=[info for info,_ in candidates(state)])
+    action,ref,gpu,*params=args
+    info,proxy=target(state,ref,gpu)
+    if action=="probe":
+        idle_kernel(proxy)
+        return dict(connected=True,runtime=info)
+    if action=="exec":
+        from colab_cli.runtime import ColabRuntime
+        if params not in (["--timeout","0"],["--timeout","120"]):raise Unavailable("invalid")
+        # Bind the existing idle Python kernel. Closing our websocket must not
+        # shut down the browser's kernel. Only the bridge supplies code on stdin.
+        kernel=idle_kernel(proxy)
+        runtime=ColabRuntime(proxy.url,proxy.token,kernel_id=kernel)
+        def stream(msg):
+            if msg.get("output_type")=="stream":
+                print(msg["text"],end="",file=sys.__stdout__,flush=True)
+        try:
+            output=runtime.execute_code(sys.stdin.read(),output_hook=stream,timeout=int(params[1]))
+            if any(o.get("output_type")=="error" for o in output):raise Unavailable("worker")
+        finally:
+            runtime.stop(shutdown_kernel=False)
+        return
+    from colab_cli.contents import ContentsClient
+    from colab_cli.state import SessionState
+    # Keep proxy credentials in this child process only, never in sessions.json.
+    files=ContentsClient(SessionState(name="web",url=proxy.url,token=proxy.token,endpoint=""))
+    if action=="upload" and len(params)==2 and params[0]=="transfer.bin" and re.fullmatch(
+            r"sg-[0-9a-f]{16}-in-\d+\.bin",params[1]):
+        files.upload(*params)
+    elif action=="download" and len(params)==2 and params[1]=="transfer.bin" and re.fullmatch(
+            r"sg-[0-9a-f]{16}-out-\d+\.bin",params[0]):
+        files.download(*params)
+    else:raise Unavailable("invalid")
+
+
+ERRORS={"expired":"网页会话已断开或账号已变化，请重新扫描",
+        "changed":"实际 GPU 或内存规格已改变，请重新选择网页环境",
+        "proxy":"无法访问该网页环境，请确认已连接",
+        "kernel":"请在 Colab 网页连接一个独立的 Python 3 GPU 环境，等待初始化完成",
+        "busy":"网页内核仍在运行，请等它空闲后再试",
+        "worker":"网页环境执行失败，请检查 Colab 运行状态"}
+
+
+def main():
+    logging.disable(logging.CRITICAL)
+    os.environ.setdefault("COLAB_CLI_REQUEST_TIMEOUT","12")
+    with open(os.devnull,"w") as quiet,contextlib.redirect_stdout(quiet),contextlib.redirect_stderr(quiet):
+        try:
+            from colab_cli.common import state
+            result=dispatch(state,sys.argv[1:])
+        except Unavailable as exc:
+            result=dict(connected=False,reason=str(exc))
+        except (Exception,SystemExit):
+            result=dict(connected=False,reason="connection")
+    if result is not None:
+        print(json.dumps(result))
+        if not result["connected"]:sys.exit(1)
+
+
+if __name__=="__main__":main()

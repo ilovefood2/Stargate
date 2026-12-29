@@ -1,5 +1,6 @@
 """Split transfers below Jupyter's per-request limit. Never put user data into notebook code."""
 from pathlib import Path
+import asyncio
 import hashlib
 import re
 import secrets
@@ -12,6 +13,27 @@ async def transfer(call,cfg,stage,fail):
     # Keep weights outside this per-job namespace. Even after an interrupted
     # transfer a later job cannot read a previous upload or result.
     prefix="sg-"+secrets.token_hex(8)
+    try:
+        await _transfer(call,cfg,stage,fail,prefix)
+    except BaseException:
+        if cfg.get("web"):
+            # Never stop or interrupt a notebook we did not create. If its
+            # kernel is idle, remove only this job's random transfer namespace.
+            clean=f"""import pathlib,shutil
+for root in set(p.resolve() for p in map(pathlib.Path,['.','/content','/'])):
+    for pattern in ['{prefix}-in-*.bin','{prefix}-out-*.bin']:
+        for part in root.glob(pattern):part.unlink(missing_ok=True)
+    work=root/'{prefix}-work'
+    if work.is_dir() and not work.is_symlink():shutil.rmtree(work)
+print('SG_CLEANED')
+"""
+            try:
+                await asyncio.wait_for(call("exec","--timeout","120",code=f"exec({clean!r}, {{}})\n"),18)
+            except Exception:pass
+        raise
+
+
+async def _transfer(call,cfg,stage,fail,prefix):
     packet=Path("input.zip")
     length=packet.stat().st_size
     if not 0<length<=LIMIT:raise fail("Colab 传输包超出 16 GiB")
@@ -47,7 +69,7 @@ pack.unlink()
 cache=pathlib.Path({cache!r})
 if {bool(cfg['cache'])} and not cache.parents[1].is_dir(): raise RuntimeError('Drive is unavailable')
 env=dict(os.environ,SG_MODEL_DIR=str(cache))
-subprocess.run([sys.executable,'-Iu','worker.py'],cwd=work,env=env,check=True)
+subprocess.run([sys.executable,'-Iu','worker.py'],cwd=work,env=env,check=True,timeout={cfg["minutes"]*60 if cfg.get("web") else None})
 with (work/'result.zip').open('rb') as src:
     md=hashlib.sha256()
     n=0
@@ -86,4 +108,4 @@ for i in range({total}):
 print('SG_CLEANED')
 """
         out=await call("exec","--timeout","120",code=f"exec({cleanup!r}, {{}})\n")
-        if "SG_CLEANED" not in out:raise fail("未确认远端任务文件已清理，将请求释放 Colab 环境")
+        if "SG_CLEANED" not in out:raise fail("未确认远端任务文件已清理，请检查 Colab 环境")

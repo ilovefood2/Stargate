@@ -13,6 +13,9 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
     async api(url,opts){
       const body=JSON.parse(opts?.body||"{}");
       calls.push({url,body});
+      if(url==="/api/cloud/web")return {connected:true,runtimes:[
+        {ref:"a".repeat(64),gpu:"L4",shape:"STANDARD",compatible:true},
+        {ref:"b".repeat(64),gpu:"A100",shape:"STANDARD",compatible:false}]};
       if(url==="/api/cloud/release"){retained=null;return {ok:true}}
       if(url==="/api/cloud")return {colab_runtime:retained,installed:{colab:true,runpod:true,modal:true,deepinfra:true,deepinfra_ssh:true},ssh:{key:true,rates:{H200:27.92,B200:39.12,B300:47.12}},tools:"/path with spaces",
         colab_high_ram:["A100","T4"],gpus:{colab:["A100","H100","G4","L4","T4"],runpod:["H100","H200","A100"],modal:["H100","H200","A100"]}};
@@ -145,6 +148,30 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.deepEqual(calls.at(-1),{url:"/api/cloud/release",body:{name:"sg123456abcdef"}});
   assert.match($("colabReleaseInfo").textContent,/Release confirmed/);
   assert.equal($("colabIndicator").hidden,true);
+  change("computeProvider","colab");
+  $("computeWeb").click();await tick();
+  assert.equal(calls.at(-1).url,"/api/cloud/web");
+  assert.equal($("computeApply").disabled,true);
+  assert.equal($("webTargets").options[2].disabled,true);
+  change("webTargets","a".repeat(64));
+  assert.equal($("computeGPU").value,"L4");
+  assert.equal($("computeGPU").disabled,true);
+  assert.equal($("computeApply").disabled,false);
+  assert.equal($("managedKeep").hidden,true);
+  $("computeApply").click();
+  const webPlan=w.compute.submit(data);await tick();
+  assert.equal(calls.at(-1).body.cloud.gpu,"L4");
+  assert.equal(calls.at(-1).body.cloud.web,"a".repeat(64));
+  assert.equal(calls.at(-1).body.cloud.keep,true);
+  assert.match($("reviewGPU").textContent,/Web aaaaaaaaaa/);
+  assert.match($("computeReview").textContent,/Manage sessions/);
+  assert.doesNotMatch($("computeReview").textContent,/GPU release request/);
+  $("reviewCancel").click();await assert.rejects(webPlan,/cancelled/);
+  $("computeButton").click();await tick();await tick();
+  assert.equal($("computeWeb").checked,true);
+  assert.equal($("computeGPU").value,"L4");
+  $("computeWeb").click();
+  assert.equal($("computeGPU").disabled,false);
   change("computeProvider","deepinfra");
   assert.equal($("computeGPU").parentElement.hidden,true);
   assert.equal($("colabRAM").hidden,true);

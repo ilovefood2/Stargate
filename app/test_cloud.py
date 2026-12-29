@@ -153,6 +153,67 @@ class CloudTests(unittest.TestCase):
             query.assert_called_with("release",item["name"],item["identity"])
             self.assertIsNone(colab_lease.read())
 
+    def test_web_options_and_inventory(self):
+        import colab_web
+        from types import SimpleNamespace as NS
+        entry=lambda ep,gpu,shape:NS(endpoint=ep,accelerator=NS(value=gpu),machine_shape=NS(name=shape),
+            runtime_proxy_info=NS(url="https://example.invalid",token="private"))
+        pool=[entry("local","A100","HIGH_RAM"),entry("browser","L4","STANDARD"),
+              entry("unusable","T4","STANDARD"),entry("cpu","NONE","STANDARD")]
+        state=NS(client=NS(list_assignments=lambda:pool),store=NS(list=lambda:{"test":pool[0]}))
+        result=colab_web.dispatch(state,["list"])
+        self.assertNotIn("private",str(result))
+        self.assertNotIn("example.invalid",str(result))
+        self.assertEqual([(x["gpu"],x["compatible"]) for x in result["runtimes"]],[("L4",True),("T4",False)])
+        ref=colab_account.identity("browser")
+        self.assertEqual(colab_web.target(state,ref,"L4")[0]["ref"],ref)
+        with self.assertRaises(colab_web.Unavailable):colab_web.target(state,ref,"G4")
+        with self.assertRaises(colab_web.Unavailable):colab_web.target(state,colab_account.identity("local"),"A100")
+        with self.assertRaises(colab_web.Unavailable):colab_web.target(state,colab_account.identity("unusable"),"T4")
+        for cfg in [dict(provider="colab",web=ref,gpu="L4"),dict(provider="colab",keep=True,web=ref,gpu="auto"),
+                    dict(provider="colab",keep=True,web="../test",gpu="G4"),
+                    dict(provider="colab",keep=True,web=ref,gpu="L4",reuse="sg"+"0"*12),
+                    dict(provider="modal",web=ref,gpu="H100")]:
+            with self.assertRaises(ValueError):cloud.options(cfg,"t2v")
+
+    def test_web_kernel_binding_keeps_browser_alive(self):
+        import colab_web,sys,io
+        from types import SimpleNamespace as NS
+        from unittest.mock import Mock
+        p=NS(url="https://runtime.invalid",token="private")
+        item=NS(endpoint="browser",accelerator=NS(value="L4"),machine_shape=NS(name="STANDARD"),runtime_proxy_info=p)
+        inventory=Mock(return_value=[item])
+        state=NS(client=NS(list_assignments=inventory),store=NS(list=lambda:{}))
+        args=[colab_account.identity("browser"),"L4"]
+        manager=Mock()
+        kernel=dict(id="existing",name="python3",execution_state="busy")
+        manager.return_value.list_kernels.return_value=[kernel]
+        run=Mock()
+        run.return_value.execute_code.return_value=[]
+        files=Mock()
+        with patch.dict(sys.modules,{"jupyter_kernel_client.manager":NS(KernelHttpManager=manager),
+                        "colab_cli.runtime":NS(ColabRuntime=run),"colab_cli.contents":NS(ContentsClient=files),
+                        "colab_cli.state":NS(SessionState=NS)}),patch.object(sys,"stdin",io.StringIO("pass")):
+            with self.assertRaisesRegex(colab_web.Unavailable,"busy"):
+                colab_web.dispatch(state,["probe",*args])
+            kernel["execution_state"]="idle"
+            self.assertTrue(colab_web.dispatch(state,["probe",*args])["connected"])
+            run.assert_not_called()
+            colab_web.dispatch(state,["exec",*args,"--timeout","120"])
+            run.assert_called_once_with(p.url,p.token,kernel_id="existing")
+            run.return_value.stop.assert_called_once_with(shutdown_kernel=False)
+            for bad in ("../unexpected","sg-work","source.mp4"):
+                with self.assertRaises(colab_web.Unavailable):
+                    colab_web.dispatch(state,["upload",*args,"transfer.bin",bad])
+            files.return_value.upload.assert_not_called()
+            name="sg-"+16*"f"+"-in-0.bin"
+            colab_web.dispatch(state,["upload",*args,"transfer.bin",name])
+            files.return_value.upload.assert_called_once_with("transfer.bin",name)
+            inventory.return_value=[]
+            with self.assertRaisesRegex(colab_web.Unavailable,"expired"):
+                colab_web.dispatch(state,["upload",*args,"transfer.bin",name])
+            self.assertEqual(files.return_value.upload.call_count,1)
+
     def test_runtime_option_scoped_to_workbench(self):
         self.assertFalse(cloud.options({"provider":"colab"},"t2v")["keep"])
         for invalid in [dict(provider="colab",keep=1),dict(provider="colab",keep=True,reuse="mine"),
@@ -391,6 +452,32 @@ class ColabTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bridge.REPORT["allocation_http"],503)
         self.assertEqual([a for a,_ in self.calls].count("new"),1)
         self.assertNotIn("upload",[a for a,_ in self.calls])
+
+    async def test_web_binds_only_reviewed_runtime_never_creates_or_releases(self):
+        cfg=dict(self.cfg,profile="workbench",web="a"*64,keep=True,gpu="L4")
+        target=dict(ref=cfg["web"],gpu="L4",shape="STANDARD")
+        original=bridge.command
+        calls=[]
+        async def fake(*args,**kw):
+            if args[-1]=="usage":return await original(*args,**kw)
+            self.assertTrue(str(args[2]).endswith("colab_web.py"))
+            self.assertEqual(args[4:6],(cfg["web"],"L4"))
+            calls.append(args[3])
+            if args[3]=="probe":return 0,json.dumps(dict(runtime=target))
+            if args[3]=="exec":return 0,"SG_GPU NVIDIA L4"
+            raise AssertionError("Unexpected remote operation")
+        with patch.object(bridge,"command",side_effect=fake),patch("colab_transfer.transfer") as transfer:
+            await bridge.colab(cfg)
+            self.assertEqual(bridge.REPORT["allocation"],"web_attached")
+            self.assertIsNone(bridge.REPORT["released"])
+            self.assertFalse(colab_lease.read())
+            transfer.side_effect=asyncio.CancelledError()
+            with self.assertRaises(asyncio.CancelledError):await bridge.colab(cfg)
+            target["ref"]="f"*64
+            with self.assertRaisesRegex(bridge.Failure,"网页环境"):await bridge.colab(cfg)
+            self.assertEqual(transfer.await_count,2)
+            self.assertEqual(calls,["probe","exec","probe","exec","probe"])
+            self.assertIsNone(colab_lease.read())
 
     async def test_scoped_session(self):
         await bridge.colab(self.cfg)

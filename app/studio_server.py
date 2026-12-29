@@ -534,11 +534,14 @@ class Handler(BaseHTTPRequestHandler):
             if key=="duration":
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 return duration.plan(json.loads(self.rfile.read(size)),j.media)
-            if key in ("cloud/prepare","cloud/confirm","cloud/discard","cloud/usage","cloud/deepinfra","cloud/switch","cloud/ssh-probe","cloud/release"):
+            if key in ("cloud/prepare","cloud/confirm","cloud/discard","cloud/usage","cloud/deepinfra","cloud/switch","cloud/ssh-probe","cloud/release","cloud/web"):
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 body=json.loads(self.rfile.read(size))
                 require(isinstance(body,dict),"云端请求无效")
                 if key=="cloud/usage":return cloud.check_colab()
+                if key=="cloud/web":
+                    require(not body,"网页会话查询无效")
+                    return cloud.web_query("list")
                 if key=="cloud/release":return release_colab(body)
                 if key=="cloud/ssh-probe":
                     import ssh_node

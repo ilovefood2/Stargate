@@ -15,6 +15,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from cloud_payload import render_packet
 import colab_account
 import colab_lease
+import colab_web
 from cuda_worker import matches_gpu
 
 CLI = Path(sys.executable).with_name("colab")
@@ -204,13 +205,68 @@ async def allocate(action):
         raise
 
 
+async def check_gpu(call,cfg):
+    gpu=cfg["gpu"]
+    check = await call("exec","--timeout","120",code=
+        "import subprocess,os\nprint('SG_GPU',subprocess.check_output(['nvidia-smi','--query-gpu=name','--format=csv,noheader','-i','0'],text=True).strip())\n"
+        "print('SG_DRIVE_READY' if os.path.isdir('/content/drive/MyDrive') else 'SG_NO_DRIVE')\n"
+        "try:\n"
+        "    vram=int(subprocess.check_output(['nvidia-smi','--query-gpu=memory.total','--format=csv,noheader,nounits','-i','0']))\n"
+        "    print('SG_MEMORY',vram,os.sysconf('SC_PHYS_PAGES')*os.sysconf('SC_PAGE_SIZE')//1048576)\n"
+        "except (OSError,ValueError,subprocess.CalledProcessError):pass\n")
+    device=re.search(r"SG_GPU ([^\r\n]+)",check)
+    if not device or not matches_gpu(gpu,device[1]):
+        raise Failure("Colab 显卡型号与请求不符，已停止上传")
+    memory=re.search(r"SG_MEMORY (\d{1,8}) (\d{1,8})\b",check)
+    if memory:
+        vram,ram=map(int,memory.groups())
+        REPORT.update(vram_mib=vram,ram_mib=ram)
+        stage(f"Colab · {gpu} · 显存 {vram/1024:.1f} GiB · 系统内存 {ram/1024:.1f} GiB")
+    if cfg["cache"] and "SG_DRIVE_READY" not in check:
+        if cfg.get("web"):
+            raise Failure("请先在网页挂载 Google Drive，或取消云盘缓存后重试。未上传素材")
+        stage("Colab · 挂载 Google Drive")
+        await call("drivemount",drive=True)
+
+
+async def colab_browser(cfg):
+    # The web path has no allocation or release call, even on cancellation.
+    import colab_transfer
+    ref,gpu=cfg["web"],cfg["gpu"]
+    REPORT.update(allocation="web_check",session="web-"+ref[:10],high_ram_requested=False)
+    await account()
+    stage(f"Colab · 核对网页环境 {ref[:10]} · {gpu} · 不申请新 GPU")
+    async def call(action,*args,**kwargs):
+        rc,out=await command(*colab_web.helper(sys.executable,action,ref,gpu,*args),**kwargs)
+        if rc:
+            if "SG_STAGE failed OutOfMemoryError" in out:
+                raise Failure(f"Colab {gpu} 显存不足，请换用显存更大的 GPU 或降低分辨率")
+            try:reason=json.loads(out.strip().splitlines()[-1]).get("reason")
+            except (IndexError,ValueError,AttributeError):reason=None
+            raise Failure(colab_web.ERRORS.get(reason,"网页环境连接或传输失败，请在 Colab 检查运行时"))
+        return out
+    verification=json.loads(await call("probe"))["runtime"]
+    if (verification["ref"]!=ref or verification["gpu"]!=gpu or
+            not colab_account.valid_shape(gpu,verification["shape"])):
+        raise Failure("网页环境标识或 GPU 已改变，未上传素材")
+    REPORT.update(machine_shape=verification["shape"],high_ram_verified=verification["shape"]=="HIGH_RAM")
+    await check_gpu(call,cfg)
+    REPORT.update(allocation="web_attached",retained=True)
+    stage("Colab · 已连接网页环境 · "+gpu+" · 复用模型缓存")
+    await colab_transfer.transfer(call,cfg,stage,Failure)
+    REPORT["remote_cleanup"]="confirmed"
+
+
 async def colab(cfg):
     REPORT.update(allocation="not_requested",released=None,high_ram_requested=cfg["gpu"] in colab_account.HIGH_RAM,
                   high_ram_verified=False,retained=False,keep_requested=bool(cfg.get("keep")))
     try:
         with colab_lease.exclusive():
             item=colab_lease.match(cfg,starting=True)
-            await colab_locked(cfg,item)
+            if cfg.get("web"):
+                await colab_browser(cfg)
+            else:
+                await colab_locked(cfg,item)
     except ValueError as exc:
         raise Failure(str(exc)) from None
 
@@ -238,6 +294,8 @@ async def colab_locked(cfg,item):
                     if others:
                         REPORT["alternatives"]=others
                         reason+="，或在计算资源中手选 "+" / ".join(others)+"（未自动换卡）"
+                if http and http[1] in ("502","503","504"):
+                    reason+="。也可在 Colab 网页连接后选择「连接网页已有环境」"
                 REPORT["allocation"]=status
                 if status=="rejected":REPORT["released"]=None
                 raise Failure(reason)
@@ -288,24 +346,7 @@ async def colab_locked(cfg,item):
                 item=dict(name=name,identity=current["identity"],gpu=gpu,cache=cfg["cache"])
             if keep and not item:raise Failure("无法保存 Colab 会话标识，未上传素材")
         if keep:colab_lease.save(item,"busy")
-        check = await call("exec","--timeout","120",code=
-            "import subprocess,os\nprint('SG_GPU',subprocess.check_output(['nvidia-smi','--query-gpu=name','--format=csv,noheader','-i','0'],text=True).strip())\n"
-            "print('SG_DRIVE_READY' if os.path.isdir('/content/drive/MyDrive') else 'SG_NO_DRIVE')\n"
-            "try:\n"
-            "    vram=int(subprocess.check_output(['nvidia-smi','--query-gpu=memory.total','--format=csv,noheader,nounits','-i','0']))\n"
-            "    print('SG_MEMORY',vram,os.sysconf('SC_PHYS_PAGES')*os.sysconf('SC_PAGE_SIZE')//1048576)\n"
-            "except (OSError,ValueError,subprocess.CalledProcessError):pass\n")
-        device=re.search(r"SG_GPU ([^\r\n]+)",check)
-        if not device or not matches_gpu(gpu,device[1]):
-            raise Failure("Colab 显卡型号与请求不符，已停止上传")
-        memory=re.search(r"SG_MEMORY (\d{1,8}) (\d{1,8})\b",check)
-        if memory:
-            vram,ram=map(int,memory.groups())
-            REPORT.update(vram_mib=vram,ram_mib=ram)
-            stage(f"Colab · {gpu} · 显存 {vram/1024:.1f} GiB · 系统内存 {ram/1024:.1f} GiB")
-        if cfg["cache"] and "SG_DRIVE_READY" not in check:
-            stage("Colab · 挂载 Google Drive")
-            await call("drivemount",drive=True)
+        await check_gpu(call,cfg)
         if cfg.get("profile")=="workbench":
             import colab_transfer
             await colab_transfer.transfer(call,cfg,stage,Failure)
@@ -455,6 +496,10 @@ async def dispatch(cfg):
             REPORT["node_rate_usd_h"]=cfg["rate"]
             if REPORT.get("remote_cleanup")!="confirmed":stage("远端任务清理未确认，请检查节点")
             stage("DeepInfra SSH · 节点仍在租用，费用按整机租期计算")
+        elif provider=="colab" and cfg.get("web"):
+            if REPORT.get("allocation")=="web_attached" and not REPORT.get("remote_cleanup"):
+                stage("Colab · 任务或文件清理未确认，请在网页检查并终止本次运行时")
+            stage("Colab · 网页环境由你管理，可能继续计费，请在网页释放")
         elif provider=="colab" and REPORT.get("retained"):
             stage("Colab · 已保留 "+REPORT["session"]+" · 空闲可能继续计费，请在计算资源中手动释放")
         elif provider=="colab" and REPORT.get("allocation")=="checking":

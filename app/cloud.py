@@ -15,6 +15,7 @@ import zipfile
 import pipeline as g
 import ssh_node
 import colab_account
+import colab_web
 import colab_lease
 from pipeline import require
 
@@ -40,6 +41,19 @@ def colab_query(*action):
     except (OSError,subprocess.TimeoutExpired):
         raise ValueError("无法验证 Colab 连接，请检查网络及登录状态。") from None
     return colab_account.parse(out.returncode,out.stdout)
+
+
+def web_query(*action):
+    require(not colab_lease.read(),"请先释放 Stargate 保留的环境，再连接网页环境")
+    try:
+        out=subprocess.run(colab_web.helper(BIN/"python",*action),stdin=subprocess.DEVNULL,env=g.CLEAN,
+                           capture_output=True,text=True,timeout=38)
+        result=json.loads(out.stdout)
+    except (OSError,subprocess.TimeoutExpired,ValueError):
+        raise ValueError("访问 Colab 网页环境失败，请检查登录和网络") from None
+    require(not out.returncode and result.get("connected") is True,
+            colab_web.ERRORS.get(result.get("reason"),"请登录与网页相同的 Colab 账号并确认连接"))
+    return result
 
 
 def balance():
@@ -76,7 +90,7 @@ def release_colab(name):
 
 
 def options(raw, mode):
-    require(type(raw) is dict and set(raw) <= {"provider","gpu","profile","cache","minutes","rate","high_ram","keep","reuse"},
+    require(type(raw) is dict and set(raw) <= {"provider","gpu","profile","cache","minutes","rate","high_ram","keep","reuse","web"},
             "云端配置无效")
     provider = raw.get("provider")
     require(provider in PROVIDERS, "请选择云平台")
@@ -103,11 +117,15 @@ def options(raw, mode):
         keep=raw.get("keep",False)
         require(type(keep) is bool and (not keep or profile=="workbench"),"保留环境仅适用于 Colab 工作台")
         cfg["keep"]=keep
+        if "web" in raw:
+            require(keep and "reuse" not in raw and gpu!="auto" and isinstance(raw["web"],str)
+                    and re.fullmatch(r"[0-9a-f]{64}",raw["web"]),"请重新选择 Colab 网页环境")
+            cfg["web"]=raw["web"]
         if "reuse" in raw:
             require(keep and type(raw["reuse"]) is str and re.fullmatch(r"sg[0-9a-f]{12}",raw["reuse"]),
                     "Colab 会话标识无效")
             cfg["reuse"]=raw["reuse"]
-    else:require(not {"high_ram","keep","reuse"}.intersection(raw),"该平台不支持 Colab 内存或环境设置")
+    else:require(not {"high_ram","keep","reuse","web"}.intersection(raw),"该平台不支持 Colab 内存或环境设置")
     return cfg
 
 
@@ -196,7 +214,12 @@ def prepare(body, media):
         config=spec["cloud"]
         item=colab_lease.match(config)
         account=balance()
-        if item:
+        if config.get("web"):
+            require(account.get("connected"),"请登录与网页相同的 Colab 账号")
+            target=web_query("probe",config["web"],config["gpu"])["runtime"]
+            require(target["ref"]==config["web"] and target["gpu"]==config["gpu"]
+                    and colab_account.valid_shape(config["gpu"],target["shape"]),"网页环境已变化，请重新选择")
+        elif item:
             # Eligibility concerns new allocations. A retained GPU may itself
             # occupy the account's only slot. Pin the reviewed session instead.
             require(account.get("connected"),"请先登录保留环境所用的 Colab 账号")

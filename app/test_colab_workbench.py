@@ -279,6 +279,24 @@ class Workbench(unittest.TestCase):
                 _,queued=server.waiting.get_nowait()
                 self.assertEqual(queued["cloud"],review["cloud"])
 
+    def test_web_review_pins_actual_gpu_without_new_allocation(self):
+        cloud.balance.return_value=dict(connected=True,eligible=[],assignments=1)
+        ref="a"*64
+        body=request()
+        body["cloud"].update(gpu="L4",web=ref,keep=True)
+        target=dict(ref=ref,gpu="L4",shape="STANDARD")
+        with patch.object(cloud,"web_query",return_value=dict(runtime=target)) as probe:
+            review=cloud.prepare(body,jobs.media)
+            probe.assert_called_once_with("probe",ref,"L4")
+            self.assertEqual(review["cloud"]["web"],ref)
+            self.assertNotIn("reuse",review["cloud"])
+            server.submit(None,ticket=review["ticket"])
+            _,queued=server.waiting.get_nowait()
+            self.assertEqual(queued["cloud"]["web"],ref)
+            target["gpu"]="G4"
+            with self.assertRaisesRegex(ValueError,"网页环境已变化"):
+                cloud.prepare(body,jobs.media)
+
     def test_retained_review_pins_session_despite_full_account(self):
         import colab_lease
         item=dict(name="sg"+"4"*12,identity="a"*64,gpu="A100",cache=False)
