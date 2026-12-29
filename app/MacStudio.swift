@@ -327,6 +327,12 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage){
         guard message.frameInfo.isMainFrame,let x=message.body as? String else{return}
         if web.url == endpoint, endpoint != nil {
+            if x=="colabWeb" {
+                if let url=URL(string:"https://colab.research.google.com/notebooks/pro.ipynb") {
+                    NSWorkspace.shared.open(url)
+                }
+                return
+            }
             if x=="videoDone" {
                 if UserDefaults.standard.string(forKey:"studioNotify")=="on" {
                     if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }

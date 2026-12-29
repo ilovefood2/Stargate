@@ -80,10 +80,10 @@ const videoCloud = (() => {
     }finally{releasing=false}
   }
   const defaultColab=()=>details?.colab_default||"A100";
-  const selectableRAM=gpu=>(details?.colab_high_ram||["A100","T4"]).includes(gpu);
+  const selectableRAM=gpu=>(details?.colab_high_ram||["A100"]).includes(gpu);
   const ramLabel=gpu=>gpu==="auto"?"":selectableRAM(gpu)?" · High-RAM":tr(" · 固定内存"," · Fixed RAM");
-  const cardLabel=gpu=>({G4:"G4 · RTX PRO 6000 Blackwell",L4:"L4 · 24 GB",T4:"T4 · 16 GB"})[gpu]||gpu;
-  const smallCard=gpu=>gpu==="T4"||gpu==="L4";
+  const cardLabel=gpu=>({G4:"G4 · RTX PRO 6000 Blackwell",L4:"L4 · 24 GB"})[gpu]||gpu;
+  const smallCard=gpu=>gpu==="L4";
   const vramWarning=tr("显存较小，换人和高分辨率视频可能超出显存。","Limited VRAM. Swaps and high-resolution videos may run out of memory.");
   let webCards=[],scanId=0;
   const usingWeb=()=>$("computeProvider").value==="colab"&&$("computeWeb").checked;
@@ -102,14 +102,15 @@ const videoCloud = (() => {
       webCards=data.runtimes;
       select.add(new Option(tr("请选择实际分配的显卡","Select the allocated GPU"),""));
       for(const card of webCards){
-        const label=cardLabel(card.gpu)+" · "+card.ref.slice(0,10)+(card.confirm_ram?tr(" · 确认内存"," · Check RAM"):card.compatible?"":tr(" · 未开启 High-RAM"," · High-RAM required"));
+        const label=cardLabel(card.gpu)+" · "+card.ref.slice(0,10)+(card.below_minimum?tr(" · 低于 L4"," · Below L4"):card.confirm_ram?tr(" · 确认内存"," · Check RAM"):card.compatible?"":tr(" · 未开启 High-RAM"," · High-RAM required"));
         const opt=new Option(label,card.ref);
         opt.disabled=!card.compatible;
         select.add(opt);
       }
       if(webCards.some(c=>c.ref===prior&&c.compatible))select.value=prior;
       else if(!prior&&webCards.length===1&&webCards[0].compatible)select.value=webCards[0].ref;
-      $("webStatus").textContent=webCards.length?
+      $("webStatus").textContent=webCards.length&&webCards.every(c=>c.below_minimum)?
+        tr("Google 当前只分配了低于 L4 的显卡，请在网页更换显卡后刷新。","Colab assigned a GPU below L4. Change the runtime in Colab and refresh."):webCards.length?
         tr("请核对实际卡型，Colab 可能改配其他 GPU。只使用独立、空闲的 Python 3 环境。","Check the actual GPU. Colab may substitute a different card. Use a dedicated idle Python 3 runtime."):
         tr("未发现网页 GPU。请用相同账号在 Colab 连接 GPU，等待就绪后刷新。","No web GPU found. Connect to a GPU in Colab with the same account, wait until ready and refresh.");
     }catch(e){if(seq===scanId)$("webStatus").textContent=e.message}
@@ -150,7 +151,7 @@ const videoCloud = (() => {
       $("colabRAMInfo").textContent=target?.confirm_ram?
         tr("接口将这台 A100 标为 STANDARD。若网页已勾选 High-RAM，点击应用时确认即可使用原环境。","The API reports STANDARD. If High-RAM is checked in Colab, confirm it when applying to use this A100."):
         web&&!target?"":!card?
-        tr("确认单将显示具体显卡及内存规格，提交后不自动换卡。","Review the resolved GPU and memory before submitting. No automatic substitutions."):
+        tr("确认单将显示首选显卡、内存规格及允许的备用显卡。","Review the GPU, memory and permitted fallback order before submitting."):
         selectableRAM(card)?
         tr("上传前核实 High-RAM。规格不符将停止任务。","Verify High-RAM before uploading. Stop if unavailable."):
         tr("该显卡仅提供固定系统内存，Colab 无法单独开启 High-RAM。","Colab provides fixed system RAM for this GPU. There is no High-RAM switch.");
@@ -236,9 +237,12 @@ const videoCloud = (() => {
     $("colabRAM").hidden=!colab;
     $("webPicker").hidden=!colab;
     $("computeWeb").disabled=!!runtime;
+    $("webOpen").disabled=!!runtime;
     const web=usingWeb();
     $("webPanel").hidden=!web;
     $("managedKeep").hidden=web;
+    $("fallbackBox").hidden=web||!!runtime;
+    $("computeFallback").checked=selected.fallback??true;
     $("computeGPU").disabled=false;
     $("computeCache").disabled=colab&&!!runtime;
     $("computeKeep").disabled=!!runtime;
@@ -307,12 +311,14 @@ const videoCloud = (() => {
       '<label>'+tr("计算平台","Compute provider")+'<select class="select" id="computeProvider"><option value="local">'+tr("本地 Mac","Local Mac")+'</option><option value="colab">Google Colab</option><option value="runpod">RunPod</option><option value="modal">Modal</option><option value="deepinfra_ssh">DeepInfra · SSH GPU</option><option value="deepinfra">DeepInfra · API</option></select></label>'+
       '<p id="computeLocal">'+tr("使用当前工作台的模型和参数。每次启动默认在 Mac 生成。","Use the models and settings on this Mac. Each launch starts in local mode.")+'</p>'+
       '<div id="cloudControls"><section id="sshPanel" hidden></section>'+
-      '<section id="webPicker" hidden><label class="sgComputeCheck"><input type="checkbox" id="computeWeb">'+tr("连接网页已有环境","Use an existing Colab web runtime")+'</label>'+
+      '<section id="webPicker" hidden><div class="sgComputeRow"><label class="sgComputeCheck"><input type="checkbox" id="computeWeb">'+tr("连接网页已有环境","Use an existing Colab web runtime")+'</label>'+button("webOpen","打开 Colab","Open Colab")+'</div>'+
       '<div id="webPanel" class="sgComputeBox" hidden><div class="sgComputeRow"><label>'+tr("网页实际分配","Web runtime")+'<select class="select" id="webTargets"></select></label>'+button("webRefresh","刷新","Refresh")+'</div><output id="webStatus" role="status"></output></div></section>'+
       '<div class="sgComputeRow"><label>GPU<select class="select" id="computeGPU"></select></label>'+
       '<label>'+tr("视频画质","Resolution")+'<select class="select" id="computeResolution"><option>480P</option><option selected>720P</option><option>1080P</option></select></label>'+
       '<label>'+tr("云端模型","Cloud model")+'<select class="select" id="computeProfile"><option value="auto">'+tr("自动匹配","Auto")+'</option><option value="pi4">pi-H3 1.5</option><option value="fl4">FL2VA Turbo</option><option value="ref4">Ref2VA Turbo</option></select></label></div>'+
       '<div id="colabRAM" hidden><label id="colabHighRAM" class="sgComputeCheck"><input type="checkbox" checked disabled>High-RAM · '+tr("已开启","Enabled")+'</label><p id="colabRAMInfo"></p><p id="colabGPUHint" hidden></p>'+
+      '<div id="fallbackBox"><label class="sgComputeCheck"><input type="checkbox" id="computeFallback">'+tr("申请失败时尝试备用显卡 · 最低 L4","Try backup GPUs if unavailable · L4 minimum")+'</label>'+
+      '<p>'+tr("只尝试确认单中的卡，每种一次。显存和 CU 费率随卡型变化。","Only reviewed cards, once each. VRAM and CU rates vary by GPU.")+'</p></div>'+
       '<div id="managedKeep"><label class="sgComputeCheck"><input type="checkbox" id="computeKeep">'+tr("任务完成后保留环境","Keep runtime after each job")+'</label>'+
       '<p>'+tr("下一次复用同一台 GPU 和已下载的模型，无需挂载云盘。空闲或退出应用后仍可能消耗 CU，请手动释放。失败、取消或超时会请求释放。","Reuse this GPU and downloaded weights without Drive. Idle time may cost CU even after quitting. Release manually. Failed, cancelled or timed-out runs request release.")+'</p></div></div>'+
       '<p id="computeEligibility" role="status" hidden></p><p id="computeWorkflow"></p>'+
@@ -332,6 +338,13 @@ const videoCloud = (() => {
     $("computeWeb").checked=!!selected.web;
     $("computeWeb").onchange=()=>controls(false);
     $("webRefresh").onclick=scanWeb;
+    $("webOpen").hidden=!window.webkit?.messageHandlers?.folders;
+    $("webOpen").onclick=()=>{
+      if(runtime)return;
+      $("computeWeb").checked=true;
+      controls(false);
+      window.webkit.messageHandlers.folders.postMessage("colabWeb");
+    };
     $("webTargets").onchange=()=>colabGpus(defaultColab());
     $("computeMinutes").value=selected.minutes;
     $("computeRate").value=selected.rate||"";
@@ -364,6 +377,7 @@ const videoCloud = (() => {
         selected.high_ram=selected.gpu==="auto"||selectableRAM(selected.gpu);
         selected.keep=!!web||$("computeKeep").checked;
         if(web)selected.web=web.ref;
+        else if(!runtime)selected.fallback=$("computeFallback").checked;
         if(web?.confirm_ram)selected.web_ram_confirmed=true;
       }
       draw();
@@ -376,6 +390,9 @@ const videoCloud = (() => {
     controls(false);
     dialog.showModal();
   };
+  window.addEventListener("focus",()=>{
+    if(dialog.open&&usingWeb()&&!runtime&&!$("webRefresh").disabled)scanWeb();
+  });
   function approve(plan,params){
     const c=plan.cloud;
     review.innerHTML='<header><h2 id="reviewTitle">'+tr("确认云端生成","Review cloud render")+'</h2>'+button("reviewCancel","取消","Cancel")+'</header>'+
@@ -419,6 +436,11 @@ const videoCloud = (() => {
     }).join("\n");
     $("reviewPrice").textContent=tr("超时 ","Timeout ")+c.minutes+" min · "+(c.rate?
       tr("按此时长估算 ","Estimated at this duration ")+(c.rate*c.minutes/60).toFixed(2)+(c.provider==="colab"?" CU":" USD"):tr("按平台实际用量计费","Provider usage charges apply"));
+    if(c.backups?.length){
+      $("reviewPrice").textContent+=tr("。接受以下分配顺序（最低 L4，费率以实际显卡为准）"," · Approved order (minimum L4, actual GPU rates apply) ")+[c.gpu,...c.backups].join(" → ");
+      $("reviewApprove").textContent=tr("同意按此顺序申请并上传","Accept this order and upload");
+      if(c.backups.includes("L4"))$("reviewPrice").textContent+=" · "+vramWarning;
+    }
     if(plan.sshTarget&&c.rate)$("reviewPrice").textContent+=tr(" · 按整机 $"," · Node $")+c.rate.toFixed(2)+"/h";
     $("reviewCache").textContent=c.web&&c.cache?tr("使用网页已挂载的 Google Drive。","Use Google Drive already mounted in the browser."):c.cache?cacheText(c.provider):c.keep?
       tr("复用环境内已校验的权重，仅下载缺失或损坏的模型。","Reuse verified weights on this runtime. Download only missing or damaged weights."):
@@ -448,6 +470,19 @@ const videoCloud = (() => {
     if(reviewing)throw Error(tr("请先完成当前确认","Finish the open review first"));
     reviewing=true;
     try{
+      if(selected.provider==="colab"&&!selected.web&&!runtime){
+        // Do not claim another notebook or pay for a second session by accident.
+        // Bind only after explicit user selection and the regular job review.
+        const live=await post("web",{}).catch(()=>null);
+        const cards=live?.runtimes?.filter(c=>c.compatible)||[];
+        if(cards.length&&window.confirm(tr("已发现网页 GPU ","Found active web GPU ")+cards.map(c=>c.gpu).join(" / ")+
+          tr("。要先选择已有环境，避免重复申请吗？取消则继续查看新建申请确认单。"," · Choose an existing runtime? Cancel to review a new allocation."))){
+          await entry.onclick();
+          $("computeWeb").checked=true;
+          controls(false);
+          throw Error(tr("选择网页环境并应用后，请重新点击生成。未申请 GPU。","Apply the web runtime and submit again. No GPU was requested."));
+        }
+      }
       const plan=await post("prepare",{...body,cloud:selected});
       if(!await approve(plan,body.params)){
         await post("discard",{ticket:plan.ticket});

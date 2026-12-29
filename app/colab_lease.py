@@ -31,7 +31,7 @@ def valid(item):
     return (type(item) is dict and set(item)=={"name","identity","gpu","cache","state"}
             and type(item["name"]) is str and re.fullmatch(r"sg[0-9a-f]{12}",item["name"])
             and type(item["identity"]) is str and re.fullmatch(r"[0-9a-f]{64}",item["identity"])
-            and item["gpu"] in colab_account.SUPPORTED and type(item["cache"]) is bool
+            and item["gpu"] in colab_account.KNOWN and type(item["cache"]) is bool
             and item["state"] in ("busy","ready","check"))
 
 
@@ -79,6 +79,9 @@ def match(cfg,*,starting=False):
     if item:
         if item["state"]=="check" or (starting and item["state"]=="busy"):
             raise ValueError("上次 Colab 任务未正常结束，请在计算资源中核对并手动释放")
-        if not cfg.get("keep") or cfg["gpu"] not in ("auto",item["gpu"]) or cfg["cache"]!=item["cache"]:
+        if item["gpu"] not in colab_account.SUPPORTED:
+            raise ValueError("保留的显卡低于 L4，请先手动释放")
+        approved=cfg["gpu"]=="auto" or item["gpu"]==cfg["gpu"] or item["gpu"] in cfg.get("backups",[])
+        if not cfg.get("keep") or not approved or cfg["cache"]!=item["cache"]:
             raise ValueError("已有 Colab 环境，请沿用保留选项、显卡和云盘设置，或先手动释放")
     return item

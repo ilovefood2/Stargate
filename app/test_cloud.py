@@ -75,9 +75,9 @@ class CloudTests(unittest.TestCase):
         self.assertFalse(cloud.PENDING)
         self.assertEqual(colab_account.choose("auto",dict(connected=True,eligible=["H100","A100"])),"A100")
         self.assertEqual(colab_account.choose("auto",dict(connected=True,eligible=["H100"])),"H100")
-        for gpu in ["G4","L4","T4"]:
+        for gpu in ["G4","L4"]:
             self.assertEqual(colab_account.choose("auto",dict(connected=True,eligible=[gpu])),gpu)
-        for gpus in (None,[],["V5E1"]):
+        for gpus in (None,[],["V5E1"],["T4"]):
             with self.assertRaises(ValueError):colab_account.choose("auto",dict(connected=True,eligible=gpus))
 
     def test_gpu_options_follow_client_and_account(self):
@@ -87,17 +87,18 @@ class CloudTests(unittest.TestCase):
                     eligibleGpus=["T4","L4","A100","G4","H100","V5E1","other"],ineligibleGpus=["H100"])
         with patch.dict(sys.modules,{"colab_cli.client":NS(TUN_ENDPOINT="/tun/m")}):
             info=colab_account.query(NS(colab_domain="https://example.invalid",_issue_request=lambda *a,**kw:result))
-        self.assertEqual(info["eligible"],["A100","G4","L4","T4"])
+        self.assertEqual(info["eligible"],["A100","G4","L4"])
         self.assertEqual(colab_account.choose("auto",info),"A100")
         with self.assertRaisesRegex(ValueError,"H100"):colab_account.choose("H100",info)
         for gpu in colab_account.SUPPORTED:
             cfg=cloud.options({"provider":"colab","gpu":gpu},"viggle")
-            self.assertEqual(cfg["high_ram"],gpu in ("A100","T4"))
+            self.assertEqual(cfg["high_ram"],gpu=="A100")
             self.assertEqual(cloud.options(cfg,"viggle"),cfg)
             self.assertFalse(colab_account.valid_shape(gpu,None))
             self.assertFalse(colab_account.valid_shape(gpu,"UNKNOWN"))
         self.assertFalse(colab_account.valid_shape("T4","STANDARD"))
-        with self.assertRaises(ValueError):cloud.options(dict(provider="colab",gpu="T4",high_ram=False),"viggle")
+        for req in [dict(gpu="T4"),dict(gpu="T4",high_ram=True),dict(gpu="A100",fallback=True,backups=["T4"])]:
+            with self.assertRaises(ValueError):cloud.options(dict(provider="colab",**req),"viggle")
 
     def test_shape_comes_from_the_correct_server_assignment(self):
         from types import SimpleNamespace as NS
@@ -341,8 +342,13 @@ class ColabTests(unittest.IsolatedAsyncioTestCase):
         async def fake(cli,action,*args,**kw):
             if action=="-IB":
                 action=args[1]
+                if action=="new":
+                    args=("-s",args[2],"--gpu",args[3])+(("--high-mem",) if args[3]=="A100" else ())
                 if action in ("shape","release"):args=("-s",*args[2:])
             self.calls.append((action,args))
+            if action=="new":
+                if action==self.fail:return 0,json.dumps(self.error)
+                return 0,json.dumps(dict(status="created",identity=self.identity))
             if action==self.fail:
                 return 1,self.error
             if action=="usage":
@@ -428,25 +434,25 @@ class ColabTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum("等待分配" in c.args[0] for c in bridge.stage.call_args_list),4)
 
     async def test_all_colab_cards_allocate_and_reuse(self):
-        for gpu,device in [("G4","RTX PRO 6000 Blackwell Server Edition"),("L4","L4"),("T4","Tesla T4"),("H100","H100 80GB HBM3")]:
+        for gpu,device in [("G4","RTX PRO 6000 Blackwell Server Edition"),("L4","L4"),("H100","H100 80GB HBM3")]:
             with self.subTest(gpu=gpu),patch("colab_transfer.transfer") as transfer:
                 self.calls.clear()
                 self.assigned=gpu
                 self.eligible=[gpu]
                 self.gpu=device+"\nSG_MEMORY 24576 51200"
-                self.shape="HIGH_RAM" if gpu=="T4" else "STANDARD"
+                self.shape="STANDARD"
                 cfg=dict(self.cfg,gpu=gpu,profile="workbench",keep=True)
                 await bridge.colab(cfg)
                 held=colab_lease.read()
                 self.assertEqual(held["gpu"],gpu)
-                self.assertEqual(bridge.REPORT["high_ram_requested"],gpu=="T4")
-                self.assertEqual(bridge.REPORT["high_ram_verified"],gpu=="T4")
+                self.assertFalse(bridge.REPORT["high_ram_requested"])
+                self.assertFalse(bridge.REPORT["high_ram_verified"])
                 self.assertEqual(bridge.REPORT["vram_mib"],24576)
                 self.assertEqual(bridge.REPORT["ram_mib"],51200)
                 await bridge.colab(dict(cfg,reuse=held["name"]))
                 self.assertEqual(transfer.await_count,2)
                 flags=[args[2:] for action,args in self.calls if action=="new"]
-                self.assertEqual(flags,[("--gpu",gpu,"--high-mem") if gpu=="T4" else ("--gpu",gpu)])
+                self.assertEqual(flags,[("--gpu",gpu)])
                 colab_lease.clear(held)
 
     async def test_g4_rejects_wrong_device_before_upload(self):
@@ -462,13 +468,49 @@ class ColabTests(unittest.IsolatedAsyncioTestCase):
     async def test_503_only_suggests_eligible_cards_never_substitutes(self):
         self.fail="new"
         self.eligible=["G4","T4","A100","L4"]
-        self.error="[colab] Backend returned HTTP 503 while allocating A100. private details"
-        with self.assertRaisesRegex(bridge.Failure,"HTTP 503.*G4 / L4 / T4") as captured:
+        self.error=dict(status="unavailable",http=503,phase="allocate",private="private details")
+        with self.assertRaisesRegex(bridge.Failure,"HTTP 503.*G4 / L4") as captured:
             await bridge.colab(self.cfg)
         self.assertNotIn("private",str(captured.exception))
         self.assertEqual(bridge.REPORT["allocation_http"],503)
         self.assertEqual([a for a,_ in self.calls].count("new"),1)
         self.assertNotIn("upload",[a for a,_ in self.calls])
+
+    async def test_one_notebook_fallback_only_on_confirmed_nonallocation(self):
+        cfg=dict(self.cfg,profile="workbench",fallback=True,backups=["G4","L4"],keep=True)
+        self.eligible=["T4","A100","L4","G4"]
+        self.gpu=self.assigned="L4"
+        self.shape="STANDARD"
+        old=bridge.command
+        seen=[]
+        async def attempt(*args,**kw):
+            if args[1]=="-IB" and args[3]=="new":
+                seen.append((args[4],args[5],args[6],args[7]))
+                if args[5]!="L4":
+                    return 0,json.dumps(dict(status="unavailable",http=503,phase="allocate"))
+            return await old(*args,**kw)
+        with patch.object(bridge,"command",side_effect=attempt),patch("colab_transfer.transfer") as transfer:
+            await bridge.colab(cfg)
+            self.assertEqual(transfer.await_args.args[1]["gpu"],"L4")
+            self.assertEqual([r[1] for r in seen],["A100","G4","L4"])
+            self.assertEqual(len({(r[0],r[2]) for r in seen}),1)
+            self.assertEqual([r[3] for r in seen],["first","next","next"])
+            self.assertEqual(bridge.REPORT["gpu"],"L4")
+            self.assertEqual(colab_lease.read()["gpu"],"L4")
+            await bridge.colab(cfg)
+            self.assertEqual(len(seen),3)
+            self.assertEqual(bridge.REPORT["allocation"],"reused")
+
+    async def test_ambiguous_or_limited_attempt_never_tries_backup(self):
+        self.eligible=["A100","G4"]
+        self.fail="new"
+        for status,code in (("unknown",503),("unknown",504),("rejected",412),("rejected",429)):
+            self.calls.clear()
+            self.error=dict(status=status,http=code,phase="allocate")
+            with self.assertRaises(bridge.Failure):
+                await bridge.colab(dict(self.cfg,profile="workbench",fallback=True,backups=["G4"]))
+            self.assertEqual([a for a,_ in self.calls].count("new"),1)
+            self.assertNotIn("upload",[a for a,_ in self.calls])
 
     async def test_web_binds_only_reviewed_runtime_never_creates_or_releases(self):
         cfg=dict(self.cfg,profile="workbench",web="a"*64,keep=True,gpu="L4")
@@ -554,7 +596,7 @@ class ColabTests(unittest.IsolatedAsyncioTestCase):
         for rc,error in [(400,"[colab] Backend rejected accelerator 'A100'. You may not have quota or entitlement"),
                          (412,"[colab] Allocation refused (precondition failed). This can mean too many active sessions.")]:
             self.calls.clear()
-            self.error=error+" private endpoint"
+            self.error=dict(status="rejected",http=rc,private=error+" private endpoint")
             with self.assertRaisesRegex(bridge.Failure,"HTTP "+str(rc)) as message:
                 await bridge.colab(self.cfg)
             self.assertNotIn("private",str(message.exception))
@@ -567,7 +609,7 @@ class ColabTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ambiguous_failure_still_cleans_named_session(self):
         self.fail="new"
-        self.error="Allocation request for A100 timed out. credential"
+        self.error=dict(status="unknown",timeout=True,private="credential")
         with self.assertRaisesRegex(bridge.Failure,"超时"):
             await bridge.colab(self.cfg)
         self.assertEqual([a for a,b in self.calls],["usage","new","stop","usage"])
@@ -613,7 +655,7 @@ class ColabTests(unittest.IsolatedAsyncioTestCase):
         original = bridge.command
         assigned = []
         async def slow(cli,action,*args,**kw):
-            if action=="new":
+            if action=="-IB" and args[1]=="new":
                 await asyncio.sleep(.05)
                 assigned.append(True)
             if action=="stop":

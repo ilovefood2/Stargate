@@ -178,7 +178,13 @@ def main():
     gpu_id = os.environ.get("SG_GPU_UUID","0")
     device = sp.check_output(["nvidia-smi","--query-gpu=name","--format=csv,noheader","-i",gpu_id],text=True).strip()
     if not matches_gpu(job["gpu"],device):
-        raise RuntimeError("Wrong GPU")
+        card=next((gpu for gpu in job.get("backups",[]) if matches_gpu(gpu,device)),None)
+        if not card or job.get("schema")!=2:raise RuntimeError("Wrong GPU")
+        sys.path.insert(0,str(Path.cwd()))
+        import cuda_optim
+        job["gpu"]=card
+        for part in job["parts"]:
+            part["cuda"]=cuda_optim.for_gpu(part["cuda"],card)
     stage(job["gpu"])
     os.environ.update(HF_HUB_DISABLE_IMPLICIT_TOKEN="1",HF_HUB_DISABLE_TELEMETRY="1",
                       HF_HUB_DISABLE_PROGRESS_BARS="1",PIP_NO_INPUT="1")

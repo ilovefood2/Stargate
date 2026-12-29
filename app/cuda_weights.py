@@ -44,9 +44,11 @@ def fetch(weights,cache):
         name=item["file"]
         path=root/name
         if not match(path,item["sha256"]):
+            stage("download "+key+" "+str(round(item.get("size",0)/1e9,1))+" GB")
             if path.is_symlink():raise ValueError("Invalid cache path")
             hf_hub_download(filename=name,force_download=path.exists(),**opts)
             if not match(path,item["sha256"]):raise ValueError("model verification failed")
+            stage("verified "+key)
         else:stage("cached "+key)
         files[key]=str(path)
     for key,item in weights.items():

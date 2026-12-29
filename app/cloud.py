@@ -90,7 +90,7 @@ def release_colab(name):
 
 
 def options(raw, mode):
-    require(type(raw) is dict and set(raw) <= {"provider","gpu","profile","cache","minutes","rate","high_ram","keep","reuse","web","web_ram_confirmed"},
+    require(type(raw) is dict and set(raw) <= {"provider","gpu","profile","cache","minutes","rate","high_ram","keep","reuse","web","web_ram_confirmed","fallback","backups"},
             "云端配置无效")
     provider = raw.get("provider")
     require(provider in PROVIDERS, "请选择云平台")
@@ -117,6 +117,15 @@ def options(raw, mode):
         keep=raw.get("keep",False)
         require(type(keep) is bool and (not keep or profile=="workbench"),"保留环境仅适用于 Colab 工作台")
         cfg["keep"]=keep
+        fallback=raw.get("fallback",False)
+        require(type(fallback) is bool and (not fallback or (profile=="workbench" and "web" not in raw)),
+                "备用显卡只适用于 Stargate 新建的 Colab 工作台环境")
+        if fallback:cfg["fallback"]=True
+        if "backups" in raw:
+            backups=raw["backups"]
+            require(fallback and isinstance(backups,list) and all(x in colab_account.SUPPORTED and x!=gpu for x in backups)
+                    and len(backups)==len(set(backups)),"备用显卡清单无效")
+            cfg["backups"]=backups
         if "web" in raw:
             require(keep and "reuse" not in raw and gpu!="auto" and isinstance(raw["web"],str)
                     and re.fullmatch(r"[0-9a-f]{64}",raw["web"]),"请重新选择 Colab 网页环境")
@@ -129,7 +138,7 @@ def options(raw, mode):
             require(keep and type(raw["reuse"]) is str and re.fullmatch(r"sg[0-9a-f]{12}",raw["reuse"]),
                     "Colab 会话标识无效")
             cfg["reuse"]=raw["reuse"]
-    else:require(not {"high_ram","keep","reuse","web","web_ram_confirmed"}.intersection(raw),"该平台不支持 Colab 内存或环境设置")
+    else:require(not {"high_ram","keep","reuse","web","web_ram_confirmed","fallback","backups"}.intersection(raw),"该平台不支持 Colab 内存或环境设置")
     return cfg
 
 
@@ -216,6 +225,9 @@ def prepare(body, media):
     account=None
     if spec["cloud"]["provider"]=="colab":
         config=spec["cloud"]
+        if config.get("fallback") and config.get("keep") and "backups" not in config:
+            held=colab_lease.read()
+            if held:config["gpu"]=held["gpu"]
         item=colab_lease.match(config)
         account=balance()
         if config.get("web"):
@@ -230,11 +242,17 @@ def prepare(body, media):
             config.update(gpu=item["gpu"],reuse=item["name"])
         else:
             config["gpu"]=colab_account.choose(config["gpu"],account)
+        if config.get("fallback"):
+            # Derivatives may narrow a reviewed list, never expand it.
+            permitted=config.get("backups",colab_account.SUPPORTED)
+            config["backups"]=[g for g in colab_account.allowed_gpus(account)
+                               if g in permitted and g!=config["gpu"] and account.get("eligible") and not item]
         config["high_ram"]=config["gpu"] in colab_account.HIGH_RAM
         if "cuda" in spec:
             # Auto now has a concrete card. Stamp exactly the plan that will run.
             import cuda_optim
-            spec["cuda"]=cuda_optim.for_gpu(spec["cuda"],config["gpu"])
+            base=cuda_optim.plan(spec,body["params"],spec["weights"],spec["windows"])
+            spec["cuda"]=cuda_optim.for_gpu(base,config["gpu"])
     if spec["cloud"]["provider"]!="deepinfra":body["cloud"] = spec["cloud"]
     body["_photos"] = hashes(spec)
     if spec.get("workbench"):

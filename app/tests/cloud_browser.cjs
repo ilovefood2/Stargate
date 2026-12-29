@@ -3,7 +3,7 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
 (async()=>{
   const dom=new JSDOM('<html lang="en"><body><section><button id="btnGenerate"></button><p class="disclaimer">Local</p></section></body></html>',
     {runScripts:"outside-only"});
-  let retained=null,confirmRelease=false,webA100Only=false;
+  let retained=null,confirmRelease=false,webA100Only=false,webAvailable=false;
   const w=dom.window,$=id=>w.document.getElementById(id),calls=[],native=[];
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
   w.HTMLDialogElement.prototype.close=function(answer){this.open=false;this.returnValue=answer;this.dispatchEvent(new w.Event("close"))};
@@ -13,14 +13,15 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
     async api(url,opts){
       const body=JSON.parse(opts?.body||"{}");
       calls.push({url,body});
+      if(url==="/api/cloud/web"&&!webAvailable)return {connected:true,runtimes:[]};
       if(url==="/api/cloud/web"&&webA100Only)return {connected:true,runtimes:[
         {ref:"b".repeat(64),gpu:"A100",shape:"STANDARD",compatible:true,confirm_ram:true}]};
       if(url==="/api/cloud/web")return {connected:true,runtimes:[
         {ref:"a".repeat(64),gpu:"L4",shape:"STANDARD",compatible:true},
-        {ref:"b".repeat(64),gpu:"A100",shape:"STANDARD",compatible:false}]};
+        {ref:"b".repeat(64),gpu:"T4",shape:"HIGH_RAM",compatible:false,below_minimum:true}]};
       if(url==="/api/cloud/release"){retained=null;return {ok:true}}
       if(url==="/api/cloud")return {colab_runtime:retained,installed:{colab:true,runpod:true,modal:true,deepinfra:true,deepinfra_ssh:true},ssh:{key:true,rates:{H200:27.92,B200:39.12,B300:47.12}},tools:"/path with spaces",
-        colab_high_ram:["A100","T4"],gpus:{colab:["A100","H100","G4","L4","T4"],runpod:["H100","H200","A100"],modal:["H100","H200","A100"]}};
+        colab_high_ram:["A100"],gpus:{colab:["A100","H100","G4","L4"],runpod:["H100","H200","A100"],modal:["H100","H200","A100"]}};
       if(url==="/api/cloud/ssh-probe"){
         if(!body.fingerprint)return {challenge:{...body,fingerprint:"SHA256:example"}};
         return {node:{id:"verified",target:body,python:"3.12.1",disk:100*1024**3,
@@ -33,7 +34,7 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
       if(url==="/api/cloud/deepinfra")return {connected:true};
       if(url==="/api/cloud/prepare" && ["deepinfra","colab"].includes(body.cloud.provider))return {
         acceleration:body.cloud.provider==="colab"?{en:["BF16 · SDPA","Window cache"],zh:["BF16"]}:null,
-        ticket:"only",cloud:{gpu:"H100",...body.cloud,reuse:retained?.name},workbench:true,deepinfra:body.cloud.provider==="deepinfra",
+        ticket:"only",cloud:{gpu:"H100",...body.cloud,reuse:retained?.name,backups:body.cloud.fallback&&body.cloud.gpu==="A100"?["G4","L4"]:[]},workbench:true,deepinfra:body.cloud.provider==="deepinfra",
         model:body.cloud.provider==="colab"?"Remix":"Wan",photos:["a.png"],width:640,height:384,
         prompt:"demo",sampler:"lcm",steps:6,windows:2,weights:{adapter:"Pika"},loras:[1],download:42};
       if(url==="/api/cloud/prepare")return {ticket:"single",cloud:body.cloud,prompt:body.params.prompt,
@@ -51,6 +52,7 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.equal($("computeGPU").value,"A100");
   assert.equal($("colabRAM").hidden,false);
   assert.equal($("computeKeep").checked,false);
+  assert.equal($("computeFallback").checked,true);
   assert.equal($("colabIndicator").hidden,true);
   assert.ok($("colabRAM").querySelector("input:checked:disabled"));
   $("computeLogin").click();assert.deepEqual(native,["cloudLogin:colab"]);
@@ -85,16 +87,17 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.equal($("computeGPU").value,"A100");
   assert.ok([...$("computeGPU").options].find(o=>o.value==="H100").disabled);
   assert.match([...$("computeGPU").options].find(o=>o.value==="auto").textContent,/A100/);
-  for(const card of ["G4","L4","T4"]){
+  assert.doesNotMatch($("computeGPU").textContent,/T4/);
+  for(const card of ["G4","L4"]){
     change("computeGPU",card);
     assert.equal($("computeApply").disabled,false);
-    assert.equal($("colabHighRAM").hidden,card!=="T4");
+    assert.equal($("colabHighRAM").hidden,true);
     assert.match($("colabGPUHint").textContent,card==="G4"?/RTX PRO 6000/:/Limited VRAM/);
     $("computeApply").click();
     const pending=w.compute.submit(data);await tick();
     assert.equal(calls.at(-1).body.cloud.gpu,card);
-    assert.equal(calls.at(-1).body.cloud.high_ram,card==="T4");
-    assert.match($("reviewGPU").textContent,card==="T4"?/High-RAM/:/Fixed RAM/);
+    assert.equal(calls.at(-1).body.cloud.high_ram,false);
+    assert.match($("reviewGPU").textContent,/Fixed RAM/);
     if(card!=="G4")assert.match($("reviewJob").textContent,/Limited VRAM/);
     $("reviewCancel").click();await assert.rejects(pending,/cancelled/);
     $("computeButton").click();await tick();
@@ -105,6 +108,8 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   const wb=w.compute.submit(data);await tick();
   assert.equal(calls.at(-1).body.cloud.profile,"workbench");
   assert.equal(calls.at(-1).body.cloud.gpu,"A100");
+  assert.equal(calls.at(-1).body.cloud.fallback,true);
+  assert.match($("reviewPrice").textContent,/A100 → G4 → L4/);
   assert.equal(calls.at(-1).body.cloud.high_ram,true);
   assert.match($("reviewGPU").textContent,/High-RAM/);
   assert.match($("reviewGPU").textContent,/lcm × 6/);
@@ -114,10 +119,12 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   $("reviewCancel").click();await assert.rejects(wb,/cancelled/);
   $("computeButton").click();await tick();
   assert.equal($("computeKeep").disabled,false);
+  $("computeFallback").click();
   $("computeKeep").click();
   $("computeApply").click();
   const first=w.compute.submit(data);await tick();
   assert.equal(calls.at(-1).body.cloud.keep,true);
+  assert.equal(calls.at(-1).body.cloud.fallback,false);
   assert.equal(calls.at(-1).body.cloud.cache,false);
   assert.match($("computeReview").textContent,/Release manually/);
   assert.doesNotMatch($("computeReview").textContent,/GPU release request/);
@@ -151,10 +158,12 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.match($("colabReleaseInfo").textContent,/Release confirmed/);
   assert.equal($("colabIndicator").hidden,true);
   change("computeProvider","colab");
+  webAvailable=true;
   $("computeWeb").click();await tick();
   assert.equal(calls.at(-1).url,"/api/cloud/web");
   assert.equal($("computeApply").disabled,true);
   assert.equal($("webTargets").options[2].disabled,true);
+  assert.match($("webTargets").options[2].textContent,/Below L4/);
   change("webTargets","a".repeat(64));
   assert.equal($("computeGPU").value,"L4");
   assert.equal($("computeGPU").disabled,true);
@@ -192,6 +201,8 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   $("computeApply").click();
   const a100=w.compute.submit(data);await tick();
   assert.equal(calls.at(-1).body.cloud.gpu,"A100");
+  assert.equal(calls.at(-1).body.cloud.fallback,undefined);
+  assert.doesNotMatch($("reviewPrice").textContent,/A100 → G4 → L4/);
   assert.equal(calls.at(-1).body.cloud.web_ram_confirmed,true);
   assert.match($("reviewGPU").textContent,/API STANDARD/);
   $("reviewCancel").click();await assert.rejects(a100,/cancelled/);

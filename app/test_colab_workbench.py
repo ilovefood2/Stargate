@@ -265,16 +265,30 @@ class Workbench(unittest.TestCase):
             with self.assertRaises(di.APIError):di.write_output("https://example.org/result",self.root/"bad")
             self.assertEqual(factory.call_count,1)
 
+    def test_fallback_uses_ordered_eligible_gpus_above_floor(self):
+        cloud.balance.return_value=dict(connected=True,eligible=["T4","L4","A100","G4"],denied=["H100"])
+        body=request()
+        body["cloud"].update(gpu="A100",fallback=True)
+        plan=cloud.prepare(body,jobs.media)
+        self.assertEqual(plan["cloud"]["backups"],["G4","L4"])
+        server.submit(None,ticket=plan["ticket"])
+        _,queued=server.waiting.get_nowait()
+        self.assertEqual(queued["cloud"]["backups"],["G4","L4"])
+        for cfg in [dict(gpu="T4"),dict(gpu="L4",fallback=True,backups=["T4"]),
+                    dict(gpu="L4",fallback=True,web="a"*64,keep=True)]:
+            with self.assertRaises(ValueError):
+                cloud.options(dict(provider="colab",**cfg),"t2v")
+
     def test_card_specific_review_matches_queue(self):
-        for gpu in ("G4","L4","T4"):
+        for gpu in ("G4","L4"):
             with self.subTest(gpu=gpu):
                 cloud.balance.return_value=dict(connected=True,eligible=[gpu])
                 body=request()
                 body["cloud"].update(gpu="auto")
                 review=cloud.prepare(body,jobs.media)
                 self.assertEqual(review["cloud"]["gpu"],gpu)
-                self.assertEqual(review["cloud"]["high_ram"],gpu=="T4")
-                self.assertIn("FP16" if gpu=="T4" else "BF16",review["acceleration"]["en"])
+                self.assertFalse(review["cloud"]["high_ram"])
+                self.assertIn("BF16",review["acceleration"]["en"])
                 server.submit(None,ticket=review["ticket"])
                 _,queued=server.waiting.get_nowait()
                 self.assertEqual(queued["cloud"],review["cloud"])
@@ -357,9 +371,14 @@ class Workbench(unittest.TestCase):
                     out=io.StringIO()
                     code=kwargs["code"].replace("/content/sg-models",str(cache))
                     with contextlib.redirect_stdout(out):exec(code,{})
+                    if kwargs.get("stream"):
+                        self.assertIn("SG_STAGE download base",out.getvalue())
+                        self.assertNotIn("not-a-stage",out.getvalue())
                     return out.getvalue()
                 finally:os.chdir(old)
         worker="""import os,pathlib
+print("not-a-stage")
+print("SG_STAGE download base")
 cache=pathlib.Path(os.environ["SG_MODEL_DIR"])
 cache.mkdir(exist_ok=True)
 p=cache/'weights'

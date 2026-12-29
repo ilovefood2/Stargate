@@ -11,10 +11,11 @@ import sys
 from urllib.parse import urljoin
 
 DEFAULT = "A100"
-SUPPORTED = (DEFAULT, "H100", "G4", "L4", "T4")
+SUPPORTED = (DEFAULT, "H100", "G4", "L4")
+KNOWN = SUPPORTED + ("T4",)  # Existing lower-tier sessions can still be identified and released.
 # Only these GPU variants accept shape=hm. CLI 0.8.1 still sends it
 # for G4/H100 if asked, which can trigger HTTP 400 on fixed-shape GPUs.
-HIGH_RAM = (DEFAULT, "T4")
+HIGH_RAM = (DEFAULT,)
 
 
 def devices(values):
@@ -38,7 +39,7 @@ def query(client):
     active=[]
     if count:
         try:
-            active=[a.accelerator.value for a in client.list_assignments() if a.accelerator.value in SUPPORTED]
+            active=[a.accelerator.value for a in client.list_assignments() if a.accelerator.value in KNOWN]
         except Exception:
             pass  # CU info remains authoritative even if the optional inventory fails.
     return dict(connected=True,balance=round(balance,2),hourly=round(hourly,2),
@@ -62,7 +63,7 @@ def choose(requested,info):
     choices=info.get("eligible")
     allowed=allowed_gpus(info)
     if not allowed:
-        raise ValueError("当前 Colab 账号没有可申请的受支持 GPU，请稍后重新验证")
+        raise ValueError("当前没有可申请的 L4 或更高规格显卡，未启动 GPU")
     if requested=="auto":
         if choices is None:
             raise ValueError("Colab 未返回可用显卡清单，请手动选择 GPU 后确认")

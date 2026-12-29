@@ -69,7 +69,21 @@ pack.unlink()
 cache=pathlib.Path({cache!r})
 if {bool(cfg['cache'])} and not cache.parents[1].is_dir(): raise RuntimeError('Drive is unavailable')
 env=dict(os.environ,SG_MODEL_DIR=str(cache))
-subprocess.run([sys.executable,'-Iu','worker.py'],cwd=work,env=env,check=True,timeout={cfg["minutes"]*60 if cfg.get("web") else None})
+# An inherited OS stdout is not a Jupyter IOPub stream. Forward only
+# worker markers through the notebook thread; never print package logs.
+import threading
+with subprocess.Popen([sys.executable,'-Iu','worker.py'],cwd=work,env=env,
+                      stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as worker:
+    deadline=threading.Timer({cfg["minutes"]*60 if cfg.get("web") else 0},worker.kill)
+    if {bool(cfg.get("web"))}:deadline.start()
+    try:
+        for line in iter(lambda:worker.stdout.readline(131072),b''):
+            if line.startswith((b'SG_STAGE ',b'SG_PREVIEW ')):
+                print(line.decode('utf-8','replace').strip(),flush=True)
+        if worker.wait():raise RuntimeError("Stargate worker failed")
+    finally:
+        deadline.cancel()
+        if worker.poll() is None:worker.kill()
 with (work/'result.zip').open('rb') as src:
     md=hashlib.sha256()
     n=0

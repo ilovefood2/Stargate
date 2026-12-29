@@ -378,6 +378,8 @@ class Packet:
 
     def write(self):
         job=dict(schema=2,gpu=self.s["cloud"]["gpu"],weights=self.s["weights"],parts=self.parts)
+        if self.s["cloud"].get("backups"):
+            job["backups"]=self.s["cloud"]["backups"]
         require(self.parts and len(self.parts)==self.s["windows"],"窗口计数不一致")
         require(stamp(self.s)==self.expected,"素材或权重在准备期间改变，请重新确认")
         with zipfile.ZipFile(self.tmp/"input.zip","x",allowZip64=True) as z:

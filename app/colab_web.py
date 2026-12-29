@@ -40,12 +40,12 @@ def candidates(state):
     local={s.endpoint for s in state.store.list().values()}
     for entry in state.client.list_assignments():
         gpu=entry.accelerator.value
-        if not entry.endpoint or entry.endpoint in local or gpu not in account.SUPPORTED:
+        if not entry.endpoint or entry.endpoint in local or gpu not in account.KNOWN:
             continue
         shape=entry.machine_shape.name
         ref=account.identity(entry.endpoint)
         confirm=manual_ram(gpu,shape)
-        yield dict(ref=ref,gpu=gpu,shape=shape,confirm_ram=confirm,
+        yield dict(ref=ref,gpu=gpu,shape=shape,confirm_ram=confirm,below_minimum=gpu not in account.SUPPORTED,
                    compatible=confirm or account.valid_shape(gpu,shape)),entry
 
 

@@ -2575,7 +2575,7 @@ html:lang(en) .vg-skel { flex-wrap: wrap; }
 #webPanel{margin-top:8px;border-left:3px solid var(--accent)}
 #webPanel .sgComputeRow label{min-width:0}
 #webTargets{font-size:12px}
-#webRefresh{color:var(--accent-2)}
+#webRefresh,#webOpen{color:var(--accent-2)}
 #webRefresh:disabled{opacity:.55}
 #colabGPUHint{color:var(--amber);margin-top:-6px}
 .sgCompute{margin:auto;padding:22px;width:min(460px,94vw);max-height:90vh;overflow:auto;

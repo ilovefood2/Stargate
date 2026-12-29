@@ -10,10 +10,12 @@ import secrets
 import signal
 import sys
 import time
+import uuid
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from cloud_payload import render_packet
 import colab_account
+import colab_allocate
 import colab_lease
 import colab_web
 from cuda_worker import matches_gpu
@@ -62,10 +64,7 @@ def worker_event(line,provider):
 
 
 async def command(*args, code=None, drive=False, stream=False):
-    env=None
-    if args[:2]==(CLI,"new"):
-        env=dict(os.environ,COLAB_CLI_REQUEST_TIMEOUT="180")
-    proc = await asyncio.create_subprocess_exec(*args,env=env,stdin=asyncio.subprocess.PIPE,
+    proc = await asyncio.create_subprocess_exec(*args,stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT,start_new_session=True)
     try:
         if stream:
@@ -138,6 +137,7 @@ async def verify_runtime(name,gpu,expected=None):
         shape=current.get("shape")
         if not shape:continue
         if expected and expected!=current.get("identity"):
+            REPORT.update(allocation="checking",released=None)
             raise Failure("Colab 环境标识已变化，未上传、未申请或停止任何 GPU，请检查会话")
         REPORT["machine_shape"]=shape
         if current.get("gpu")!=gpu:
@@ -149,30 +149,67 @@ async def verify_runtime(name,gpu,expected=None):
         REPORT["high_ram_verified"]=shape=="HIGH_RAM"
         stage("Colab · 已核实 "+gpu+(" · High-RAM" if shape=="HIGH_RAM" else " · 固定内存规格"))
         return current
-    if expected:raise Failure("无法连接原 Colab 环境，请检查账号或手动释放。未申请新 GPU")
+    if expected and REPORT.get("allocation")=="checking":raise Failure("无法连接原 Colab 环境，请检查账号或手动释放。未申请新 GPU")
     target="High-RAM" if gpu in colab_account.HIGH_RAM else "固定内存"
     raise Failure(f"无法确认 Colab 的 {target} 规格，未上传素材")
 
 
-def allocation_error(output,gpu):
-    # Only classify explicit rejections as having no possible session.
-    # A timeout or a client crash can leave a backend with a pending assignment.
-    text=output.lower()
-    if "backend rejected accelerator" in text or "quota or entitlement" in text:
-        target=gpu+(" + High-RAM" if gpu in colab_account.HIGH_RAM else "")
-        return "rejected",f"Colab 拒绝分配 {target}（HTTP 400），请检查资源权限或配额"
-    if "allocation refused (precondition failed)" in text:
-        return "rejected",f"Colab 拒绝分配 {gpu}（HTTP 412），请检查已有会话、并发限制或稍后再试"
-    if "unsupported value" in text and "--gpu" in text:
-        return "rejected",f"当前 Colab 客户端不支持 {gpu}"
-    if "enter the authorization code" in text:
-        return "rejected","请先在计算资源中登录 Colab"
-    if "timed out" in text or "timeout" in text:
-        return "unknown",f"Colab 申请 {gpu} 超时，请检查活动会话"
-    for code in (502,503,504):
-        if f"http {code}" in text:
-            return "unknown",f"Colab 暂时无法分配 {gpu}（HTTP {code}），请稍后重试"
-    return "unknown",f"Colab 申请 {gpu} 未完成，请检查连接和活动会话"
+async def reserve(name,cfg,info):
+    """Use one idempotency key. A replacement requires confirmed non-allocation."""
+    notebook=str(uuid.uuid4())
+    preferred=cfg["gpu"]
+    allowed=colab_account.allowed_gpus(info)
+    cards=[preferred]
+    if cfg.get("fallback") and info.get("eligible"):
+        cards.extend(g for g in cfg["backups"] if g in allowed and g!=preferred)
+    attempts=REPORT["attempts"]=[]
+    for i,card in enumerate(cards):
+        REPORT.update(allocation="unknown",released=False,high_ram_requested=card in colab_account.HIGH_RAM)
+        stage(f"Colab · 申请 {i+1}/{len(cards)} · {card}"+(" · High-RAM" if card in colab_account.HIGH_RAM else " · 固定内存"))
+        start=time.monotonic()
+        rc,out=await allocate(command(*colab_allocate.helper(sys.executable,name,card,notebook,i>0)))
+        try:
+            result=json.loads(out)
+            if rc or not isinstance(result,dict):raise ValueError()
+        except ValueError:
+            raise Failure("Colab 未返回有效的分配结果，停止申请并核对会话") from None
+        status=result.get("status")
+        code=result.get("http")
+        phase=result.get("phase","allocate")
+        attempts.append(dict(gpu=card,http=code,phase=phase,seconds=round(time.monotonic()-start,2)))
+        if status=="created":
+            REPORT.update(allocation="created",gpu=card,recovered=bool(result.get("recovered")))
+            REPORT.pop("allocation_http",None)
+            if REPORT["recovered"]:stage("Colab · 已找回同一申请分配的环境，不重复申请")
+            if card!=preferred:stage(f"Colab · 已按确认单从 {preferred} 改用 {card}")
+            return card,result["identity"]
+        if code:REPORT["allocation_http"]=code
+        if status=="unavailable" and code==503 and phase=="allocate":
+            REPORT.update(allocation="unavailable",released=None)
+            stage(f"Colab · {card} 返回 HTTP 503，复查未分配 · {attempts[-1]['seconds']:.0f} s")
+            if i+1<len(cards):
+                await asyncio.sleep(1)
+                continue
+        elif status=="rejected":
+            REPORT.update(allocation="rejected",released=None)
+        hint={400:"请检查显卡与内存权限",401:"请重新登录",403:"账号权限不足",
+              412:"请检查已有会话或并发限制",429:"请求受限，请稍后再试"}.get(code)
+        if hint:
+            reason=f"Colab 拒绝分配 {card}（HTTP {code}），{hint}"
+            if code==412 and info.get("active"):reason+=" · 申请前已有 "+" / ".join(info["active"])
+            raise Failure(reason)
+        if code in (502,503,504):
+            reason=f"Colab 暂时无法分配 {card}（HTTP {code}）"
+            if REPORT["allocation"]=="unknown":
+                reason+="，分配结果未确认，已停止尝试，请检查活动会话"
+            others=[g for g in allowed if g not in cards] if info.get("eligible") else []
+            if others:
+                REPORT["alternatives"]=others
+                reason+="，可在计算资源中手选 "+" / ".join(others)
+            raise Failure(reason+"。也可在网页连接后选择「连接网页已有环境」")
+        if result.get("timeout"):raise Failure(f"Colab 申请 {card} 超时，请检查活动会话")
+        if phase=="inventory":raise Failure("Colab 会话已变化，已停止追加申请，请检查网页环境")
+        raise Failure("Colab 分配结果异常，请检查登录和活动会话")
 
 
 async def finish(task):
@@ -188,14 +225,14 @@ async def finish(task):
 
 
 async def allocate(action):
-    # Drive allocation from the job deadline. Let colab-cli reconcile a slow
-    # assignment itself. Never start a second 'new' on an ambiguous result.
+    # The allocation helper rechecks the same notebook after a gateway error.
+    # Keep it alive through cancellation long enough to save the scoped alias.
     pending=asyncio.create_task(action)
     started=time.monotonic()
     try:
         while not pending.done():
             done,_=await asyncio.wait([pending],timeout=30)
-            if not done:stage(f"Colab · 等待分配 GPU · {time.monotonic()-started:.0f} s")
+            if not done:stage(f"Colab · 等待分配或核对结果 · {time.monotonic()-started:.0f} s")
         return pending.result()
     except asyncio.CancelledError:
         # A cancel can race the CLI writing its session file. Bound the grace
@@ -278,39 +315,24 @@ async def colab_locked(cfg,item):
     keep=cfg.get("keep",False)
     info=await account()
     gpu=item["gpu"] if item else colab_account.choose(cfg["gpu"],info)
-    if gpu!=cfg["gpu"]:raise Failure("请重新确认 Colab 显卡")
+    if gpu!=cfg["gpu"] and gpu not in cfg.get("backups",[]):raise Failure("请重新确认 Colab 显卡")
+    REPORT.update(requested_gpu=cfg["gpu"],gpu=gpu,high_ram_requested=gpu in colab_account.HIGH_RAM)
+    if item:cfg=dict(cfg,gpu=gpu)
     before=info["balance"]
     if info.get("assignments"):
         stage(f"Colab · 已有 {info['assignments']} 个会话 · 账户 {info['hourly']:.2f} CU/h")
     async def call(action,*args,**kwargs):
         rc,out = await command(CLI,action,"-s",name,*args,**kwargs)
         if rc:
-            if action=="new":
-                status,reason=allocation_error(out,gpu)
-                if "HTTP 412" in reason and info.get("active"):
-                    reason+=" · 申请前已有 "+" / ".join(info["active"])
-                http=re.search(r"HTTP (\d{3})",reason)
-                if http:REPORT["allocation_http"]=int(http[1])
-                if http and http[1] in ("502","503","504") and info.get("eligible"):
-                    others=[card for card in colab_account.allowed_gpus(info) if card!=gpu]
-                    if others:
-                        REPORT["alternatives"]=others
-                        reason+="，或在计算资源中手选 "+" / ".join(others)+"（未自动换卡）"
-                if http and http[1] in ("502","503","504"):
-                    reason+="。也可在 Colab 网页连接后选择「连接网页已有环境」"
-                REPORT["allocation"]=status
-                if status=="rejected":REPORT["released"]=None
-                raise Failure(reason)
             stage_name = re.findall(r"SG_STAGE ([a-zA-Z0-9 /_.-]{1,60})",out)
             if "failed OutOfMemoryError" in stage_name:
                 raise Failure(f"Colab {gpu} 显存不足，请换用显存更大的 GPU 或降低分辨率")
             detail = " / ".join(stage_name[-2:]) if stage_name else "请检查登录、GPU 配额和网络"
             raise Failure(f"Colab {action} · {detail}")
-        if action=="new":REPORT["allocation"]="created"
         return out
 
     high_ram=gpu in colab_account.HIGH_RAM
-    stage("Colab · "+("复用 " if item else "申请 ")+name+" · "+gpu+(" · High-RAM" if high_ram else " · 固定内存规格"))
+    stage("Colab · "+("复用 " if item else "分配计划 ")+name+" · "+gpu+(" · High-RAM" if high_ram else " · 固定内存规格"))
     REPORT["session"]=name
     async def release():
         stage("Colab · 释放 "+name)
@@ -340,10 +362,9 @@ async def colab_locked(cfg,item):
             await verify_runtime(name,gpu,item["identity"])
             REPORT.update(allocation="reused",released=False)
         else:
-            REPORT.update(allocation="unknown",released=False)
-            flags=["--high-mem"] if high_ram else []
-            await allocate(call("new","--gpu",gpu,*flags))
-            current=await verify_runtime(name,gpu)
+            gpu,identity=await reserve(name,cfg,info)
+            cfg=dict(cfg,gpu=gpu,high_ram=gpu in colab_account.HIGH_RAM)
+            current=await verify_runtime(name,gpu,identity)
             if current.get("identity"):
                 item=dict(name=name,identity=current["identity"],gpu=gpu,cache=cfg["cache"])
             if keep and not item:raise Failure("无法保存 Colab 会话标识，未上传素材")
@@ -488,7 +509,8 @@ async def dispatch(cfg):
         elapsed = time.monotonic()-start
         REPORT["elapsed_sec"] = round(elapsed,2)
         line = f"{provider} · {elapsed:.0f} s"
-        if cfg["rate"]:
+        if cfg["rate"] and not (provider=="colab" and (REPORT.get("allocation") in ("unavailable","rejected") or
+                                                       REPORT.get("gpu")!=cfg["gpu"])):
             unit = "CU" if provider=="colab" else "USD"
             REPORT["estimate"] = round(elapsed*cfg["rate"]/3600,4)
             REPORT["unit"] = unit
@@ -502,6 +524,8 @@ async def dispatch(cfg):
             if REPORT.get("allocation")=="web_attached" and not REPORT.get("remote_cleanup"):
                 stage("Colab · 任务或文件清理未确认，请在网页检查并终止本次运行时")
             stage("Colab · 网页环境由你管理，可能继续计费，请在网页释放")
+        elif provider=="colab" and REPORT.get("gpu")!=cfg["gpu"] and REPORT.get("released"):
+            stage("Colab · 备用显卡已释放，费用按平台实际费率计算")
         elif provider=="colab" and REPORT.get("retained"):
             stage("Colab · 已保留 "+REPORT["session"]+" · 空闲可能继续计费，请在计算资源中手动释放")
         elif provider=="colab" and REPORT.get("allocation")=="checking":

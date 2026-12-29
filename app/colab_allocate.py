@@ -1,0 +1,115 @@
+"""One reviewed allocation attempt using Google Colab CLI 0.8.1.
+
+The parent supplies the same random notebook UUID throughout its bounded
+plan. Keep the CLI client's authenticated request and response handling, but
+control its private GET/POST pair here so a 503 cannot trigger blind retries.
+"""
+import contextlib
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import sys
+import time
+import uuid
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import colab_account
+
+
+def helper(python,name,gpu,notebook,previous=False):
+    return [str(python),"-IB",str(Path(__file__).resolve()),"new",name,gpu,notebook,
+            "next" if previous else "first"]
+
+
+def failure(exc,phase):
+    code=getattr(getattr(exc,"response",None),"status_code",None)
+    if code not in (400,401,403,409,412,429,500,502,503,504):code=None
+    return dict(status="unknown",phase=phase,http=code,timeout="timeout" in type(exc).__name__.lower())
+
+
+def provision(state,name,gpu,notebook,previous):
+    from colab_cli.commands.session import resolve_runtime_options
+    from colab_cli.client import Assignment,GetAssignmentResponse
+    from colab_cli.state import SessionState
+    if not re.fullmatch(r"sg[0-9a-f]{12}",name) or gpu not in colab_account.SUPPORTED:
+        return dict(status="rejected",phase="input")
+    if state.store.get(name) is not None:
+        return dict(status="rejected",phase="name")
+    key=uuid.UUID(notebook)
+    if key.version!=4:raise ValueError("Invalid notebook")
+    client=state.client
+    params=resolve_runtime_options(gpu,None,high_mem=gpu in colab_account.HIGH_RAM)
+    def inventory():
+        return {a.endpoint for a in client.list_assignments()}
+    def lookup():
+        return client._get_assignment(key,*params)
+    try:
+        before=inventory()
+        ticket=lookup()
+    except Exception as exc:
+        return dict(failure(exc,"preflight"),status="rejected" if not previous else "unknown")
+
+    recovered=False
+    if isinstance(ticket,Assignment):
+        # Only this job knows the random notebook ID. Never bind to an
+        # unexpected pre-existing VM on the first request.
+        if not previous:return dict(status="rejected",phase="collision")
+        res=ticket
+        recovered=True
+    else:
+        if previous and before:return dict(status="unknown",phase="inventory")
+        if not isinstance(ticket,GetAssignmentResponse) or ticket.acc.upper()!=gpu or ticket.variant!=params[0]:
+            return dict(status="rejected",phase="mismatch")
+        try:
+            res=client._post_assignment(key,ticket.token,*params)
+        except Exception as exc:
+            error=failure(exc,"allocate")
+            if error["http"] in (400,401,403,409,412,429):
+                return dict(error,status="rejected")
+            # The backend can finish after the gateway times out. Re-read
+            # this exact notebook and the full account before another POST.
+            try:
+                for delay in (0,2):
+                    if delay:time.sleep(delay)
+                    res=lookup()
+                    if isinstance(res,Assignment):
+                        recovered=True
+                        break
+                    if not isinstance(res,GetAssignmentResponse) or inventory()!=before:
+                        return dict(error,phase="inventory")
+                else:
+                    if error["http"]==503 and not before:
+                        return dict(error,status="unavailable")
+                    return error
+            except Exception:
+                return dict(error,phase="reconcile")
+    if not recovered and res.endpoint in before:
+        return dict(status="rejected",phase="collision")
+    # The CLI owns credential storage. Never print the endpoint or proxy token.
+    proxy=res.runtime_proxy_info
+    record=SessionState(name=name,token=proxy.token,url=proxy.url,endpoint=res.endpoint,
+                        token_expires_at=proxy.expires_at(),variant=params[0].value,
+                        accelerator=gpu,machine_shape=params[2].name)
+    try:
+        state.store.add(record)
+    except Exception:
+        with contextlib.suppress(Exception):client.unassign(res.endpoint)
+        return dict(status="unknown",phase="storage")
+    return dict(status="created",recovered=recovered,identity=colab_account.identity(res.endpoint))
+
+
+def main():
+    logging.disable(logging.CRITICAL)
+    os.environ["COLAB_CLI_REQUEST_TIMEOUT"]="45"
+    with open(os.devnull,"w") as quiet,contextlib.redirect_stdout(quiet),contextlib.redirect_stderr(quiet):
+        try:
+            from colab_cli.common import state
+            result=provision(state,*sys.argv[2:5],previous=sys.argv[5]=="next")
+        except (Exception,SystemExit):
+            result=dict(status="unknown",phase="client")
+    print(json.dumps(result))
+
+
+if __name__=="__main__":main()

@@ -2,7 +2,7 @@
 
 Stargate 是一款在 Apple Silicon 上运行的本地视频和图片工作台。Swift 和 WebKit 负责窗口、文件选择和任务日志。视频使用 MiniMax-H3 和 Metal，图片可选本机 mflux 和配套的 H3 Image 引擎。工作台只监听本机回环地址。2.2 新增可选的云端视频渲染，默认仍在本地运行。
 
-## 2.8.1（构建 15）计算资源
+## 2.9（构建 16）计算资源
 
 在「生成视频」上方点「计算资源」，选择平台，再点「应用到本次工作台」。每次启动默认本地 Mac。保存草稿、打开作品、选择平台和验证登录都不会申请 GPU。每个云端任务在发送前单独确认，确认单 5 分钟内有效，取消后失效。分镜和图片批量生成按镜头或图片逐项确认。
 
@@ -31,14 +31,22 @@ Stargate 是一款在 Apple Silicon 上运行的本地视频和图片工作台�
 
 1. 在「计算资源 → Google Colab」点「打开终端登录」。[Google Colab CLI](https://github.com/googlecolab/google-colab-cli) 会在终端输出网址。浏览器中选择 Google 账号并授权，只把 Google 提供的一次性授权码粘贴回终端。官方 CLI 使用 macOS 钥匙串保存 OAuth 凭据。若持续重复提示，请检查钥匙串访问。
 2. 点「验证连接」查看账号余额、当前每小时消耗、活动会话和可申请的显卡。验证只查询账户，不保证 GPU 库存。「切换账号」打开终端，确认清除本机 CLI 缓存前请先结束活动会话。该操作也会影响其他使用同一 CLI 的工具，已有虚拟机不会因此停止。
-3. 选择 Colab 后默认使用 **A100 + High-RAM**。也可手动选择 H100、G4、L4 或 T4。点「验证连接」查看当前账号资格，不可申请的型号会变灰。选「自动」时按 A100、H100、G4、L4、T4 的顺序选第一张有资格申请的卡。确认单显示具体型号和内存模式，确认后不会自动换卡。这个版本的 Colab CLI 没有 H200。选择超时、是否保留运行环境及可选的 Google Drive 缓存后应用。建议先用非私密素材验证。
+3. 选择 Colab 后默认使用 **A100 + High-RAM**。也可手动选择 H100、G4 或 L4。最低为 L4，T4 即使开启 High-RAM 也不能用于任务。点「验证连接」查看当前账号资格，不可申请的型号会变灰。选「自动」时按 A100、H100、G4、L4 的顺序选第一张有资格申请的卡。确认单列出首选型号及允许尝试的备用型号，关闭「申请失败时尝试备用显卡」可限定单一型号。这个版本的 Colab CLI 没有 H200。选择超时、是否保留运行环境及可选的 Google Drive 缓存后应用。建议先用非私密素材验证。
 4. 点生成。检查确认单中的提示词、参考图、选段与音轨、种子、步数、下载清单和费用。点「同意上传并使用付费算力」后进入本机队列。按 ⌘L 查看下载、采样、回传和释放进度。长片的多个窗口共用一次会话。若勾选二采后自动 RelayVSR，确认单也包含后续超分和向云端发送刚生成的成片。开启保留后，超分也可复用原环境。
+
+#### 自动申请与备用显卡
+
+新建环境默认开启备用显卡。只有「确认云端生成」列出的卡型可以使用，费率、显存及可用内存会因型号不同而变化。需要固定费用估算或只用特定型号时请先关闭备用选项。网页已有环境和保留的机器不会自动改配。
+
+2.9 使用安装的 Google Colab CLI 客户端和原有登录。每个型号最多提交一次。正式申请返回 HTTP 503 后，先用相同的笔记本 ID 复查分配结果和账号活动会话。找回迟到的分配后核实型号和归属，不重复申请。仅在两次复查均未分配且账号没有其他活动会话时才继续下一张已确认的卡。网络状态不明、会话变化、身份不符或遇到 412、429 等错误就停止。实际分配过程记录在作品的 `cloud-usage.json` 中。Google 仍可能无法提供任何符合条件的 GPU。
+
+可参考 [官方 CLI 的分配与重试说明](https://github.com/googlecolab/google-colab-cli/blob/main/docs/01_session_management.md)、[Google 官方 VS Code 插件的备用显卡逻辑](https://github.com/googlecolab/colab-vscode/blob/main/src/jupyter/assignments.ts)及[网页能分配 L4 而 CLI 返回 503 的报告](https://github.com/googlecolab/google-colab-cli/issues/282)。
 
 #### 连接网页已有环境
 
-如果自动申请反复返回 503，可先在 [Colab 网页](https://colab.research.google.com/) 连接 GPU。网页也可能因资源不足改配其他型号。**先确认网页实际分配的显卡，再提交任务。**
+可从「计算资源 → Google Colab → 打开 Colab」进入官方示例，自己选择 GPU 并连接。切回工作台会刷新网页会话列表。若已在 [Colab 网页](https://colab.research.google.com/) 连接 GPU，则可直接使用「连接网页已有环境」。网页也可能因资源不足改配其他型号。**先确认网页实际分配的显卡，再提交任务。**
 
-1. 用与 Stargate 相同的 Google 账号，在独立的空白 Python 3 笔记本中连接 GPU。A100 或 T4 需开启 High-RAM。等到网页显示已连接，保持内核空闲。只使用自己信任的独立运行时，避免在运行中同时执行其他单元格。
+1. 用与 Stargate 相同的 Google 账号，在独立的空白 Python 3 笔记本中连接 GPU。A100 需开启 High-RAM。等到网页显示已连接，保持内核空闲。只使用自己信任的独立运行时，避免在运行中同时执行其他单元格。
 2. 在「计算资源 → Google Colab」勾选「连接网页已有环境」，点「刷新」并选择实际分配的 GPU。比如申请 G4 后网页改配了 L4，选项和确认单都会显示 L4。列表只包含当前账号中本机 Colab CLI 未管理的 GPU。如果网页显示 A100 已勾选 High-RAM，而接口报告 STANDARD，请核对网页后在「应用」时确认。任务记录会分别保留接口标记和手动确认结果，系统内存与实际显卡信息在上传前读取。此选项仅用于网页已有 A100，不影响自动申请时的严格核验。若 Stargate 已保留其他环境，先处理该环境。
 3. 应用到工作台，再按原流程操作。扫描只读取会话清单，确认前检查内核状态，确认任务后才执行 GPU 核验和渲染脚本。脚本会安装依赖、上传当次需要的素材并下载缺失的模型。下一次可复用同一环境中的缓存。若要跨环境使用云盘缓存，请先在网页挂载 Google Drive。
 4. 会话断开、实际设备变化或内核忙时，任务会停止，不会另外申请 GPU。网页环境一直由你管理，结束、取消、超时、切换本地或退出应用都不会关闭它。中断后远端任务仍可能运行或留有任务文件。**使用完毕请在 Colab 网页的「管理会话」中终止对应会话。** 重启 Stargate 后请重新扫描和选择。
@@ -53,9 +61,9 @@ Stargate 是一款在 Apple Silicon 上运行的本地视频和图片工作台�
 
 #### 选择显卡与排查分配问题
 
-High-RAM 指运行时的系统内存。用于推理的显存是独立的资源。根据 [Colab CLI 的运行时规格说明](https://github.com/googlecolab/google-colab-cli/blob/main/docs/01_session_management.md)，A100 和 T4 支持高内存选项，Stargate 强制请求 `--high-mem` 并核实服务器返回 `HIGH_RAM`。G4、L4 和 H100 只有固定规格，按该规格请求和核验。上传前还会核实 GPU 型号，并在可读取时记录实际显存与系统内存。新分配的规格不符或无法核实时，中止任务并请求释放本次会话。分配成功后核验期间仍可能消耗 CU。具体开放资格和库存由 [Google Colab](https://research.google.com/colaboratory/faq.html) 决定。
+High-RAM 指运行时的系统内存。用于推理的显存是独立的资源。根据 [Colab CLI 的运行时规格说明](https://github.com/googlecolab/google-colab-cli/blob/main/docs/01_session_management.md)，A100 支持高内存选项，Stargate 直接申请 A100 时指定高内存并核实服务器返回 `HIGH_RAM`。G4、L4 和 H100 只有固定规格，按该规格请求和核验。上传前还会核实 GPU 型号，并在可读取时记录实际显存与系统内存。新分配的规格不符或无法核实时，中止任务并请求释放本次会话。分配成功后核验期间仍可能消耗 CU。具体开放资格和库存由 [Google Colab](https://research.google.com/colaboratory/faq.html) 决定。
 
-- G4 对应 [NVIDIA RTX PRO 6000 Blackwell](https://docs.cloud.google.com/compute/docs/gpus)。A100 难以分配时，显存需求大的换人任务可先试 G4。L4 和 T4 显存较小，不能保证运行大型视频任务，Qwen 将按组件卸载到 CPU。T4 在适用的计算路径上选用 FP16 并关闭 TF32 加速。
+- G4 对应 [NVIDIA RTX PRO 6000 Blackwell](https://docs.cloud.google.com/compute/docs/gpus)。A100 难以分配时，显存需求大的换人任务可先试 G4。L4 的显存可能不足以完成大型视频任务，Qwen 将按组件卸载到 CPU。
 - HTTP 502、503、504 表示分配没有正常完成。检查活动会话后，可在「计算资源」手动改选其他有资格的卡，或使用「连接网页已有环境」。Colab CLI 项目中也有 [A100 分配返回 503 的报告](https://github.com/googlecolab/google-colab-cli/issues/292)。账号资格不保证当时有库存。已保留环境时请先手动释放再换卡。
 - 账号不支持指定型号时，任务在本机停止。HTTP 400 表示所选资源被拒，请核对显卡和高内存权限。
 - HTTP 412 可能是并发上限、临时用量或容量限制。先检查已有会话，保存需要的内容后再自行关闭空闲会话。Stargate 不会清理其他会话。
