@@ -1,0 +1,50 @@
+.rfActions{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.rfActions button,#rfDialog button,#rfDialog select{font:inherit;font-size:12px;color:var(--text);
+  border:1px solid var(--border-light);border-radius:8px;background:var(--panel-2);cursor:pointer;padding:7px 11px}
+.rfActions #rfOpen{display:flex;align-items:center;gap:7px;color:var(--accent-2)}
+.rfActions #rfUndo{background:transparent;border-color:transparent;color:var(--muted)}
+.rfActions :disabled,#rfDialog button:disabled{opacity:.48;cursor:default}
+.rfActions button:hover:enabled,#rfDialog button:hover:enabled{border-color:var(--accent-2);color:var(--accent-2)}
+#rfDialog{width:min(1040px,95vw);margin:auto;max-height:94vh;overflow:auto;padding:20px;
+  background:var(--panel);color:var(--text);border:1px solid var(--border-light);border-radius:16px;box-shadow:0 26px 85px #0007}
+#rfDialog::backdrop{background:#050811bb}
+#rfDialog [hidden]{display:none!important}
+#rfDialog :is(button,select,input):focus-visible,.rfActions button:focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}
+#rfDialog h2{font-size:18px;font-weight:650;margin:0 0 4px}
+#rfDialog p,#rfDialog output{color:var(--muted);font-size:12px;line-height:1.6}
+#rfDialog header,#rfDialog footer,#rfDialog .rfSizing{display:flex;align-items:center;justify-content:space-between;gap:14px}
+#rfDialog header{padding-bottom:16px}
+#rfDialog fieldset,#rfDialog figure{padding:0;margin:0;border:0;min-width:0}
+#rfDialog .rfTools,#rfDialog .rfViews{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+#rfDialog label,#rfDialog figcaption{font-size:12px;font-weight:500}
+#rfDialog select{display:block;width:100%;margin-top:6px;background:var(--bg-2)}
+#rfDialog .rfViews{margin:18px 0 12px}
+#rfDialog figcaption{margin-bottom:7px}
+#rfDialog small{color:var(--muted);margin-left:6px;font-size:11px}
+#rfDialog figure:last-child figcaption{color:var(--accent-2)}
+#rfDialog .rfFrame{aspect-ratio:1;background:var(--bg);border-radius:9px;overflow:hidden;
+  display:grid;grid-template-columns:minmax(0,1fr);place-items:center;border:1px solid var(--border)}
+#rfDialog .rfFrame img{width:100%;display:block}
+#rfDialog .rfFrame img:not([src]){visibility:hidden}
+#rfDialog #rfPhoto{position:relative;overflow:hidden;cursor:crosshair;user-select:none}
+#rfBox{position:absolute;pointer-events:none;border:2px solid #ad9fff;box-shadow:0 0 0 1050px #0304137d}
+#rfDialog input{accent-color:var(--accent)}
+#rfDialog .rfSizing input{flex:1;min-width:60px}
+#rfDialog #rfPixels{min-width:74px;font-variant-numeric:tabular-nums}
+#rfDialog #rfHint{color:var(--amber);margin-top:5px}
+#rfDialog #rfKeepRow{display:flex;gap:7px;align-items:center;margin-top:13px}
+#rfDialog footer{border-top:1px solid var(--border);padding-top:15px;margin-top:16px}
+#rfDialog button{white-space:nowrap}
+#rfDialog #rfApply{color:white;background:var(--accent);padding:10px 17px;font-weight:600}
+#rfDialog #rfApply:hover:enabled{background:var(--accent-2);color:white}
+@media (max-height:760px){
+  #rfDialog{padding:15px 18px}
+  #rfDialog header{padding-bottom:10px}
+  #rfDialog .rfViews{margin:12px 0 8px}
+  #rfDialog footer{margin-top:10px;padding-top:10px}
+}
+@media (max-width:720px){
+  #rfDialog .rfViews{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #rfDialog figure:first-child{grid-column:1/-1;width:min(210px,80%);margin:auto}
+  #rfDialog .rfTools{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+}

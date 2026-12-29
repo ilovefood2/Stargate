@@ -4,8 +4,8 @@ from pathlib import Path
 from pipeline import RUNTIME
 
 UI = Path(__file__).with_name("ui")
-SCRIPTS = ("language.js", "workbench.js", "model_settings.js", "model_scan.js", "image_studio.js", "duration.js", "longform.js", "materials.js", "swap.js", "refmods.js", "finishing.js", "scale.js", "advanced.js", "assistant.js", "storyboard.js", "workspace.js", "composer.js", "draft.js", "ssh_gpu.js", "cloud.js", "start.js")
-PUBLIC = {"index.html", "style.css", "materials.css", "model_scan.css", "swap.css", "storyboard.css", "finishing.css", "logo.svg", "prompt-library.json"}
+SCRIPTS = ("language.js", "workbench.js", "model_settings.js", "model_scan.js", "image_studio.js", "duration.js", "longform.js", "materials.js", "swap.js", "refmods.js", "finishing.js", "scale.js", "advanced.js", "assistant.js", "storyboard.js", "workspace.js", "reference_face.js", "composer.js", "draft.js", "ssh_gpu.js", "cloud.js", "start.js")
+PUBLIC = {"index.html", "style.css", "materials.css", "model_scan.css", "swap.css", "reference_face.css", "storyboard.css", "finishing.css", "logo.svg", "prompt-library.json"}
 
 
 @lru_cache(maxsize=1)

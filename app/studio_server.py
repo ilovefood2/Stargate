@@ -537,6 +537,10 @@ class Handler(BaseHTTPRequestHandler):
                 video=j.video_file(name)
                 require(name[:-4] not in active(),"作品仍在生成，请稍后再试")
                 return assets.last_frame(video,name[:-4]+" · 尾帧.png")
+            if key=="reference-face":
+                require(self.headers.get_content_type()=="application/json" and 0<size<1024,"请检查人脸增强参数")
+                import reference_face
+                return reference_face.preview(json.loads(self.rfile.read(size)),j.media)
             if key=="optional-weights":
                 require(self.headers.get_content_type()=="application/json" and size<256,"下载请求无效")
                 return optional_weights.control(json.loads(self.rfile.read(size)).get("action"))
