@@ -935,13 +935,14 @@ body {
 }
 .history-strip {
   flex: none;
-  height: 96px;
+  height: 118px;
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 0 18px;
+  padding: 6px 18px;
   border-top: 1px solid var(--border);
   overflow-x: auto;
+  overflow-y: hidden;
   background: var(--bg-2);
 }
 .history-strip::-webkit-scrollbar {
@@ -956,19 +957,28 @@ body {
   color: var(--dim);
 }
 .hist-card {
-  width: 118px;
+  width: 150px;
   flex: none;
   cursor: pointer;
   position: relative;
 }
-.hist-card video,
 .hist-card .hist-thumb {
-  width: 118px;
-  height: 70px;
+  display: grid;
+  place-items: center;
+  width: 150px;
+  height: 84px;
+  overflow: hidden;
   border-radius: 6px;
-  object-fit: cover;
+  color: var(--muted);
+  font-size: 23px;
   background: var(--panel);
   border: 1px solid var(--border);
+}
+.hist-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .hist-card .hist-name {
   display: block;
@@ -1389,19 +1399,7 @@ body.simple .sec-num {
   color: var(--dim);
 }
 
-.history-strip {
-  flex: none;
-  height: 118px;
-  padding: 8px 18px 10px;
-}
-.hist-card {
-  width: 150px;
-}
-.hist-card video,
-.hist-card .hist-thumb {
-  width: 150px;
-  height: 84px;
-}
+.hist-card .hist-dur:empty { display:none }
 .hist-card .hist-dur {
   position: absolute;
   right: 4px;
@@ -1467,21 +1465,15 @@ body.simple .sec-num {
 .hist-gen .hg-bar i {
   display: block;
   height: 100%;
-  width: 10%;
+  width: 100%;
+  transform-origin: left center;
   background: var(--accent);
   border-radius: 2px;
   animation: hgslide 1.6s ease-in-out infinite;
 }
 @keyframes hgslide {
-  0% {
-    width: 8%;
-  }
-  50% {
-    width: 68%;
-  }
-  100% {
-    width: 8%;
-  }
+  0%, 100% { transform: scaleX(.08); }
+  50% { transform: scaleX(.68); }
 }
 
 /* 旧 .hist-reuse 绝对定位规则由 .hist-actions 容器接管 */

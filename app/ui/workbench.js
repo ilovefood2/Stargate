@@ -1009,8 +1009,7 @@ function addGenPlaceholder(e, prompt = "视频任务") {
     ((s.className = "hist-gen"),
       (s.id = "histGen-" + e),
       (s.dataset.start = Date.now()),
-      (s.innerHTML = '<div class="hg-bar"><i></i></div><div class="hg-text">排队中…</div>'),
-      t.prepend(s));
+      (s.innerHTML = '<div class="hg-bar"><i></i></div><div class="hg-text">排队中…</div>'));
     const label = document.createElement("span");
     label.textContent = prompt;
     label.className = "hg-title";
@@ -1022,6 +1021,7 @@ function addGenPlaceholder(e, prompt = "视频任务") {
     cancel.addEventListener("click", () => cancelVideoJobs([e]));
     s.prepend(label);
     s.append(cancel);
+    t.prepend(s);
   } catch (e) {}
 }
 function startJobPolling() {
@@ -1184,88 +1184,167 @@ function reuseSettings(e) {
         : toast("已复用参数（含种子），可直接重新生成", "success"));
   }
 }
-async function loadHistory() {
-  const e = $("historyStrip");
-  try {
-    const t = (await api("/api/history")).items || [];
-    ((state.history = t), ($("histCount").textContent = t.length ? `${t.length} 个作品` : ""));
-    const jobs = [...e.querySelectorAll(".hist-gen")];
-    if (!t.length) {
-      if (!jobs.length) e.innerHTML = '<span class="history-empty">生成历史将显示在这里</span>';
-      else e.replaceChildren(...jobs);
-      return;
-    }
-    ((e.innerHTML = t
-        .map((e, t) => {
-          const a = API + "/api/output/" + encodeURIComponent(e.name),
-            s = e.settings || {},
-            n = !(void 0 === s.seed || !s.model || s.finish_op),
-            o = s.backend==="cloud" && s.cloud_render
-              ? `${s.cloud_render.provider} · ${s.cloud_render.gpu} · ${s.cloud_render.weights?.base || s.cloud_render.profile}`
-              : n
-              ? `${(s.model || "").replace(/\.(gguf|safetensors)$/i, "").slice(0, 18)} · seed ${s.seed}`
-              : e.name.replace(/\.(mp4|webm|gif)$/i, "");
-          return `<div class="hist-card" data-url="${a}" data-idx="${t}" title="${e.name}">\n        <video src="${a}#t=0.1" muted preload="metadata" playsinline></video>\n        <button type="button" class="hist-trash" title="移到废纸篓">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>删除</button>
-        <span class="hist-dur" style="display:none"></span>\n        <span class="hist-name">${escapeHtml(o)}</span>\n        <div class="hist-actions">\n          <button class="save-movie" title="原样保存这条视频">另存为</button>\n          ${n ? `<button class="hist-reuse" data-idx="${t}" title="复用这组参数（含种子）">复用参数</button>` : ""}\n          ${n && "t2v" === s.mode ? `<button class="hist-regen" data-idx="${t}" title="用这组参数立即再生成一条">再来一张 ↻</button>` : ""}\n          ${"viggle_2x" !== s.mode ? `<button class="hist-up2x" data-idx="${t}" title="用 RelayVSR 把这条视频放大 2 倍">⤢ 2x 放大</button>` : ""}\n        </div>\n      </div>`;
-        })
-        .join("")),
-      e.prepend(...jobs),
-      e.querySelectorAll(".hist-card video").forEach((e) => {
-        e.addEventListener("loadedmetadata", () => {
-          if (isFinite(e.duration) && e.duration > 0) {
-            const t = e.parentElement.querySelector(".hist-dur");
-            t && ((t.textContent = Math.round(10 * e.duration) / 10 + "s"), (t.style.display = ""));
-          }
-        });
-      }),
-      e.querySelectorAll(".hist-card").forEach((e) => {
-        e.addEventListener("click", (t) => {
-          !t.target.closest("button") &&
-            (($("resultVideo").src = e.dataset.url),
-            ($("resultVideo").style.display = "block"),
-            ($("emptyState").style.display = "none"),
-            $("resultVideo")
-              .play()
-              .catch(() => {}));
-        });
-      }),
-      e.querySelectorAll(".hist-reuse").forEach((e) => {
-        e.addEventListener("click", (a) => {
-          (a.stopPropagation(), reuseSettings(t[parseInt(e.dataset.idx)].settings));
-        });
-      }),
-      e.querySelectorAll(".hist-regen").forEach((e) => {
-        e.addEventListener("click", (a) => {
-          a.stopPropagation();
-          (reuseSettings(t[parseInt(e.dataset.idx)].settings),
-            state.serviceReady ? generate() : toast("本地服务尚未就绪，已复用参数，就绪后点击生成", "error"));
-        });
-      }),
-      e.querySelectorAll(".hist-up2x").forEach((e) => {
-        e.addEventListener("click", async (a) => {
-          a.stopPropagation();
-          const s = t[parseInt(e.dataset.idx)];
-          if (state.serviceReady) {
-            if (studioLocale.confirm(`用 RelayVSR 把「${s.name}」放大 2 倍？\n（后台任务，完成后出现在作品库）`))
-              try {
-                const e = await videoCloud.submit({ params: { mode: "viggle_2x", source_video: s.name, seed: -1 } });
-                if (e.error) throw new Error(e.error);
-                (state.activeJobs.push(e.job_id),
-                  addGenPlaceholder(e.job_id, "视频放大 · 2×"),
-                  startJobPolling(),
-                  toast("已加入放大队列", "success"));
-              } catch (e) {
-                toast("提交失败: " + e.message, "error");
-              }
-          } else toast("本地服务尚未就绪，请稍候再试", "error");
-        });
-      }));
-  } catch (t) {
-    if (!e.querySelector(".hist-gen, .hist-card"))
-      e.innerHTML = '<span class="history-empty">历史加载失败</span>';
+// A row of native <video> layers may turn blank when WebKit recomposites
+// the scroller. Use stills here; only the selected movie needs a player.
+let historyRevision = 0, loadingCovers = 0;
+function loadVisibleCovers() {
+  if (loadingCovers >= 2) return;
+  const strip = $("historyStrip"), view = strip.getBoundingClientRect();
+  if (!view.width) return;
+  // Prefetch two neighbours. Recompute the range after each decode, so a
+  // quick scroll doesn't leave the latest viewport behind a queue of old ones.
+  for (const card of strip.querySelectorAll(".hist-card:not([data-cover])")) {
+    const rect = card.getBoundingClientRect();
+    if (rect.left > view.right + 300) break;
+    if (rect.right >= view.left - 300) loadCover(card);
+    if (loadingCovers >= 2) break;
   }
 }
+$("historyStrip").addEventListener("scroll", loadVisibleCovers, {passive:true});
+window.addEventListener("resize", loadVisibleCovers);
+window.addEventListener("focus", loadVisibleCovers);
+document.addEventListener("visibilitychange", loadVisibleCovers);
+
+async function loadCover(card) {
+  ++loadingCovers;
+  card.dataset.cover = "pending";
+  try {
+    const data = await api("/api/history/cover/" + encodeURIComponent(card.title));
+    if (!card.isConnected) return;
+    if (!data.jpeg) throw Error();
+    const image = new Image();
+    image.alt = "";
+    image.src = "data:image/jpeg;base64," + data.jpeg;
+    await image.decode();
+    if (!card.isConnected) return;
+    const thumb = card.querySelector(".hist-thumb");
+    thumb.removeAttribute("title");
+    thumb.replaceChildren(image);
+    if (Number.isFinite(data.seconds) && data.seconds > 0) {
+      card.querySelector(".hist-dur").textContent = Math.round(10 * data.seconds) / 10 + "s";
+    }
+    card.dataset.cover = "ready";
+  } catch {
+    // Keep the playable card and its buttons. Allow retry on the next refresh.
+    card.dataset.cover = "failed";
+    card.querySelector(".hist-thumb").title = "封面暂不可用，点击播放";
+  } finally {
+    --loadingCovers;
+    loadVisibleCovers();
+  }
+}
+
+function historyCard(item, reusable, regenerate) {
+  const card = document.createElement("div");
+  card.className = "hist-card";
+  card.title = item.name;
+  card.dataset.url = API + "/api/output/" + encodeURIComponent(item.name);
+  card.dataset.version = item.cover_version || "";
+  card.innerHTML = `
+    <span class="hist-thumb" aria-hidden="true">▷</span>
+    <button type="button" class="hist-trash" title="移到废纸篓">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>删除</button>
+    <span class="hist-dur"></span>
+    <span class="hist-name"></span>
+    <div class="hist-actions">
+      <button class="save-movie" title="原样保存这条视频">另存为</button>
+      ${reusable ? '<button class="hist-reuse" title="复用这组参数（含种子）">复用参数</button>' : ""}
+      ${regenerate ? '<button class="hist-regen" title="用这组参数立即再生成一条">再来一张 ↻</button>' : ""}
+      ${item.settings?.mode !== "viggle_2x" ? '<button class="hist-up2x" title="用 RelayVSR 把这条视频放大 2 倍">⤢ 2x 放大</button>' : ""}
+    </div>`;
+  return card;
+}
+
+function syncHistoryCards(strip, items) {
+  const existing = new Map([...strip.querySelectorAll(".hist-card")].map(card => [card.title, card]));
+  const names = new Set(items.map(item => item.name));
+  for (const [name, card] of existing) if (!names.has(name)) card.remove();
+  strip.querySelector(".history-empty")?.remove();
+  if (!items.length && !strip.querySelector(".hist-gen")) {
+    strip.innerHTML = '<span class="history-empty">生成历史将显示在这里</span>';
+    return;
+  }
+  // Preserve live queue entries, loaded covers and the horizontal scroll position.
+  let next = strip.querySelector(".hist-card");
+  for (const item of items) {
+    const s = item.settings || {};
+    const reusable = s.seed !== undefined && !!s.model && !s.finish_op;
+    const regenerate = reusable && s.mode === "t2v";
+    const label = s.backend === "cloud" && s.cloud_render
+      ? `${s.cloud_render.provider} · ${s.cloud_render.gpu} · ${s.cloud_render.weights?.base || s.cloud_render.profile}`
+      : reusable ? `${String(s.model).replace(/\.(gguf|safetensors)$/i, "").slice(0, 18)} · seed ${s.seed}`
+      : item.name.replace(/\.(mp4|webm|gif)$/i, "");
+    let card = existing.get(item.name);
+    if (card && (card.dataset.version !== (item.cover_version || "") ||
+        !!card.querySelector(".hist-reuse") !== reusable ||
+        !!card.querySelector(".hist-regen") !== regenerate ||
+        !!card.querySelector(".hist-up2x") !== (s.mode !== "viggle_2x"))) {
+      if (card === next) next = card.nextElementSibling;
+      card.remove();
+      card = null;
+    }
+    if (!card) card = historyCard(item, reusable, regenerate);
+    if (card !== next) strip.insertBefore(card, next);
+    next = card.nextElementSibling;
+    const caption = card.querySelector(".hist-name");
+    if (caption.textContent !== label) caption.textContent = label;
+    if (card.dataset.cover === "failed") delete card.dataset.cover;
+  }
+  loadVisibleCovers();
+}
+
+async function loadHistory() {
+  const strip = $("historyStrip"), revision = ++historyRevision;
+  try {
+    const {items} = await api("/api/history");
+    if (revision !== historyRevision || !Array.isArray(items)) return;
+    syncHistoryCards(strip, items);
+    state.history = items;
+    $("histCount").textContent = items.length ? `${items.length} 个作品` : "";
+  } catch {
+    if (revision === historyRevision && !strip.querySelector(".hist-gen, .hist-card"))
+      strip.innerHTML = '<span class="history-empty">历史加载失败</span>';
+  }
+}
+
+$("historyStrip").addEventListener("click", async event => {
+  const card = event.target.closest(".hist-card");
+  if (!card) return;
+  const button = event.target.closest("button");
+  if (!button) {
+    const player = $("resultVideo");
+    player.src = card.dataset.url;
+    player.style.display = "block";
+    $("emptyState").style.display = "none";
+    player.play().catch(() => {});
+    return;
+  }
+  const item = state.history.find(row => row.name === card.title);
+  if (!item) return;
+  if (button.matches(".hist-reuse,.hist-regen")) {
+    event.stopPropagation();
+    reuseSettings(item.settings);
+    if (button.matches(".hist-regen")) {
+      if (state.serviceReady) generate();
+      else toast("本地服务尚未就绪，请稍候再试", "error");
+    }
+  } else if (button.matches(".hist-up2x")) {
+    event.stopPropagation();
+    if (!state.serviceReady) return toast("本地服务尚未就绪，请稍候再试", "error");
+    if (!studioLocale.confirm(`用 RelayVSR 把「${item.name}」放大 2 倍？\n（后台任务，完成后出现在作品库）`)) return;
+    try {
+      const job = await videoCloud.submit({params:{mode:"viggle_2x",source_video:item.name,seed:-1}});
+      if (job.error) throw new Error(job.error);
+      state.activeJobs.push(job.job_id);
+      addGenPlaceholder(job.job_id, "视频放大 · 2×");
+      startJobPolling();
+      toast("已加入放大队列", "success");
+    } catch (error) {
+      toast("提交失败: " + error.message, "error");
+    }
+  }
+});
+
 $("historyStrip").addEventListener(
   "click",
   async (ev) => {
@@ -1299,7 +1378,9 @@ $("historyStrip").addEventListener(
         if (!state.activeJobs.length) $("emptyState").style.display = "flex";
       }
       const strip = $("historyStrip");
+      ++historyRevision;
       for (const item of strip.querySelectorAll(".hist-card")) if (item.title === name) item.remove();
+      loadVisibleCovers();
       state.history = state.history.filter((item) => item.name !== name);
       $("histCount").textContent = state.history.length ? state.history.length + " 个作品" : "";
       if (!state.history.length && !state.activeJobs.length) await loadHistory();

@@ -403,7 +403,7 @@ def history():
             data=json.loads((path.parent/"job.json").read_text())
             if data.get("mode")=="test-pattern":continue
             if not isinstance(data,dict) or (data.get("model") not in allowed and data.get("backend")!="cloud" and data.get("mode") not in ("montage","excerpt","finish","metal_scale","face_preview")):data={"mode":data.get("mode","")} if isinstance(data,dict) else {}
-            items.append(dict(name=name,settings=data))
+            items.append(dict(name=name,settings=data,cover_version=materials.cover_version(path)))
         except Exception:continue
     return dict(items=items)
 def templates(body=None):
@@ -640,6 +640,8 @@ class Handler(BaseHTTPRequestHandler):
                             active=current,unfinished=None if current else im.unfinished())
             if key=="system":return machine()
             if key=="history":return history()
+            if key.startswith("history/cover/"):
+                return materials.video_cover(j.video_file(key[len("history/cover/"):]))
             if key in ("models","loras","text_encoders","vae"):
                 catalog=j.catalog_ui(remote=True) if params.get("colab")==["1"] else j.catalog_ui()
                 result={key:catalog[key]}

@@ -1,6 +1,9 @@
 """Local media catalog. Existing upload IDs stay valid, even for duplicates."""
 from contextlib import closing, contextmanager
+from functools import lru_cache
+import base64
 import hashlib
+import math
 from pathlib import Path
 import os
 import re
@@ -11,7 +14,7 @@ import threading
 import time
 import uuid
 
-from pipeline import CLEAN, require, room, GIB
+from pipeline import CLEAN, require, room, GIB, probe
 
 MIME = dict(jpg="image/jpeg", jpeg="image/jpeg", heic="image/heic", heif="image/heif",
             png="image/png", bmp="image/bmp", tiff="image/tiff", webp="image/webp", gif="image/gif",
@@ -32,6 +35,39 @@ def content_type(name):
     m = MEDIA_ID.fullmatch(name) if isinstance(name, str) else None
     require(m and m[1] in MIME, "素材编号无效")
     return MIME[m[1]]
+
+
+# Keep the gallery independent of WebKit's video player surfaces. Decode only
+# visible covers, with bounded memory and CPU even during a fast horizontal scroll.
+_cover_slots = threading.BoundedSemaphore(2)
+
+
+def cover_version(path):
+    stat = Path(path).stat()
+    return f"{stat.st_ino}-{stat.st_size}-{stat.st_mtime_ns}"
+
+
+def video_cover(path):
+    with _cover_slots:
+        return _video_cover(str(path), cover_version(path))
+
+
+@lru_cache(maxsize=96)
+def _video_cover(path, version):
+    _, seconds, _ = probe(path)
+    if not math.isfinite(seconds) or seconds < 0:
+        seconds = 0
+    # Match the old 0.1 s still, including clips too short for that offset.
+    for offset in (["0.1", "0"] if seconds > 0.1 else ["0"]):
+        result = subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-ss", offset,
+            "-i", path, "-map", "0:v:0", "-frames:v", "1", "-an", "-sn",
+            "-vf", "scale=300:168:force_original_aspect_ratio=increase,crop=300:168",
+            "-threads", "1", "-q:v", "3", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1",
+        ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=CLEAN, timeout=10)
+        if result.returncode == 0 and result.stdout.startswith(b"\xff\xd8"):
+            return dict(seconds=seconds, jpeg=base64.b64encode(result.stdout).decode("ascii"))
+    raise ValueError("无法读取视频封面")
 
 
 class Library:
