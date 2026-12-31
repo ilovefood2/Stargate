@@ -75,7 +75,7 @@ async function installVideoDraft() {
       if (!valid({...params,model})||!["magi2","viggle","diffusers_video"].includes(params.mode)&&
         ["width","height","seed"].some(k=>!$(k).value||!$(k).checkValidity())) throw Error();
       delete params.live_preview;
-      delete params.license_region_confirmed;
+      for(const key of Object.keys(params))if(key.startsWith("license_"))delete params[key];
       raw=JSON.stringify({...params,model,frameMode:params.mode!=="magi2"&&$("duration").value==="frames"&&!params.longform});
     } catch {
       status.textContent="请补全视频参数，原草稿已保留";

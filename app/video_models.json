@@ -212,7 +212,7 @@
   "ltx": {
     "repo": "Lightricks/LTX-Video",
     "revision": "8984fa25007f376c1a299016d0957a37a2f797bb",
-    "label": "LTX-Video · 2B T2V/I2V",
+    "label": "LTX-Video 0.9 · 2B · Research only",
     "fps": 24,
     "stride": 8,
     "steps": 30,
@@ -290,7 +290,7 @@
         "265ca87cb5dff5e37f924286e957324e282fe7710a952a7dafc0df43883e2010"
       ]
     },
-    "license": "LTX Video 0.9 model license",
+    "license": "LTX Video 0.9 RAIL-M (academic/research only)",
     "local": true,
     "slug": "LTX-Video"
   }

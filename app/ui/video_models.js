@@ -13,31 +13,84 @@ window.videoModelStudio=(()=>{
     </div><p id="vmInfo" class="info-note"></p><p id="vmError" role="status" class="vm-error"></p>`;
   $("secParams").querySelector(".section-head").after(panel);
   license.id="videoLicense";license.hidden=true;
-  license.innerHTML='<p id="vmLicenseText" class="info-note"></p><label class="vm-license-check"><input id="vmLicenseCheck" type="checkbox"><span id="vmLicenseLabel"></span></label>';
+  license.innerHTML='<p id="vmLicenseText" class="info-note"></p><button type="button" class="text-btn" id="vmLicenseLink"></button><div id="vmLicenseRegions" class="vm-grid"><label><span id="vmUserRegionLabel"></span><select id="vmUserRegion" class="select sm"></select></label><label id="vmNodeRegionRow"><span id="vmNodeRegionLabel"></span><select id="vmNodeRegion" class="select sm"></select></label></div><label class="vm-license-check"><input id="vmLicenseCheck" type="checkbox"><span id="vmLicenseLabel"></span></label>';
   $("activeModelPath").after(license);
   Object.assign(studioEnglish,{"横屏":"Landscape","竖屏":"Portrait","原始尺寸":"Native size","1080p · 裁剪":"1080p · cropped","其他视频模型":"Other video models","固定版本 Diffusers 目录，需要完整 SHA256 校验。":"Pinned Diffusers snapshot; complete checksum verification required.","H3 FL2VA · 固定版本 GGUF。":"H3 FL2VA · pinned GGUF.","分镜功能需要 H3 模型":"Storyboard currently requires H3.","当前分镜使用 H3 模型":"Storyboard currently requires H3."});
   const model=()=>state.models.find(m=>m.name===pick.value);
   const active=()=>model()?.family==="video-diffusers";
-  const restricted=()=>model()?.sulphur||model()?.name==="hunyuan";
+  const licenseKey=()=>model()?.sulphur?"sulphur":model()?.name==="hunyuan"?"hunyuan":model()?.name==="ltx"?"ltx":"";
+  const restricted=()=>!!licenseKey();
   const cloud=()=>videoCloud.active();
-  const licenseOK=()=>!restricted()||$("vmLicenseCheck").checked;
-  const clearLicense=()=>$("vmLicenseCheck").checked=false;
+  const countries=new Set("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" "));
+  const eu="AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE AX GF GP MQ RE YT MF".split(" "),us="US AS GU MP PR UM VI".split(" ");
+  const denied=key=>new Set(key==="sulphur"?[...eu,...us,"GB","KR"]:key==="hunyuan"?[...eu,"GB","KR"]:[]);
+  const eligible=(region,key)=>countries.has(region)&&!denied(key).has(region);
+  const regionsOK=()=>licenseKey()==="ltx"||eligible($("vmUserRegion").value,licenseKey())&&(!cloud()||eligible($("vmNodeRegion").value,licenseKey()));
+  const licenseOK=()=>!restricted()||$("vmLicenseCheck").checked&&regionsOK();
+  function clearLicense(){ $("vmLicenseCheck").checked=false;$("vmUserRegion").value="";$("vmNodeRegion").value=""; }
+  function licenseFields(){
+    if(!restricted())return {};
+    if(licenseKey()==="ltx")return {license_use_confirmed:licenseOK(),license_use:"academic_research"};
+    return {license_use_confirmed:licenseOK(),license_use:"license_permitted",license_region_confirmed:licenseOK(),
+      license_user_region:$("vmUserRegion").value,...(cloud()?{license_node_region:$("vmNodeRegion").value}:{})};
+  }
+  const licenseFile={sulphur:"model-license-sulphur.txt",hunyuan:"model-license-hunyuan.txt",ltx:"model-license-ltx.txt"};
+  let showingLicense=false;
+  $("vmLicenseLink").onclick=async()=>{
+    if(showingLicense||!licenseFile[licenseKey()])return;
+    showingLicense=true;
+    try{
+      const reply=await fetch(API+"/"+licenseFile[licenseKey()]);
+      if(!reply.ok)throw Error("License file unavailable");
+      const content=await reply.text();
+      if(!content||content.length>100000)throw Error("Invalid license");
+      const reader=document.createElement("dialog");reader.className="vm-license-reader";
+      reader.setAttribute("aria-label",tr("原始模型许可条款","Original model license"));
+      const header=document.createElement("header"),title=document.createElement("strong"),close=document.createElement("button"),pre=document.createElement("pre");
+      title.textContent=tr("原始模型许可条款（随应用提供）","Original model license (bundled locally)");
+      close.type="button";close.textContent=tr("关闭","Close");close.onclick=()=>reader.close();header.append(title,close);
+      pre.textContent=content;reader.append(header,pre);document.body.append(reader);
+      reader.onclose=()=>{reader.remove();showingLicense=false;$("vmLicenseLink").focus()};reader.showModal();close.focus();
+    }catch(err){showingLicense=false;toast(tr("无法读取内置许可，先不要生成。","Bundled license unavailable. Do not proceed."),"error")}
+  };
   const sizes={preview:[320,192],480:[832,480],720:[1280,704]};
   const get=()=>{
     const resolution=$("vmRes").value, portrait=$("vmAspect").value==="portrait";
     const [w,h]=sizes[resolution], seconds=Number($("vmSec").value), m=model(), fps=m?.fps||24;
     return {resolution,portrait,width:portrait?h:w,height:portrait?w:h,seconds,steps:Number($("vmSteps").value),seed:Number($("vmSeed").value),length:seconds*fps+1,quality:$("vmQuality").value};
   };
-  let priorKey="",lastModel="",settings={};
+  let priorKey="",lastModel="",settings={},regionsKey="";
   function hide(){panel.hidden=license.hidden=true;document.body.classList.remove("video-family-active");clearLicense();priorKey="";}
   function updateLicense(){
     const m=model(),needed=restricted(),key=(m?.name||"")+"|"+videoCloud.selectionKey();
     if(priorKey!==key){clearLicense();priorKey=key;}
     license.hidden=!needed;
     if(!needed)return;
-    const exclude=m.sulphur?tr("欧盟、英国、韩国、美国","EU, UK, South Korea and US"):tr("欧盟、英国、韩国","EU, UK and South Korea");
-    $("vmLicenseText").textContent=tr("模型许可不允许在以下地区使用："+exclude+"。请核对实际使用地及云端节点地域。","Model license excludes "+exclude+". Check your location and the GPU region.");
-    $("vmLicenseLabel").textContent=tr("我已确认使用地及节点均符合该模型许可","I confirm both my location and the compute node comply with the model license.");
+    const kind=licenseKey();
+    $("vmLicenseRegions").hidden=kind==="ltx";
+    $("vmNodeRegionRow").hidden=!cloud();
+    $("vmLicenseLink").textContent=tr("阅读原始完整许可（本机）","Read the original license (local copy)");
+    if(kind==="ltx"){
+      $("vmLicenseText").textContent=tr("LTX-Video 2B v0.9 · RAIL-M：仅限学术或研究用途，不可商用。模型由使用者自行按许可下载。","LTX-Video 2B v0.9 · RAIL-M: academic or research purposes only; not commercial. Users obtain weights under the model license.");
+      $("vmLicenseLabel").textContent=tr("我已阅读并接受完整许可，本次仅用于学术或研究，遵守用途限制。","I have read and accept the license. This job is solely for academic or research purposes and follows all use restrictions.");
+      return;
+    }
+    const exclude=kind==="sulphur"?tr("欧盟、英国、韩国、美国","EU, UK, South Korea and US"):tr("欧盟、英国、韩国","EU, UK and South Korea");
+    $("vmLicenseText").textContent=tr("许可排除："+exclude+"。请选择你当前实际所在地及（如适用）云平台控制台核实的节点国家/地区。未知或排除地区不得生成。Stargate 软件可用性不代表模型授权。","License excludes "+exclude+". Select your actual location and, for cloud jobs, the node country verified in your provider console. Unknown or excluded locations cannot proceed. App availability is not model authorization.");
+    $("vmLicenseLabel").textContent=tr("我已阅读并接受完整许可，确认实际使用地、运行地、用途与输出使用均符合许可及适用限制（含商业授权条件）。","I have read and accept the complete license and confirm my actual location, compute location, intended use and output use meet all restrictions, including commercial-license conditions.");
+    $("vmUserRegionLabel").textContent=tr("我当前所在地","My actual location");
+    $("vmNodeRegionLabel").textContent=tr("已核实节点所在地","Verified GPU node location");
+    const locale=document.documentElement.lang==="en"?"en":"zh-Hans",rk=kind+"|"+locale;
+    if(regionsKey!==rk){
+      regionsKey=rk;let names;
+      try{names=new Intl.DisplayNames([locale],{type:"region"})}catch{}
+      const rows=[...countries].map(code=>[code,names?.of(code)||code]).sort((a,b)=>a[1].localeCompare(b[1],locale));
+      for(const id of ["vmUserRegion","vmNodeRegion"]){
+        const select=$(id),old=select.value;select.replaceChildren(new Option(tr("请选择实际国家/地区","Choose actual country/region"),""));
+        for(const [code,label] of rows)select.add(new Option(label+" ("+code+")"+(eligible(code,kind)?"":tr(" · 不适用"," · excluded")),code));
+        select.value=old;
+      }
+    }
   }
   function blockReason(){
     const m=model();
@@ -45,7 +98,7 @@ window.videoModelStudio=(()=>{
     if(cloud()&&m.name==="sulphur3_q4_k_m.gguf")return tr("Sulphur Q4 用于本机，请选择云端 BF16","Sulphur Q4 is Mac-only. Choose cloud BF16.");
     if(cloud()&&(videoCloud.provider()!=="hyperstack"||videoCloud.tela()))return tr("请选择 Hyperstack 标准 CUDA（关闭 tela）","Select Hyperstack standard CUDA (disable tela).");
     if(!cloud()&&!m.available)return m.local===false?tr("HunyuanVideo 仅支持 80GB 级云端 GPU","HunyuanVideo requires an 80GB-class cloud GPU."):tr("模型尚未完整安装或校验，请核对模型路径","Model is not installed/verified. Check Model Paths.");
-    if(!licenseOK())return tr("请先确认模型地域许可","Confirm the model's territorial license.");
+    if(!licenseOK())return licenseKey()==="ltx"?tr("LTX v0.9 仅限学术/研究，请确认用途许可","Confirm LTX v0.9 academic/research use."):tr("请确认模型许可、实际使用地及云端节点地域","Confirm the license, actual user location and cloud node region.");
     if(!active())return "";
     const p=get();
     if(m.name==="wan21"&&p.resolution==="720")return tr("Wan 1.3B 仅支持预览或 480p","Wan 1.3B supports preview or 480p.");
@@ -88,7 +141,7 @@ window.videoModelStudio=(()=>{
     // Keep the draft independent of a territorial approval: check it again on every submit.
     const params={mode:"diffusers_video",prompt:$("prompt").value,...p,duration_mode:"manual"};
     if(state.mode==="i2v"&&uploaded.first)params.image_path=uploaded.first;
-    if(restricted())params.license_region_confirmed=licenseOK();
+    if(restricted())Object.assign(params,licenseFields());
     return {model:m.name,params};
   }
   function restore(p){
@@ -107,10 +160,11 @@ window.videoModelStudio=(()=>{
   }
   for(const id of ["vmRes","vmAspect","vmSec","vmSteps","vmSeed","vmQuality","vmLicenseCheck"])
     $(id).addEventListener("change",()=>{if(active())settings[model().name]=get();refresh()});
+  for(const id of ["vmUserRegion","vmNodeRegion"])$(id).addEventListener("change",()=>{$("vmLicenseCheck").checked=false;refresh()});
   window.addEventListener("computechange",refresh);
   new MutationObserver(()=>{if(active()||restricted())refresh()}).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
   new MutationObserver(()=>{if(active())refresh()}).observe($("thumbFirst"),{childList:true});
-  return {active,sync,hide,draft,restore,licenseOK,clearLicense,blockReason,
+  return {active,sync,hide,draft,restore,licenseOK,licenseFields,clearLicense,afterSubmit:()=>{if(restricted()){$("vmLicenseCheck").checked=false;refresh()}},blockReason,
     summary:()=>{const m=model(),p=get();return [m.label,p.width+" × "+p.height,p.seconds+" s",p.steps+tr(" 步"," steps"),m.fps+" fps",cloud()?"Hyperstack":"Mac"].join(" · ")},
     actionLabel:()=>tr("生成 "+model().label.split(" · ")[0]+" 视频"+(cloud()?"（云端）":""),"Generate "+model().label.split(" · ")[0]+" video"+(cloud()?" (cloud)":""))};
 })();

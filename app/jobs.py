@@ -239,8 +239,10 @@ def resolve(data, *, remote=False, cloud_sheet=False):
             f"当前模式需要 {expected}，请重新选择对应模型")
     slot="ref2va" if ref else "fl2va"
     custom=slot in cfg and name==mp.custom_id(slot,cfg[slot])
+    if vm.known_sulphur(models[name]):
+        require(name==vm.SULPHUR and not remote,"已识别 Sulphur-3 权重；请从专用 Sulphur-3 选项生成并确认许可，不要使用通用模型路径")
     if name in (vm.SULPHUR,vm.SULPHUR_CLOUD):
-        require(p.get("license_region_confirmed") is True,"请确认 Sulphur-3 使用者与运行节点位于许可地区")
+        spec["model_license"]=vm.license_scope(p,"sulphur",remote)
         require(not flash and mode in ("t2v","i2v","flf2v"),"Sulphur-3 使用 H3 FL2VA")
         if name==vm.SULPHUR:
             require(not remote,"Sulphur-3 GGUF 用于本机 Metal；云端请选择 BF16")

@@ -5,6 +5,7 @@ from pipeline import RUNTIME
 
 UI = Path(__file__).with_name("ui")
 SCRIPTS = ("language.js", "media_views.js", "workbench.js", "model_settings.js", "model_scan.js", "image_studio.js", "duration.js", "longform.js", "takes.js", "materials.js", "swap.js", "refmods.js", "finishing.js", "scale.js", "advanced.js", "assistant.js", "storyboard.js", "workspace.js", "reference_face.js", "composer.js", "draft.js", "ssh_gpu.js", "tela.js", "cloud.js", "cloud_compare.js", "skills.js", "assistant_control.js", "assistant_media.js", "glimmer.js", "render_plan.js", "magi.js", "video_models.js", "precision.js", "inspiration.js", "task_manager.js", "workbench_ux.js", "start.js")
+MODEL_LICENSE_FILES={"model-license-wan.txt":"Wan2.1-Apache-2.0.txt","model-license-ltx.txt":"LTX-Video-2B-v0.9-RAIL-M.txt","model-license-sulphur.txt":"MiniMax-H3-Community.txt","model-license-hunyuan.txt":"Tencent-HunyuanVideo-Community.txt"}
 PUBLIC = {"index.html", "style.css", "materials.css", "model_scan.css", "swap.css", "reference_face.css", "storyboard.css", "magi.css", "video_models.css", "finishing.css", "task_manager.css", "workbench_ux.css", "logo.svg", "prompt-library.json"}
 
 
@@ -20,6 +21,8 @@ def script():
 def page(path):
     if path == "app.js":
         return script()
+    if path in MODEL_LICENSE_FILES:
+        return (UI.parent/"model_notices"/MODEL_LICENSE_FILES[path]).read_bytes()
     if path not in PUBLIC:
         raise FileNotFoundError(path)
     if path == "prompt-library.json":

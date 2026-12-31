@@ -2,7 +2,8 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
-## 2.39.2 · Build 65 (development / 开发版)
+## 2.39.2 · Build 66
+- Release preflight: identify exact LTX 2B v0.9 RAIL-M research-only snapshot; include model-source/license notices; enforce explicit permitted-country and use confirmations for Sulphur-3/HunyuanVideo, and academic/research confirmation for LTX. No weight files shipped.
 - Storyboard bulk settings: fill only selected generation shots, choose duration/seed/continuation separately, keep explicit overrides by default or opt into replacement. Fixed/increment/random/follow seeds and explicit/follow duration remain editable before a batch is reviewed.
 - Per-shot automatic last-frame continuation decodes the preceding selected successful clip's actual final usable frame. Text generation becomes H3 first-frame generation; References use the decoded frame as an additional composition reference. Fixed 22/39/56-frame overlap is distinct, and explicit Off overrides global chaining. Actual decoded frame count/index and FPS are recorded when known. No change to an active batch or automatic paid submission.
 

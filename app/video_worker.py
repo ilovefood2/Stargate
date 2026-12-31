@@ -112,12 +112,19 @@ def render(p,folder,device,root):
     finally:writer.close()
 
 
+def validate_license_packet(job,key):
+    expected={"ltx":"ltx-0.9-rail-m-academic-research","hunyuan":"hunyuan-community-permitted-use"}.get(key)
+    if expected and job.get("model_license")!=expected:raise ValueError("Model license acceptance required before download")
+    repo=job["weights"]["video_diffusers"].get("repo","").lower()
+    if repo!={"wan21":"wan-ai/wan2.1-t2v-1.3b-diffusers","ltx":"lightricks/ltx-video","hunyuan":"hunyuanvideo-community/hunyuanvideo"}[key]:raise ValueError("Wrong licensed model family")
+
 def run(job):
-    from cuda_weights import fetch
-    import torch
     if not job.get("video_diffusers") or len(job.get("parts",[]))!=1 or set(job["weights"])!={"video_diffusers"}:
         raise ValueError("Invalid video job")
-    p=job["parts"][0];validate(p)
+    p=job["parts"][0];key=validate(p)
+    validate_license_packet(job,key)
+    from cuda_weights import fetch
+    import torch
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():raise RuntimeError("CUDA BF16 required")
     if not os.environ.get("SG_WORKSPACE_CACHE"):raise ValueError("Verified scratch workspace required")
     setup()

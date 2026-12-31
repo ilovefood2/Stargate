@@ -96,6 +96,8 @@ def models(s):
     selected,local={},{}
     def add(field,p):
         item=source_for(p)
+        if str(item.get("repo","")).lower() in ("sulphurai/sulphur-3","abiray/sulphur-3-gguf"):
+            require(field=="base" and s.get("sulphur") and s.get("model_license")==vm.LICENSE_SCOPE["sulphur"],"Sulphur-3 只能通过专用模型选项和许可确认下载")
         selected[field]=item
         if not is_virtual(p):local[str(p)]=item["sha256"]
     mode=s["mode"]
@@ -241,7 +243,7 @@ def review(s):
     uploads=[]
     notes=[]
     if s.get("sulphur"):
-        notes.append("Sulphur-3 · MiniMax H3 Community License · 使用者与运行节点需位于许可地区；已确认。 / Licensed territory confirmed by user; EU, UK, South Korea and US excluded.")
+        notes.append("Sulphur-3 · MiniMax H3 Community License · 实际使用地、运行节点地域及许可用途已确认。 / Actual user location, node and licensed use confirmed; EU, UK, South Korea and US excluded.")
     if s["weight_names"].get("base")=="minimax_h3_ref2va_pruned_bf16.safetensors":
         notes.append("H3 Ref2VA BF16 · Qwen3-VL BF16 · 视频 FP16 · 音频 FP32 · 无加速 LoRA")
         notes.append("编码与采样分阶段加载。基础权重 97.55 GB，附加模型另计。")
@@ -479,6 +481,7 @@ class Packet:
 
     def write(self):
         job=dict(schema=2,gpu=self.s["cloud"]["gpu"],weights=self.s["weights"],parts=self.parts)
+        if self.s.get("model_license"):job["model_license"]=self.s["model_license"]
         if self.s.get("video_diffusers"):job["video_diffusers"]=True
         if self.s.get("magi"):
             job["magi2"]=True

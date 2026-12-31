@@ -19,6 +19,10 @@ with tempfile.TemporaryDirectory(prefix="sg-board-fixture-") as tmp:
         shots=[dict(index=i,title=f"Fixture {i+1}",model="",params={"mode":"ref2v","prompt":""},
                     source=name,carry=0,slice=True,range={"start":i,"end":i+1},sound="",**{"pass":True}) for i in range(2)]
         req={"op":"prepare","request":uuid.uuid4().hex,"shots":shots,"merge":True,"relay":False,"cloud":{"provider":"local"}}
+        for route,filename in (("model-license-wan.txt","Wan2.1-Apache-2.0.txt"),("model-license-ltx.txt","LTX-Video-2B-v0.9-RAIL-M.txt"),("model-license-sulphur.txt","MiniMax-H3-Community.txt"),("model-license-hunyuan.txt","Tencent-HunyuanVideo-Community.txt")):
+            model_notice=bundle/"Contents/Resources/model_notices"/filename
+            if model_notice.is_file():
+                with urllib.request.urlopen(base+route,timeout=10) as response:assert response.read()==model_notice.read_bytes()
         preview=api(req);assert preview["count"]==2 and preview["paid_count"]==0
         assert not list((root/"outputs/Stargate").glob("*/video.mp4"))
         ticket=preview["ticket"];initial=api({"op":"confirm","ticket":ticket})["batch"];assert initial["count"]==2

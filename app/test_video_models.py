@@ -6,9 +6,12 @@ import video_models as v
 import video_worker as worker
 import pipeline as g
 import colab_workbench as wb
-import cloud, ssh_node, ssh_runner
+import cloud, ssh_node, ssh_runner, jobs, cuda_worker, model_paths
 
 class VideoModels(unittest.TestCase):
+    licensed=dict(license_region_confirmed=True,license_use_confirmed=True,
+                  license_use="license_permitted",license_user_region="CA",license_node_region="CA")
+    research=dict(license_use_confirmed=True,license_use="academic_research")
     def request(self,model="wan21",**kw):
         return dict(model=model,params=dict(mode="diffusers_video",prompt="synthetic cloud",resolution="480",
                    portrait=False,seconds=3,steps=20,seed=42,quality="native",**kw))
@@ -45,12 +48,12 @@ class VideoModels(unittest.TestCase):
             with patch.object(v,"local_status",return_value={"wan21":{"ready":True},"ltx":{"ready":True}}),patch.object(v,"folder",return_value=p):
                 wan=v.resolve(self.request(),lambda x:image)
                 self.assertEqual((wan["backend"],wan["width"],wan["height"],wan["fps"],wan["frames"]),("video_mps",832,480,16,49))
-                b=self.request("ltx",image_path="0"*32+".png")
+                b=self.request("ltx",image_path="0"*32+".png",**self.research)
                 b["params"].update(portrait=True)
                 ltx=v.resolve(b,lambda x:image)
                 self.assertEqual((ltx["width"],ltx["height"],ltx["fps"],ltx["frames"]),(480,832,24,73))
                 self.assertEqual(ltx["images"],[str(image)])
-                for b in [self.request("hunyuan",license_region_confirmed=True),self.request("wan21",image_path="0"*32+".png")]:
+                for b in [self.request("hunyuan",**self.licensed),self.request("wan21",image_path="0"*32+".png")]:
                     with self.assertRaises(ValueError):v.resolve(b,lambda x:image)
                 for field,value in [("seconds",4),("resolution","720"),("steps",61),("lora_name","unsupported")]:
                     b=self.request();b["params"][field]=value
@@ -61,14 +64,14 @@ class VideoModels(unittest.TestCase):
         card=dict(uuid="synthetic",gpu="A100",total=81920)
         with patch.object(ssh_node,"lookup",return_value={"uuid":"synthetic","target":{"address":"127.0.0.1","port":22}}),patch.object(ssh_node,"saved",return_value={"cards":[card]}):
             with self.assertRaises(ValueError):v.resolve(self.request("hunyuan"),str,cfg)
-            s=v.resolve(self.request("hunyuan",license_region_confirmed=True),str,cfg)
+            s=v.resolve(self.request("hunyuan",**self.licensed),str,cfg)
             self.assertEqual(s["backend"],"cloud")
             self.assertEqual(s["fps"],24)
             self.assertEqual(s["cloud"]["gpu"],"A100")
             self.assertEqual(ssh_node.storage_kind(s),"workspace")
             self.assertEqual(v.review(s)["download"],round(v.total(v.MODELS["hunyuan"])/1e9,2))
             card["total"]=40960
-            with self.assertRaises(ValueError):v.resolve(self.request("hunyuan",license_region_confirmed=True),str,cfg)
+            with self.assertRaises(ValueError):v.resolve(self.request("hunyuan",**self.licensed),str,cfg)
             with self.assertRaises(ValueError):v.resolve(self.request(),str,dict(cfg,provider="colab"))
             with tempfile.TemporaryDirectory() as tmp:
                 p=Path(tmp);packet=wb.Packet(s,p,wb.stamp(s));packet.parts.append(v.part(s,packet))
@@ -80,9 +83,54 @@ class VideoModels(unittest.TestCase):
                     self.assertEqual(worker.validate(job["parts"][0]),"hunyuan")
                     self.assertIn("video_diffusers",job["weights"])
                     self.assertNotIn("license_region_confirmed",str(job))
+                    self.assertNotIn("license_user_region",str(job))
+                    self.assertNotIn("license_node_region",str(job))
+                    self.assertEqual(job["model_license"],v.LICENSE_SCOPE["hunyuan"])
+                    worker.validate_license_packet(job,"hunyuan")
                 opts=json.loads((p/"options.json").read_text())
                 self.assertEqual(opts["storage"],"workspace")
                 self.assertGreater(sum(x["size"] for x in opts["capacity"]),0)
+
+    def test_acknowledgement_cannot_be_only_boolean_or_unknown_region(self):
+        for key in ("sulphur","hunyuan"):
+            with self.assertRaises(ValueError):v.license_scope({"license_region_confirmed":True},key,True)
+            for region in ("DE","GB","KR","XX",""):
+                for field in ("license_user_region","license_node_region"):
+                    with self.assertRaises(ValueError):v.license_scope(dict(self.licensed,**{field:region}),key,True)
+            self.assertEqual(v.license_scope(self.licensed,key,True),v.LICENSE_SCOPE[key])
+        for field in ("license_user_region","license_node_region"):
+            with self.assertRaises(ValueError):v.license_scope(dict(self.licensed,**{field:"US"}),"sulphur",True)
+        self.assertEqual(v.license_scope(dict(self.licensed,license_user_region="US"),"hunyuan",True),v.LICENSE_SCOPE["hunyuan"])
+        self.assertEqual(v.license_scope(dict(self.licensed,license_node_region=""),"sulphur",False),v.LICENSE_SCOPE["sulphur"])
+        with self.assertRaises(ValueError):v.license_scope(dict(self.licensed,license_use="commercial"),"ltx",True)
+        with self.assertRaises(ValueError):v.license_scope({},"ltx",False)
+        self.assertEqual(v.license_scope(self.research,"ltx",True),v.LICENSE_SCOPE["ltx"])
+
+    def test_remote_requires_model_specific_scope_before_fetch(self):
+        for key in ("ltx","hunyuan"):
+            job={"weights":v.weights(key)}
+            with self.assertRaises(ValueError):worker.validate_license_packet(job,key)
+            job["model_license"]=v.LICENSE_SCOPE[key];worker.validate_license_packet(job,key)
+            with self.assertRaises(ValueError):worker.validate_license_packet(job,"wan21")
+        job=dict(weights={"base":v.SULPHUR_REMOTE})
+        with self.assertRaises(ValueError):cuda_worker.validate_model_license(job)
+        job["model_license"]=v.LICENSE_SCOPE["sulphur"];cuda_worker.validate_model_license(job)
+
+    def test_known_sulphur_weights_cannot_use_generic_picker(self):
+        from types import SimpleNamespace
+        # A test path shaped as a known checkpoint. No model bytes, hashing or GPU.
+        with patch.object(jobs,"catalog",return_value=({jobs.FL:Path("/synthetic/checkpoint.gguf")},{},{},{})),patch.object(v,"known_sulphur",return_value=True),patch.object(model_paths,"read",return_value={}):
+            with self.assertRaisesRegex(ValueError,"Sulphur-3"):
+                jobs.resolve(dict(model=jobs.FL,params=dict(mode="t2v",prompt="synthetic",seed=42,width=832,height=480,seconds=2)))
+        spec=dict(mode="t2v",model="/synthetic/derivative.safetensors")
+        with patch.object(wb,"source_for",return_value=v.SULPHUR_REMOTE):
+            with self.assertRaisesRegex(ValueError,"Sulphur-3"):wb.models(spec)
+
+    def test_licenses_served_from_local_exact_files(self):
+        import webui
+        for name,filename in webui.MODEL_LICENSE_FILES.items():
+            self.assertEqual(webui.page(name),(Path(webui.__file__).parent/"model_notices"/filename).read_bytes())
+        with self.assertRaises(FileNotFoundError):webui.page("../model_notices/NOTICE")
 
     def test_worker_frame_contract(self):
         part=dict(mode="diffusers_video",family="ltx",width=832,height=480,seconds=3,steps=20,seed=42,frames=73,fps=24,prompt="sample",image="input0.png")

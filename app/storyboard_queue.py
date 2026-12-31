@@ -151,6 +151,7 @@ def normalize_entry(raw,i):
     elif carry in TAILS:
         require(i>0 and not e["pass"] and p["mode"] in ("t2v","ref2v"),"固定尾段需要已选上一镜")
     e["carry"]=carry or 0
+    require(not any(k.startswith("license_") for k in p),"受区域或用途限制的独立模型须单镜核对许可")
     require(not any(p.get(x) for x in ("finish_op","finish_source","auto_face","take_edit","magi_refine_source","license_region_confirmed")),"分镜续写只能由已选上一镜生成")
     if not e["pass"]:
         if p.get("seed",-1)==-1:p["seed"]=secrets.randbelow(2**31)

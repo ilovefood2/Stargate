@@ -29,6 +29,11 @@ WEIGHTS = {
 }
 
 
+def validate_model_license(job):
+    if any(str(row.get("repo","")).lower() in ("sulphurai/sulphur-3","abiray/sulphur-3-gguf") for row in job.get("weights",{}).values()) and job.get("model_license")!="minimax-h3-community-permitted-use":
+        raise ValueError("Sulphur-3 license acceptance required before download")
+
+
 def matches_gpu(gpu,device):
     # G4 is the Colab accelerator label. CUDA reports the physical NVIDIA model.
     if gpu=="G4":
@@ -192,6 +197,7 @@ def main():
     os.environ.update(HF_HUB_DISABLE_IMPLICIT_TOKEN="1",HF_HUB_DISABLE_TELEMETRY="1",
                       HF_HUB_DISABLE_PROGRESS_BARS="1",PIP_NO_INPUT="1")
     if job.get("schema")==2:
+        validate_model_license(job)
         sys.path.insert(0,str(Path.cwd()))
         sys.modules["cuda_worker"]=sys.modules[__name__]
         if job.get("video_diffusers"):

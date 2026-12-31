@@ -1047,7 +1047,7 @@ function videoDraft(forBoard=false) {
   if (!forBoard && state.mode!=="viggle") longVideo.apply(r);
   workspaceTools.apply(r,forBoard);
   window.precisionStudio?.apply(r);
-  if(state.currentModel?.sulphur)r.license_region_confirmed=window.videoModelStudio.licenseOK();
+  if(state.currentModel?.sulphur)Object.assign(r,window.videoModelStudio.licenseFields());
   return {model:state.currentModel?.name || "",params:r};
 }
 async function generate() {
@@ -1091,6 +1091,7 @@ async function generate() {
     if (t.error) throw new Error(t.error);
     if (typeof t.job_id !== "string" || !t.job_id) throw Error("服务未返回任务编号，请在任务管理中核对后重试");
     if(correctFace)$("woFace").checked=false;
+    window.videoModelStudio?.afterSubmit?.();
     (t.warning && toast(t.warning, "error"),
       (state.currentJob = t.job_id),
       state.activeJobs.push(t.job_id),

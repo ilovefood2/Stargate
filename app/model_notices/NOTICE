@@ -1,0 +1,26 @@
+Model copyright and attribution notices
+=======================================
+Stargate is an independently distributed application. Model weights, adapters,
+tokenizers and VAE files are not contained in the Mac download. Users obtain
+their own copies directly from the relevant rights holders and are responsible
+for complying with the original licenses and applicable use restrictions.
+
+Wan 2.1: original model / official Diffusers-format weights from Wan-AI
+(https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B-Diffusers).
+Apache License 2.0; see Wan2.1-Apache-2.0.txt.
+
+LTX Video 0.9, Lightricks Ltd., 2B official Diffusers conversion, merged
+December 11, 2024. See LTX-Video-2B-v0.9-RAIL-M.txt. This checkpoint is for
+academic or research purposes only, not commercial use.
+
+MiniMax H3 is licensed under the MiniMax H3 Community License Agreement, Copyright © 2026 MiniMax. All Rights Reserved.
+Sulphur-3 is a derivative by SulphurAI (FusionCow); source
+https://huggingface.co/SulphurAI/Sulphur-3.
+Local GGUF quantization by Abiray:
+https://huggingface.co/Abiray/Sulphur-3-GGUF.
+See MiniMax-H3-Community.txt.
+
+Tencent Hunyuan is licensed under the Tencent Hunyuan Community License Agreement, Copyright © 2024 Tencent. All Rights Reserved. The trademark rights of “Tencent Hunyuan” are owned by Tencent or its affiliate.
+Original HunyuanVideo by Tencent; Diffusers-format conversion from
+https://huggingface.co/hunyuanvideo-community/HunyuanVideo.
+See Tencent-HunyuanVideo-Community.txt.

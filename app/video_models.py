@@ -21,6 +21,35 @@ SULPHUR_REMOTE=dict(repo="SulphurAI/Sulphur-3",revision="988224b9913740d60ee54b5
                     sha256="410bfffc7dd999a56dbabad5c2801bd67bcdc81557abfff513155b332d8c0a64")
 DEFAULTS={"wan21":BASE/MODELS["wan21"]["slug"],"ltx":BASE/MODELS["ltx"]["slug"],
           "sulphur3":BASE/"Sulphur-3"/SULPHUR_LOCAL["file"]}
+# The app contains code/manifests, not model weights. These confirmations are
+# explicitly tied to each reviewed use; never persist locations in history.
+# ISO alpha-2 codes. Excluded outlying territories are conservatively blocked.
+COUNTRIES=frozenset("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split())
+EU=frozenset("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE AX GF GP MQ RE YT MF".split())
+US=frozenset("US AS GU MP PR UM VI".split())
+REGION_DENIED={"hunyuan":EU|{"GB","KR"},"sulphur":EU|US|{"GB","KR"}}
+LICENSE_SCOPE={"hunyuan":"hunyuan-community-permitted-use","sulphur":"minimax-h3-community-permitted-use","ltx":"ltx-0.9-rail-m-academic-research"}
+LICENSE_FIELDS=frozenset(("license_region_confirmed","license_use_confirmed","license_user_region","license_node_region","license_use"))
+
+def license_scope(p,key,remote):
+    if key not in LICENSE_SCOPE:return None
+    require(p.get("license_use_confirmed") is True,"请先阅读并确认此模型完整许可条款")
+    if key=="ltx":
+        require(p.get("license_use")=="academic_research","LTX-Video 2B v0.9 仅限学术或研究用途，不可商用")
+    else:
+        permitted=COUNTRIES-REGION_DENIED[key]
+        require(p.get("license_use")=="license_permitted" and p.get("license_region_confirmed") is True and
+                type(p.get("license_user_region")) is str and p["license_user_region"] in permitted,
+                "请确认实际使用地位于模型许可地区且用途合法")
+        if remote:
+            require(type(p.get("license_node_region")) is str and p["license_node_region"] in permitted,
+                    "请在云平台核对实际节点所在国家/地区，排除地区不可提交")
+    return LICENSE_SCOPE[key]
+
+def known_sulphur(path):
+    try:return Path(path).is_file() and Path(path).stat().st_size in (SULPHUR_LOCAL["size"],SULPHUR_REMOTE["size"])
+    except OSError:return False
+
 
 
 def fingerprint(st):
@@ -158,8 +187,8 @@ def resolve(data,media,cloud=None):
     key=data.get("model");p=data["params"]
     require(isinstance(key,str) and key in MODELS and p.get("mode")=="diffusers_video","视频模型无效")
     m=MODELS[key]
-    require(set(p)<={"mode","prompt","seed","resolution","portrait","seconds","steps","image_path",
-                     "duration_mode","quality","width","height","length","sampler_name","license_region_confirmed"}
+    require(set(p)<=({"mode","prompt","seed","resolution","portrait","seconds","steps","image_path",
+                     "duration_mode","quality","width","height","length","sampler_name"}|LICENSE_FIELDS)
             and p.get("duration_mode","manual")=="manual" and not data.get("auto_face") and not data.get("auto_relay"),
             "此模型不能使用 H3 专属参数")
     text=p.get("prompt")
@@ -179,8 +208,7 @@ def resolve(data,media,cloud=None):
             "此系列仅 LTX-Video 支持首帧")
     images=[str(media(image))] if image else []
     if images:require(Path(images[0]).stat().st_size<=64*1024**2,"首帧图片不能超过 64 MiB")
-    if key=="hunyuan":
-        require(p.get("license_region_confirmed") is True,"请确认 HunyuanVideo 使用者与云端节点均位于许可地区")
+    accepted=license_scope(p,key,bool(cloud))
     if cloud:check_cloud(cloud,key)
     else:
         require(m["local"],"HunyuanVideo 原版仅支持指定的 80GB 云端 GPU")
@@ -195,6 +223,7 @@ def resolve(data,media,cloud=None):
               seed=seed,width=w,height=h,frames=frames,fps=fps,quality=quality,images=images,videos=[],sounds=[],
               windows=1,weights=weights(key) if cloud else {},local_files={},
               sampler="Diffusers",weight_names=dict(base=m["label"],repo=m["repo"]))
+    if accepted:spec["model_license"]=accepted
     if cloud:spec.update(cloud=cloud,workbench=True)
     else:spec["model_folder"]=str(folder(key))
     return spec
@@ -206,7 +235,9 @@ def review(s):
     notes=[f"{m['repo']} · {gb} GB · {s['fps']} fps · silent video / 无内置音轨",
            "确认后仅在节点的独立临时盘按需下载/校验固定版本模型及独立运行环境。首次安装和权重校验计入任务时限；缓存保留至节点释放，不会改变节点租赁。 / Verified scratch cache, no Mac weights uploaded; node rental continues."]
     if s["family"]=="hunyuan":
-        notes.append("原版 Tencent Hunyuan Community License；已确认使用者及节点位于许可地区（不含欧盟、英国、韩国）。 / Licensed territory confirmed by user; EU, UK and South Korea excluded.")
+        notes.append("原版 Tencent Hunyuan Community License；已确认实际使用地、节点地域及许可用途（不含欧盟、英国、韩国）。 / Licensed location, node and use confirmed; EU, UK and South Korea excluded.")
+    if s["family"]=="ltx":
+        notes.append("LTX-Video 2B v0.9 · RAIL-M · 仅学术/研究用途 · 不可商用。 / Academic or research use only, not commercial.")
     return dict(workbench=True,model=m["label"],weights=s["weight_names"],download=gb,windows=1,
                 mode=s["mode"],width=s["width"],height=s["height"],steps=s["steps"],sampler=s["sampler"],
                 seed=s["seed"],seconds=s["seconds"],prompt=s["prompt"],negative="",loras=[],

@@ -10,3 +10,13 @@ body.video-family-active :is(#btnAdvToggle,#advBody,#remixPreset,#h3Precision,#m
 #videoLicense .info-note{margin-top:0}
 .vm-license-check{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.5;cursor:pointer}
 .vm-license-check input{flex:0 0 auto;margin-top:3px;accent-color:var(--accent)}
+#videoLicense #vmLicenseLink{display:block;color:var(--accent-text);font-size:12px;margin:6px 0;overflow-wrap:anywhere}
+#videoLicense #vmLicenseRegions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+#videoLicense #vmLicenseRegions[hidden],#vmNodeRegionRow[hidden]{display:none!important}
+#videoLicense #vmLicenseRegions label{display:grid;gap:4px;font-size:12px;min-width:0}
+#videoLicense #vmLicenseRegions select{width:100%;min-width:0}
+.vm-license-reader{margin:auto;padding:0;width:min(740px,94vw);max-height:85vh;background:var(--panel);color:var(--text);border:1px solid var(--border-light);border-radius:14px}
+.vm-license-reader::backdrop{background:var(--backdrop);backdrop-filter:blur(5px)}
+.vm-license-reader header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border)}
+.vm-license-reader header button{border:1px solid var(--border-light);border-radius:7px;background:var(--panel-2);color:var(--text);padding:7px 12px;cursor:pointer}
+.vm-license-reader pre{margin:0;padding:18px;max-height:64vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:12px;line-height:1.6}

@@ -313,7 +313,8 @@ def admit(body,timing,spec,ticket,names,fds,holds):
     dest.mkdir()
     fds.append(holds.enter_context(work_hold.hold(dest,exclusive=True)))
     settings=dict(body["params"],model=body.get("model",""),backend=spec["backend"])
-    settings.pop("license_region_confirmed",None)
+    for key in tuple(settings):
+        if key.startswith("license_"):settings.pop(key,None)
     if spec.get("requested_canvas"):
         settings["sampling_canvas"]=[spec["width"],spec["height"]]
     if "take_import" in body:
