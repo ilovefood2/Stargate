@@ -2,7 +2,7 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
-## 2.38.1 · Build 58 (development / 开发版)
+## [2.38.1](https://github.com/ilovefood2/Stargate/releases/tag/v2.38.1) · Build 58
 
 **English** — Hyperstack MAGI-2, H3 refinement and BF16 now check the separate mounted ephemeral block device before review and before uploading media. If a fresh mounted disk has no private `/ephemeral/data`, confirm to initialize only that missing directory with the current SSH user's ownership and 0700 permissions. Existing directories, wrong/missing mounts and unavailable admin privileges fail closed without changing disks. MAGI-2 initializes its model subdirectory before installing its isolated environment, reuses a verified working environment, resumes a safely initialized incomplete pinned Git checkout, and reports precise setup stages. Hibernation can still discard ephemeral models: missing dependencies and weights require a normal authorized download.
 
