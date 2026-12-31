@@ -2705,7 +2705,7 @@ html:lang(en) .vg-skel { flex-wrap: wrap; }
 }
 #glimmerPanel::backdrop {background:var(--backdrop)}
 #glimmerPanel [hidden] {display:none!important}
-#glimmerPanel .glRow,#glRef {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#glimmerPanel .glRow {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 #glimmerPanel h2 {font-size:17px}
 #glimmerPanel .glRow + .glRow {margin-top:18px}
 #glimmerPanel span,#glStatus {font-size:12px;line-height:1.6;color:var(--hint)}
@@ -2723,9 +2723,32 @@ html:lang(en) .vg-skel { flex-wrap: wrap; }
 }
 #glimmerPanel :focus-visible {outline:2px solid var(--accent-2);outline-offset:1px}
 #glStatus:not(:empty) {margin-top:12px}
-#glThumb {height:42px;width:54px;object-fit:contain;border-radius:5px;background:var(--inset)}
 #glClose,#glStop,#glSend,#glApply {margin-left:auto}
-#glRef {cursor:pointer}
+#glMedia {padding:10px 12px;margin:0 0 12px;background:var(--inset);border:1px solid var(--border);border-radius:10px}
+#glCount {margin-right:auto;font-variant-numeric:tabular-nums}
+#glHint {font-size:11px;color:var(--hint);line-height:1.55;margin:6px 0 0}
+#glimmerPanel #glMedia button {padding:4px 8px;font-size:12px}
+#glItems {display:grid;gap:6px;max-height:218px;overflow:auto}
+#glItems:not(:empty) {margin:8px 0}
+.glItem {display:grid;grid-template-columns:18px 64px minmax(0,1fr) auto auto;gap:8px;padding:6px;
+  align-items:center;border:1px solid var(--border-light);border-radius:9px;background:var(--panel)}
+.glItem.included {border-color:var(--accent-2)}
+.glItem input[type=checkbox]{width:15px;height:15px;accent-color:var(--accent);cursor:pointer}
+#glimmerPanel #glMedia .glMini {padding:0;position:relative;height:42px;width:64px;overflow:hidden;display:grid;place-items:center}
+.glMini img {width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+.glMini.video::after {content:"▶";position:absolute;bottom:1px;right:1px;color:white;background:#060817b8;padding:1px 4px;font-size:10px;border-radius:4px}
+.glItem label {display:flex;align-items:center;border:1px solid var(--border-light);border-radius:7px;padding:0 8px;background:var(--bg-2);min-width:0}
+.glItem label input {width:100%;min-width:0;background:transparent;border:none;color:var(--text);font:inherit;user-select:text;padding:7px 3px}
+#glimmerPanel .glItem label span,#glimmerPanel .glInsert {color:var(--accent-text)}
+#glimmerPanel .glRemove {background:transparent;border-color:transparent}
+#glimmerPanel .glRemove:hover {color:var(--red)}
+#glMentions {display:flex;flex-wrap:wrap;gap:6px;max-height:104px;overflow:auto;margin:-6px 0 10px}
+#glimmerPanel #glMentions button {font-size:12px;padding:5px 8px;overflow-wrap:anywhere;max-width:100%}
+#glimmerPanel #glMentions .active {background:var(--accent);color:white}
+#glViewer {margin:auto;width:min(880px,92vw);padding:15px;border-radius:14px;color:var(--text);background:var(--panel);border:1px solid var(--border-light)}
+#glViewer::backdrop{background:var(--backdrop)}
+#glViewer button {float:right;background:var(--panel-2);border:1px solid var(--border-light);padding:6px 12px;color:var(--text);border-radius:8px;cursor:pointer}
+#glViewer :is(img,video) {display:block;clear:both;max-height:76vh;width:100%;object-fit:contain;padding-top:12px}
 
 /* On-device render review and persistent per-stage progress. */
 #renderPlan {margin:auto;width:min(510px,92vw);max-height:90vh;overflow:auto;padding:24px;

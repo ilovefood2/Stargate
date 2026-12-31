@@ -64,7 +64,7 @@ def credential(action,settings,key=""):
 def parse(raw):
     require(isinstance(raw,dict),"助手设置无效")
     provider=raw.get("provider","local")
-    require(provider in ("local","lan","deepseek"),"助手设置无效")
+    require(provider in ("local","qwen","lan","deepseek"),"助手设置无效")
     endpoint=raw.get("endpoint","")
     model=raw.get("model","")
     deep=raw.get("deepModel",MODELS[0])
@@ -161,6 +161,7 @@ def exchange(endpoint,key,payload,owner=None):
 
 
 def run(config,chat=None,owner=None):
+    require(config["provider"] in ("lan","deepseek"),"助手设置无效")
     deep=config["provider"]=="deepseek"
     endpoint=DEEPSEEK if deep else lan_url(config["endpoint"])
     key=credential("read",config)

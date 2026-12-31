@@ -236,7 +236,7 @@ def submit(body,*,ticket=None):
 
 def admit(body,timing,spec,ticket,names,fds,holds):
     require(not refmods.busy(),"RefMod 正在提取，请稍后提交生成任务")
-    require(not glimmer.local_busy() or "cloud" in body,"请先等待或停止 Glimmer")
+    require(not glimmer.local_busy() or "cloud" in body,"请先等待或停止本机 AI 助手")
     # One-shot request, deliberately absent from reusable job.json/presets.
     relay=body.get("auto_relay",False)
     face=body.pop("auto_face",False) if ticket is None else False
@@ -691,7 +691,7 @@ class Handler(BaseHTTPRequestHandler):
                 group=params.get("group",[""])[0]
                 return assets.receive(self.rfile,size,params.get("ext",[""])[0],
                                       params.get("name",[""])[0],int(group) if group else None)
-            limit=3072 if key=="glimmer" else 1024 if key in ("generate","takes","video-plan") else 512 if key in ("assistant","cloud/prepare") else 128
+            limit=12288 if key=="glimmer" else 1024 if key in ("generate","takes","video-plan") else 512 if key in ("assistant","cloud/prepare") else 128
             require(0<=size<limit*1024,"请求过大")
             if key=="video-plan":
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
@@ -720,7 +720,7 @@ class Handler(BaseHTTPRequestHandler):
                     with guard:return templates(body)
                 if key=="refmods":
                     with guard:
-                        require(body.get("action")!="extract" or not glimmer.local_busy(),"请先等待或停止 Glimmer")
+                        require(body.get("action")!="extract" or not glimmer.local_busy(),"请先等待或停止本机 AI 助手")
                         return refmods.handle(body,j.media,active)
                 if key=="glimmer":
                     if body.get("action") in ("settings","save","forget","test"):

@@ -47,6 +47,7 @@
   const kinds = {all:"全部",image:"图片",video:"视频",audio:"音频"};
   const cats = {character:"角色",project:"项目"};
   const selected = new Set();
+  let assistantPick=null;
   let list = [], groups = [], scope = "all", kind = "all", focus = null, imageMode = false, busy = false;
   const rows = () => [...selected].map(path=>list.find(i=>i.path===path)).filter(Boolean);
   const current = () => groups.find(g=>g.id===scope);
@@ -73,7 +74,7 @@
   }
   function shown() {
     const q = $("maQuery").value.trim().toLowerCase();
-    return list.filter(i => matches(i) && (kind==="all" || i.kind===kind)
+    return list.filter(i => (!assistantPick||i.kind!=="audio") && matches(i) && (kind==="all" || i.kind===kind)
       && [i.name, i.path, ...membership(i).map(g=>g.name)].join(" ").toLowerCase().includes(q));
   }
   function fileSize(n) {
@@ -129,7 +130,7 @@
     const visible=shown();
     $("maKinds").replaceChildren(...Object.entries(kinds).map(([id,t])=>{
       const b=button(t,()=>{kind=id;drawGrid()},kind===id?"active":"");
-      b.disabled=imageMode && id!=="image";
+      b.disabled=assistantPick?id==="audio":imageMode && id!=="image";
       return b;
     }));
     $("maShown").textContent=visible.length+" 项";
@@ -326,25 +327,32 @@
     chooseMode("ref2v");renderRefs();return true;
   }
   window.sgApplyMedia=applyMedia;
-  window.browseMaterials=()=>{
+  window.browseMaterials=(pick)=>{
     if(dialog.open||editor.open||pathDialog.open)return;
-    imageMode=imageStudio.open;kind=imageMode?"image":"all";scope="all";$("maQuery").value="";
+    assistantPick=typeof pick==="function"?pick:null;
+    imageMode=!assistantPick&&imageStudio.open;kind=imageMode?"image":"all";scope="all";$("maQuery").value="";
     const choices=imageMode ? [["图片编辑","image"]] : [
       ["参考生成","ref"],["用作首帧","first"],["用作尾帧","last"],["首尾帧（依次选两张）","pair"],
       ["角色替换","swap"],["换人附加参考","swapOther"],...state.refAssets.videos.map((v,n)=>["绑定到视频 "+(n+1),"audio-"+n])];
     const target=$("maTarget");
     target.replaceChildren(...choices.map(c=>new Option(...c)));
+    target.hidden=!!assistantPick;
     target.value=imageMode?"image":({i2v:"first",flf2v:uploaded.first&&!uploaded.last?"last":"first",viggle:"swap"})[state.mode]||"ref";
     resetSelection();note("读取本机素材…");dialog.showModal();run(refresh);
   };
   for(const id of ["mediaBrowse","mediaPick","imMedia"])$(id).onclick=window.browseMaterials;
   $("maUse").onclick=()=>run(async()=>{
+    if(assistantPick){
+      if(confirmFiltered()&&assistantPick(rows()))dialog.close();
+      return;
+    }
     if(confirmFiltered()&&await applyMedia(rows(),$("maTarget").value)){
       dialog.close();if(imageMode)imNote("参考图已添加");else toast("已载入 "+selected.size+" 份素材","success");
     }
   });
   $("maClose").onclick=()=>dialog.close();
   dialog.onclose=()=>{
+    assistantPick=null;
     mediaViews.release(dialog);
     delete $("maPreview").dataset.source;
     $("maPreview").replaceChildren();$("maGrid").replaceChildren();resetSelection();

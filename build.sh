@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "${0:A:h}"
 [[ "$(uname -m)" == arm64 ]] || { echo 'Apple Silicon is required.' >&2; exit 1; }
-make -C engine -j "${BUILD_JOBS:-4}" all
+# A release may be built over an engine cache copied from another checkout.
+# Recompile the libraries and concatenate the matching Metal sources together.
+make -C engine -B -j "${BUILD_JOBS:-4}" all
 stage=$(mktemp -d "$PWD/.build-Stargate.XXXXXX")
 app="$stage/Stargate.app"
 bin="$app/Contents/MacOS"

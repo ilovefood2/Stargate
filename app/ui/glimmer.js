@@ -24,12 +24,21 @@
     "远程助手返回格式无效":"Invalid server response.","回复未完成，请缩短输入后重试":"Incomplete response. Shorten the input and retry.",
     "请输入局域网 IPv4 地址和端口，支持 HTTPS 和 HTTP，路径可选 /v1":"Enter a private IPv4 address and port with HTTPS or HTTP and an optional /v1 path.",
     "本机助手":"Local assistant", "撰写提示词":"Draft a prompt", "自由提问":"Ask a question",
-    "输入想法、提示词或问题":"Enter an idea, prompt or question", "附上这张图":"Include this image",
+    "输入想法、提示词或问题":"Enter an idea, prompt or question",
+    "选择图片或视频":"Add images or videos", "从素材库选":"From library",
+    "本机 Qwen4 · High":"Local Qwen4 · High", "全不选":"Deselect all", "清空附件":"Clear attachments",
+    "勾选附件，改名后用 @ 引用。最多 4 段视频，每段最多抽取 6 帧，带时间、不含声音。":"Check to include. Rename and reference with @. Up to 4 videos, each with up to 6 timestamped frames and no audio.",
+    "输入想法或问题，键入 @ 引用附件":"Enter an idea or question. Type @ to reference media.",
+    "请输入问题、提示词或选择附件":"Enter a prompt, a question or select media.",
+    "请连接 Data 磁盘并检查 Qwen4 模型和 llama-server":"Connect the Data drive and check Qwen4 and llama-server.",
+    "正在加载 Qwen4…":"Loading Qwen4…",
+    "附件名称不能重复":"Attachment names must be unique.",
+    "附件过大，请减少附件数量":"Attachments too large. Select fewer items.",
     "选择图片":"Choose image", "编辑回复":"Edit response", "填入提示词":"Use as prompt",
     "检查本机模型…":"Checking local model…", "正在加载 Glimmer…":"Loading Glimmer…",
     "正在撰写…":"Writing…", "正在停止…":"Stopping…", "已停止":"Stopped",
     "请等待当前本机任务完成":"Wait for the current local task to finish.",
-    "请先等待或停止 Glimmer":"Wait for Glimmer to finish or stop it first.",
+    "请先等待或停止本机 AI 助手":"Wait for the local assistant to finish or stop it first.",
     "请连接 Data 磁盘并检查 Glimmer 模型":"Connect the Data drive and check the Glimmer files.",
     "Glimmer 运行文件不完整":"Glimmer runtime files are missing.",
     "Glimmer 运行文件校验失败":"Glimmer runtime verification failed.",
@@ -50,12 +59,15 @@
     "已填入提示词，尚未生成":"Prompt updated. No render started.",
     "发送":"Send", "停止":"Stop", "关闭":"Close", "复制":"Copy", "已复制":"Copied"
   });
+  for(const [zh,en] of Object.entries(studioEnglish)){
+    if(zh.startsWith("Glimmer "))studioEnglish[zh.replace("Glimmer","Qwen4")]=en.replace("Glimmer","Qwen4");
+  }
   $("btnInspiration").after(makeButton("sgGlimmer", false));
   $("imChars").before(makeButton("imGlimmer", true));
   function makeButton(id, image) {
     const btn=document.createElement("button");
     btn.id=id; btn.type="button"; btn.className="inspiration-btn";
-    btn.textContent="AI 助手"; btn.title="Muse Glimmer 1.5 · LAN · DeepSeek";
+    btn.textContent="AI 助手"; btn.title="Muse Glimmer 1.5 · Qwen4 High · LAN · DeepSeek";
     btn.onclick=()=>show(image);
     return btn;
   }
@@ -65,7 +77,7 @@
   panel.innerHTML=`
     <div class="glRow"><h2 id="glTitle">AI 助手</h2>
       <select id="glProvider" aria-label="服务">
-        <option value="local">本机 Glimmer</option><option value="lan">局域网 Glimmer</option><option value="deepseek">DeepSeek</option>
+        <option value="local">本机 Glimmer</option><option value="qwen">本机 Qwen4 · High</option><option value="lan">局域网 Glimmer</option><option value="deepseek">DeepSeek</option>
       </select><button id="glClose">关闭</button></div>
     <div id="glRemote" hidden>
       <div id="glAddress" class="glRow"></div>
@@ -87,11 +99,17 @@
     <div class="glRow"><select id="glMode" aria-label="AI 助手">
       <option value="draft">撰写提示词</option><option value="ask">自由提问</option>
     </select><span id="glLocal">本机运行 · 回复后释放内存</span></div>
-    <textarea id="glInput" maxlength="8000" rows="5" aria-label="输入想法、提示词或问题" placeholder="输入想法、提示词或问题"></textarea>
+    <textarea id="glInput" maxlength="8000" rows="5" aria-label="输入想法、提示词或问题" aria-controls="glMentions" placeholder="输入想法或问题，键入 @ 引用附件"></textarea>
+    <div id="glMentions" hidden></div>
+    <section id="glMedia">
+      <div class="glRow"><span id="glCount"></span><button id="glAll" hidden>全选</button><button id="glClear" hidden>清空附件</button></div>
+      <div id="glItems"></div>
+      <p id="glHint">勾选附件，改名后用 @ 引用。最多 4 段视频，每段最多抽取 6 帧，带时间、不含声音。</p>
+    </section>
     <div class="glRow">
-      <input type="file" id="glFile" accept="image/jpeg,image/png,image/webp" hidden>
-      <button id="glChoose">选择图片</button>
-      <label id="glRef" hidden><img alt="" id="glThumb"><input type="checkbox" id="glUse">附上这张图</label>
+      <input type="file" id="glFile" accept="image/*,video/*" multiple hidden>
+      <button id="glChoose">选择图片或视频</button>
+      <button id="glLibrary">从素材库选</button>
       <button id="glStop" hidden>停止</button><button id="glSend" class="glPrimary">发送</button>
     </div>
     <p id="glStatus" role="status" aria-live="polite"></p>
@@ -100,10 +118,10 @@
       <div class="glRow"><button id="glCopy">复制</button><button id="glApply" class="glPrimary">填入提示词</button></div>
     </div>`;
   document.body.append(panel);
-  const text=$("glInput"), result=$("glResult"), thumb=$("glThumb");
+  const text=$("glInput"), result=$("glResult"),media=assistantMedia(panel,text,tr,note);
   const send=(action,params={})=>api("/api/glimmer",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({action,...params})});
-  let field,original,mode,limit,ready,vision,busy=false,job="",localURL="",session=0;
+  let field,original,mode,limit,ready,vision,busy=false,job="",preparing=null,session=0;
   const provider=$("glProvider"),secret=$("glSecret"),endpoint=$("glEndpoint");
   let saved={},local={},configuring=false;
   function values(){
@@ -114,7 +132,7 @@
   }
   function savedKey(){
     const p=provider.value;
-    if(p==="local"||p==="lan"&&endpoint.value.trim()!==saved.endpoint)return false;
+    if(p==="local"||p==="qwen"||p==="lan"&&endpoint.value.trim()!==saved.endpoint)return false;
     return saved.keys ? saved.keys[p] : p===saved.provider&&saved.hasKey;
   }
   function load(data){
@@ -130,31 +148,34 @@
     const lan=provider.value==="lan",deep=provider.value==="deepseek",here=!lan&&!deep;
     const changed=dirty(),pro=deep&&$("glDeepModel").value==="deepseek-v4-pro";
     const key=savedKey();
-    ready=here?!!local.ready:!changed&&key!==null&&(!deep||!!key);
-    vision=here?!!local.vision:!pro;
-    if(!vision)$("glUse").checked=false;
+    const qwen=provider.value==="qwen",machine=qwen?local.qwen:local;
+    ready=here?!!machine?.ready:!changed&&key!==null&&(!deep||!!key);
+    vision=here?!!machine?.vision:!pro;
+    if(!vision)media.uncheck();
     $("glRemote").hidden=here;$("glLan").hidden=!lan;$("glDeep").hidden=!deep;
     $("glAddress").textContent=deep?"api.deepseek.com · "+$("glDeepModel").value:lan?endpoint.value:"";
     $("glPlain").hidden=!lan||!endpoint.value||/^https:\/\//i.test(endpoint.value);
     secret.placeholder=key?tr("已保存，留空沿用","Saved. Leave blank to reuse"):key===null?tr("钥匙串不可用","Keychain unavailable"):lan?tr("可选","Optional"):tr("必填","Required");
-    $("glLocal").textContent=here?"本机运行 · 回复后释放内存":lan?"通过局域网发送文字和勾选的图片":
-      pro?tr("DeepSeek 官方 API · 仅发送文字，按用量计费","DeepSeek API · Text only, usage charges apply"):"DeepSeek 官方 API，按用量计费。发送的文字和勾选的图片会离开本机。";
+    $("glLocal").textContent=here?(qwen?tr("Qwen4 35B A3B Uncensored · Q4_K_M · 本机 High","Qwen4 35B A3B Uncensored · Q4_K_M · Local High"):"本机运行 · 回复后释放内存"):
+      lan?tr("勾选的图片、视频采样帧和文字会发送至局域网服务","Selected media frames and text go to the LAN server"):
+      pro?tr("DeepSeek 官方 API · 仅发送文字，按用量计费","DeepSeek API · Text only, usage charges apply"):
+      tr("文字、勾选的图片和视频采样帧将发送到 DeepSeek，按用量计费。","Text and selected media frames go to DeepSeek. Usage charges apply.");
     $("glSend").textContent=here?"发送":deep?tr("发送到 DeepSeek","Send to DeepSeek"):tr("发送到局域网","Send to LAN");
     $("glSettings").open=!here;
-    note(here?(!ready?"请连接 Data 磁盘并检查 Glimmer 模型":!vision?"未找到视觉模型，仍可输入文字":""):
+    note(here?(!ready?(qwen?"请连接 Data 磁盘并检查 Qwen4 模型和 llama-server":"请连接 Data 磁盘并检查 Glimmer 模型"):!vision?"未找到视觉模型，仍可输入文字":""):
         key===null?"请检查 macOS 钥匙串访问权限":changed?"切换或修改后请先保存设置":!ready?"请先保存 DeepSeek API Key":"",!ready&&!changed);
     controls(false);
   }
   provider.onchange=()=>{
     secret.value="";endpoint.value=saved.endpoint||"";$("glModel").value=saved.model||"";
-    $("glDeepModel").value=saved.deepModel||"deepseek-flash";$("glUse").checked=false;
+    $("glDeepModel").value=saved.deepModel||"deepseek-flash";media.uncheck();
     display();
-    if(provider.value!==saved.provider && (provider.value==="local" ||
+    if(provider.value!==saved.provider && (provider.value==="local" || provider.value==="qwen" ||
         (provider.value==="lan" ? saved.endpoint && savedKey()!==null : savedKey())))
       return configure("save");
   };
-  endpoint.oninput=()=>{secret.value="";display()};
-  for(const el of [secret,$("glModel"),$("glDeepModel")])el.oninput=display;
+  endpoint.oninput=()=>{secret.value="";media.uncheck();display()};
+  for(const el of [secret,$("glModel"),$("glDeepModel")])el.oninput=()=>{media.uncheck();display()};
   $("glDeepModel").onchange=()=>{
     display();
     if(provider.value==="deepseek"&&savedKey()&&!secret.value&&dirty())return configure("save");
@@ -193,24 +214,10 @@
     $("glSend").disabled=locked||!ready;
     $("glSend").hidden=busy;
     $("glStop").hidden=!busy;
-    $("glStop").disabled=!job;
-    $("glChoose").disabled=$("glUse").disabled=busy||!vision;
+    $("glStop").disabled=!job&&!preparing;
+    media.controls(locked,vision);
     $("glMode").disabled=$("glApply").disabled=$("glClose").disabled=locked;
     text.readOnly=busy;
-  }
-  function reference(image){
-    if(image) return imState.refs[0]?.url;
-    let name;
-    if(state.mode==="ref2v")name=state.refAssets.images[0]?.path;
-    else if(state.mode==="viggle")name=state.viggle.refs.find(Boolean)?.path;
-    else if(state.mode!=="t2v")name=uploaded.first||uploaded.last;
-    return name?API+"/api/asset/"+encodeURIComponent(name):"";
-  }
-  function attach(url,checked){
-    $("glRef").hidden=!url;
-    $("glUse").checked=!!url&&checked;
-    if(url)thumb.src=url;
-    else thumb.removeAttribute("src");
   }
   async function show(image){
     const current=++session;
@@ -223,49 +230,35 @@
     $("glReview").hidden=true;
     $("glCopy").textContent="复制";
     result.value="";
-    attach(reference(image),false);
     ready=vision=false;configuring=true;
     $("glRemote").hidden=true;provider.value="local";secret.value="";
     controls(false);
     note("检查本机模型…");
     panel.showModal(); text.focus();
+    const overflow=media.open(image);
     try{
       const [status,config]=await Promise.all([send("check"),send("settings")]);
       if(current!==session)return;
       local=status;load(config);
       $("glSettings").open=!ready;
+      if(overflow)note(tr("已列出前 12 项参考素材，可移除后另选。","Showing the first 12 items. Remove items to add more."));
     }catch(err){if(current===session){load({provider:"local"});note(err.message,true)}}
     finally{if(current===session){configuring=false;controls(false)}}
-  }
-  $("glChoose").onclick=()=>$("glFile").click();
-  $("glFile").onchange=()=>{
-    const file=$("glFile").files[0];
-    if(!file)return;
-    if(localURL)URL.revokeObjectURL(localURL);
-    localURL=URL.createObjectURL(file);
-    attach(localURL,true);
-    $("glFile").value="";
-  };
-  async function jpeg(){
-    try{
-      await thumb.decode();
-      const canvas=document.createElement("canvas");
-      const factor=Math.min(1,1024/Math.max(thumb.naturalWidth,thumb.naturalHeight));
-      canvas.width=Math.max(1,Math.round(thumb.naturalWidth*factor));
-      canvas.height=Math.max(1,Math.round(thumb.naturalHeight*factor));
-      canvas.getContext("2d").drawImage(thumb,0,0,canvas.width,canvas.height);
-      return canvas.toDataURL("image/jpeg",.9);
-    }catch{throw Error("参考图格式无效")}
   }
   $("glSend").onclick=async()=>{
     if(!ready||busy||configuring)return;
     if(text.value.length>8000)return note("文字过长，请缩短后再试",true);
-    if(!text.value.trim()&&!$("glUse").checked)return note("请输入问题、提示词或选择一张参考图",true);
+    try{media.validate()}catch(e){return note(e.message,true)}
+    if(!text.value.trim()&&!media.count())return note("请输入问题、提示词或选择附件",true);
+    const controller=preparing=new AbortController();
     controls(true);
-    note(provider.value==="local"?"正在加载 Glimmer…":tr("正在连接…","Connecting…"));
     try{
+      const attachments=await media.prepare(controller.signal);
+      if(controller.signal.aborted)return note("已停止");
+      preparing=null;controls(true);
+      note(provider.value==="local"?"正在加载 Glimmer…":provider.value==="qwen"?"正在加载 Qwen4…":tr("正在连接…","Connecting…"));
       let response=await send("start",{...values(),text:text.value,mode:$("glMode").value==="ask"?"ask":mode,
-        en:document.documentElement.lang==="en",image:$("glUse").checked?await jpeg():""});
+        en:document.documentElement.lang==="en",attachments});
       job=response.id;
       controls(true);
       while(["loading","writing","stopping"].includes(response.state)){
@@ -274,7 +267,7 @@
         response=await send("status",{id:job});
       }
       if(response.state==="stopped")return note("已停止");
-      if(response.state!=="done")throw Error(response.error||"Glimmer 没有返回正文");
+      if(response.state!=="done")throw Error(response.error||tr("助手没有返回正文","No answer returned."));
       result.value=response.text;
       $("glReview").hidden=false;
       $("glCopy").textContent="复制";
@@ -283,9 +276,10 @@
     }catch(err){
       if(job)send("stop",{id:job}).catch(()=>{});
       note(err.message,true);
-    }finally{job="";controls(false)}
+    }finally{job="";preparing=null;controls(false)}
   };
   $("glStop").onclick=async()=>{
+    if(preparing){preparing.abort();note("正在停止…");return}
     if(!job)return;
     $("glStop").disabled=true;
     note("正在停止…");
@@ -308,9 +302,9 @@
   $("glClose").onclick=()=>panel.close();
   panel.oncancel=e=>{if(busy||configuring){e.preventDefault();if(busy)$("glStop").click()}};
   panel.onclose=()=>{
+    if(panel.open)return;
     session++;
-    attach("",false);
-    if(localURL)URL.revokeObjectURL(localURL);
-    secret.value=localURL=text.value=result.value="";
+    media.clear();
+    secret.value=text.value=result.value="";
   };
 })();
