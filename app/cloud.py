@@ -302,7 +302,8 @@ def prepare(body, media):
     account=None
     storage=None
     if spec["cloud"]["provider"] in ssh_node.PROVIDERS and ssh_node.storage_kind(spec):
-        storage=ssh_node.storage_preflight(spec["cloud"])
+        storage=(ssh_node.storage_preflight(spec["cloud"],spec) if ssh_node.storage_kind(spec)=="workspace"
+                 else ssh_node.storage_preflight(spec["cloud"]))
     if spec["cloud"]["provider"]=="colab":
         config=spec["cloud"]
         if config.get("fallback") and config.get("keep") and "backups" not in config:
@@ -351,6 +352,8 @@ def prepare(body, media):
                     f"已检查独立临时盘 · 剩余 {storage['free']/2**30:.1f} GiB · "+
                     ("私有目录就绪，运行前再次核验" if storage["ready"] else
                      "确认后仅在正确挂载盘建立缺失的私有目录（0700）；不改已有数据，不挂载或格式化磁盘"))
+                if "required" in storage:
+                    review["notes"].append(f"容量估算 · 模型及派生文件 {storage['total']/2**30:.1f} GiB · 可复用候选 {storage['reusable']/2**30:.1f} GiB · 预计需要 {storage['required']/2**30:.1f} GiB（含独立环境及临时空间）。新缓存不写系统盘；运行时重新校验 SHA-256 和空间。")
         if spec.get("api_kind"):
             import deepinfra
             review=deepinfra.review(spec,review)

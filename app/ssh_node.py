@@ -151,13 +151,27 @@ def probe(body):
     return dict(node=node)
 
 
-def storage_preflight(cfg):
+def storage_preflight(cfg,spec=None):
     """Read-only check of the already verified node before creating a ticket."""
     import cloud
     target=lookup(cfg)["target"]
+    plan=None
+    if spec is not None and storage_kind(spec)=="workspace":
+        import ssh_runner
+        import colab_workbench
+        # Estimate media staging without sending paths or media. Actual packet
+        # size is checked again on the node before any upload.
+        stamp=colab_workbench.stamp(spec)
+        media=sum(int(v[2]) for name,v in stamp["files"].items() if name not in spec.get("local_files",{}))
+        packet=min(16<<30,(64<<20)+2*media)
+        try:rows=ssh_runner.capacity_manifest(spec["weights"])
+        except (ssh_runner.Stop,KeyError,TypeError,ValueError):
+            raise ValueError("云端模型容量清单无效") from None
+        plan=dict(kind="workspace",cache=cfg["cache"],weights=rows,packet_bytes=packet)
+    payload=dict(target=target,plan=plan) if plan is not None else target
     try:
         p=subprocess.run([cloud.BIN/"python","-IB",Path(__file__).with_name("deepinfra_ssh.py"),
-                          "storage",cfg["provider"]],input=json.dumps(target),text=True,env=g.CLEAN,
+                          "storage",cfg["provider"]],input=json.dumps(payload),text=True,env=g.CLEAN,
                          capture_output=True,timeout=45)
         data=json.loads(p.stdout)
     except (OSError,subprocess.TimeoutExpired,ValueError):
@@ -166,12 +180,21 @@ def storage_preflight(cfg):
     if data.get("error"):raise ValueError(data["error"])
     require(type(data.get("ready")) is bool and type(data.get("free")) is int and data["free"]>=0,
             "节点临时盘状态无效")
+    if plan is not None:
+        require(all(type(data.get(k)) is int and data[k]>=0 for k in ("required","total","reusable","reserve")),
+                "节点临时盘容量估算无效")
+        require(data["free"]>=data["required"],
+                f"独立临时盘剩余 {data['free']/2**30:.1f} GiB，当前任务预计需要 {data['required']/2**30:.1f} GiB（含模型、运行环境和临时空间）。未提交任务。")
     return data
 
 def storage_kind(spec):
     if spec.get("magi") or spec.get("magi_refine"):return "magi"
     if spec.get("weights",{}).get("base",{}).get("file")=="diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors":
         return "bf16"
+    # Standard CUDA on Hyperstack needs the verified scratch volume for
+    # all common models. DeepInfra SSH and legacy native tela nodes retain
+    # their established storage workflow.
+    if spec.get("cloud",{}).get("provider")=="hyperstack" and not spec.get("tela"):return "workspace"
     return ""
 
 

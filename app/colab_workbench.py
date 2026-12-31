@@ -492,6 +492,9 @@ class Packet:
         if settings["provider"] in ssh_node.PROVIDERS:
             settings["link"]=ssh_node.lookup(settings)
             settings["storage"]=ssh_node.storage_kind(self.s)
+            if settings["storage"]=="workspace":
+                import ssh_runner
+                settings["capacity"]=ssh_runner.capacity_manifest(job["weights"])
             if (job["gpu"] in ("H100","H200") and self.s["mode"] in ("t2v","ref2v","i2v","flf2v","viggle")
                     and not self.s.get("state") and not self.s.get("finish_op")):
                 settings["comparison"]=comparison(job,self.assets.values(),self.tmp,self.s.get("quality"))

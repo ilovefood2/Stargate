@@ -43,6 +43,11 @@ ERRORS={
     "changed":"远端 GPU 编号、型号或设备标识已变化，请重新验证",
     "busy":"同一远端账号已有 Stargate 任务，请稍后重试",
     "disk":"远端磁盘空间不足，请检查模型缓存和工作目录",
+    "workspace_space":"独立临时盘剩余空间不足，未开始生成。查看日志中的实际需要和剩余 GiB；请选择更大临时盘或较小模型。",
+    "weight_storage":"模型缓存剩余空间不足。查看日志中的实际需要和剩余 GiB；保留已下载文件。",
+    "weight_access":"模型来源拒绝匿名访问或需要许可。请核对官方模型许可与公开访问状态；不会绕过访问限制。",
+    "weight_source":"固定版本模型文件不存在或来源已变更。请核对公开来源，不会自动改用其他模型。",
+    "weight_network":"模型来源连接失败、超时或网络中断；已下载的缓存保留，可在网络恢复后重试。",
     "bf16_disk":"BF16 高清需要可写的 /ephemeral/data 目录，首次请预留至少 105 GB，另需运行环境空间。",
     "xet":"超过 50 GB 的模型文件需要 Xet。请检查节点的 hf-xet 和 Hugging Face Hub 下载设置。",
     "weight_download":"模型下载失败，请检查上一条权重名称、节点网络和缓存盘空间。已校验的缓存可继续使用。",
@@ -158,16 +163,18 @@ class Connection:
                 info=json.loads(line[8:])
                 return ssh_node.normalize(dict(info,target=endpoint),self.provider)
 
-    def storage(self,endpoint):
+    def storage(self,endpoint,plan=None):
         with self.connect(endpoint) as challenge:
             if challenge:raise Error("缺少已确认的服务器指纹")
             self.channel.exec_command(command("storage"))
+            self.channel.sendall(json.dumps(plan or {},separators=(",",":")).encode()+b"\n")
             with self.channel.makefile("rb") as stream:
                 line=message(stream.readline(4096))
                 if not line.startswith(b"SG_STORAGE "):raise Error("无法验证节点临时盘")
                 info=json.loads(line[11:])
-                if (type(info) is not dict or set(info)!={"ready","free"} or type(info["ready"]) is not bool
-                        or type(info["free"]) is not int or info["free"]<0):
+                fields={"ready","free","required","reusable","total","reserve"} if (plan or {}).get("kind")=="workspace" else {"ready","free"}
+                if (type(info) is not dict or set(info)!=fields or type(info["ready"]) is not bool
+                        or any(type(info[k]) is not int or info[k]<0 for k in fields-{"ready"})):
                     raise Error("节点临时盘状态无效")
                 return info
 
@@ -179,6 +186,7 @@ class Connection:
         if not 0<size<=LIMIT:raise Error("SSH 传输包须在 16 GiB 以内")
         req=dict(size=size,digest=digest(src),cache=cfg["cache"],seconds=cfg["minutes"]*60,
                  index=cfg["index"],uuid=link["uuid"],gpu=cfg["gpu"],storage=cfg.get("storage",""))
+        if cfg.get("storage")=="workspace":req["capacity"]=cfg["capacity"]
         if cfg.get("tela"):
             req["tela"]=True
             if cfg["tela"].get("warm")=="90":req["warm"]=True
@@ -189,6 +197,9 @@ class Connection:
             self.channel.sendall(json.dumps(req).encode()+b"\n")
             with self.channel.makefile("rb") as stream:
                 first=message(stream.readline(256))
+                while first.startswith(b"SG_STAGE "):
+                    event(first,self.label)
+                    first=message(stream.readline(256))
                 if first==b"SG_CLEANED":
                     self.cleaned=True
                     report["remote_cleanup"]="confirmed"
@@ -274,7 +285,12 @@ if __name__=="__main__":
     try:
         if len(sys.argv) not in (2,3) or sys.argv[1] not in ("probe","storage"):raise Error("SSH 操作无效")
         client=Connection(sys.argv[2] if len(sys.argv)==3 else "deepinfra_ssh")
-        target=ssh_node.endpoint(json.load(sys.stdin))
-        print(json.dumps(client.storage(target) if sys.argv[1]=="storage" else client.probe(target)))
+        raw=json.load(sys.stdin)
+        if sys.argv[1]=="storage" and "target" in raw:
+            data=client.storage(ssh_node.endpoint(raw["target"]),raw.get("plan"))
+        else:
+            target=ssh_node.endpoint(raw)
+            data=client.storage(target) if sys.argv[1]=="storage" else client.probe(target)
+        print(json.dumps(data))
     except Error as exc:print(json.dumps(dict(error=str(exc))))
     except Exception:print(json.dumps(dict(error="验证失败，请检查云端客户端和 SSH 节点配置")))

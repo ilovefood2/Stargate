@@ -371,7 +371,7 @@ const videoCloud = (() => {
     }
   }
   const button=(id,zh,en)=>'<button type="button" class="text-btn" id="'+id+'">'+tr(zh,en)+'</button>';
-  const cacheText=provider=>isSSH(provider)?tr("节点用户目录会保留已校验权重和独立 Python 环境。任务素材与成片使用临时目录。","Keep verified weights and isolated Python environments in the node home. Job files use temporary storage."):({
+  const cacheText=provider=>provider==="hyperstack"?tr("标准 CUDA 将新权重、独立环境和任务临时文件保存在已验证的临时盘；可只读复用系统盘已校验权重。休眠或退租可能清空临时盘。","Standard CUDA stores new weights, isolated environments and job scratch on the verified scratch disk. Verified legacy weights can be reused read-only. Hibernation or release may clear scratch storage."):isSSH(provider)?tr("节点用户目录会保留已校验权重和独立 Python 环境。任务素材与成片使用临时目录。","Keep verified weights and isolated Python environments in the node home. Job files use temporary storage."):({
     colab:tr("挂载 Google Drive，运行时可访问该账号的云盘。模型写入 MyDrive/Stargate-H3。","Mount Google Drive. The runtime can access your Drive. Models go in MyDrive/Stargate-H3."),
     modal:tr("将创建或复用 Modal 卷 stargate-h3-cache，存储可能持续计费。","Create or reuse Modal volume stargate-h3-cache. Storage charges may continue."),
     runpod:tr("将创建或复用 120 GB 网络卷 stargate-h3-cache，释放 GPU 后卷仍计费。","Create or reuse a 120 GB network volume, stargate-h3-cache. Storage is billed after GPU release.")
@@ -724,6 +724,9 @@ const videoCloud = (() => {
     if(plan.sshTarget&&c.rate)$("reviewPrice").textContent+=tr(" · 按整机 $"," · Node $")+c.rate.toFixed(2)+"/h";
     $("reviewCache").textContent=c.web&&c.cache?tr("使用网页已挂载的 Google Drive。","Use Google Drive already mounted in the browser."):c.cache?cacheText(c.provider):c.keep?
       tr("复用环境内已校验的权重，仅下载缺失或损坏的模型。","Reuse verified weights on this runtime. Download only missing or damaged weights."):
+      tr("仅本次运行使用模型缓存","Temporary model cache");
+    if(c.provider==="hyperstack" && c.tela) $("reviewCache").textContent=c.cache?
+      tr("原生 tela 保留节点现有缓存及构建配置。","Native tela retains its existing node cache and build settings."):
       tr("仅本次运行使用模型缓存","Temporary model cache");
     $("reviewCache").hidden=!!plan.deepinfra;
     if(c.provider==="hyperstack" && plan.weights?.base==="minimax_h3_ref2va_pruned_bf16.safetensors"){

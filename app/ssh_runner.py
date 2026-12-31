@@ -76,11 +76,12 @@ def private_dir(path):
 
 
 def read_request():
-    request=json.loads(sys.stdin.buffer.readline(2048))
+    request=json.loads(sys.stdin.buffer.readline(128*1024))
     if not (0<request["size"]<=LIMIT and 300<=request["seconds"]<=7200 and
             re.fullmatch("[a-f0-9]{64}",request["digest"]) and type(request["cache"]) is bool
-            and request.get("storage","") in ("","magi","bf16")):
+            and request.get("storage","") in ("","magi","bf16","workspace")):
         raise Stop("header")
+    if request.get("storage")=="workspace":validate_capacity(request.get("capacity"))
     return request
 
 
@@ -336,6 +337,129 @@ def magi_storage():
     if not ephemeral_status()["ready"]:raise Stop("ephemeral_setup")
     return EPHEMERAL/"data"
 
+WORKSPACE_NAME="stargate-ssh-v1"
+GIB=1<<30
+
+def safe_relative(name):
+    return (isinstance(name,str) and len(name)<=600 and re.fullmatch(r"[A-Za-z0-9_./-]+",name)
+            and all(x not in ("",".","..") for x in name.split("/")))
+
+def capacity_manifest(weights):
+    """Data-only sizes/relative cache names, not prompts or local project paths."""
+    rows=[]
+    for item in weights.values():
+        if item.get("merge"):
+            rows.append(dict(path=item["sha256"]+".gguf",size=item["size"]))
+        elif "files" in item:
+            rows.append(dict(path=item["revision"],size=item["size"],members=sorted(item["files"])))
+        else:rows.append(dict(path=item["revision"]+"/"+item["file"],size=item["size"]))
+    # Multiple slots can refer to the same immutable artifact.
+    unique={}
+    for row in rows:
+        if row["path"] in unique and unique[row["path"]]!=row:raise Stop("packet")
+        unique[row["path"]]=row
+    result=sorted(unique.values(),key=lambda row:row["path"])
+    validate_capacity(result)
+    return result
+
+def validate_capacity(rows):
+    if type(rows) is not list or not 0<len(rows)<=128:raise Stop("packet")
+    seen=set()
+    for row in rows:
+        if (type(row) is not dict or set(row) not in ({"path","size"},{"path","size","members"})
+                or not safe_relative(row.get("path")) or row["path"] in seen
+                or type(row.get("size")) is not int or not 0<row["size"]<=1<<40):
+            raise Stop("packet")
+        seen.add(row["path"])
+        if "members" in row:
+            members=row["members"]
+            if (type(members) is not list or not 0<len(members)<=1024 or
+                    not all(safe_relative(name) for name in members) or len(set(members))!=len(members)):
+                raise Stop("packet")
+    if sum(row["size"] for row in rows)>2<<40:raise Stop("packet")
+
+def private_existing(path,device=None):
+    """No symlink or shared writable directory, no change to existing files."""
+    try:st=path.lstat()
+    except FileNotFoundError:return False
+    if (not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.getuid() or st.st_mode&0o077
+            or device is not None and st.st_dev!=device):
+        raise Stop("ephemeral_dir")
+    return True
+
+def workspace_dir(base,prepare=False):
+    # The mounted data directory was already verified as user-owned 0700.
+    device=os.stat(base).st_dev
+    fd=os.open(base,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    out=base/WORKSPACE_NAME
+    try:
+        st=os.fstat(fd)
+        if (st.st_dev!=device or st.st_uid!=os.getuid() or st.st_mode&0o077
+                or not os.path.ismount(EPHEMERAL) or os.stat(EPHEMERAL).st_dev!=device):
+            raise Stop("ephemeral_mount")
+        if not private_existing(out,device) and prepare:
+            try:os.mkdir(WORKSPACE_NAME,0o700,dir_fd=fd)
+            except FileExistsError:pass
+            if not private_existing(out,device):raise Stop("ephemeral_dir")
+        if private_existing(out,device):private_existing(out/"models",device)
+        if not os.path.ismount(EPHEMERAL) or os.stat(EPHEMERAL).st_dev!=device:
+            raise Stop("ephemeral_mount")
+        return out
+    except OSError:raise Stop("ephemeral_dir") from None
+    finally:os.close(fd)
+
+def cache_stat(root,name):
+    """Stat only, never follow untrusted cache symlinks or escape its root."""
+    if not safe_relative(name):return None
+    try:
+        if not private_existing(root):return None
+        current=root
+        parts=name.split("/")
+        for index,part in enumerate(parts):
+            current=current/part
+            st=current.lstat()
+            if st.st_uid!=os.getuid() or st.st_mode&0o022:return None
+            if index!=len(parts)-1 and not stat.S_ISDIR(st.st_mode):return None
+        return st if stat.S_ISREG(st.st_mode) else None
+    except (OSError,Stop):return None
+
+def candidate_cached(root,row):
+    if "members" not in row:
+        st=cache_stat(root,row["path"])
+        return bool(st and st.st_size==row["size"])
+    marker=cache_stat(root,row["path"]+"/.stargate-complete")
+    if not marker:return False
+    members=[cache_stat(root,row["path"]+"/"+name) for name in row["members"]]
+    return all(st is not None and st.st_size>0 for st in members)
+
+def workspace_capacity(rows,free,workspace,legacy,cached,packet_bytes=0):
+    validate_capacity(rows)
+    total=sum(row["size"] for row in rows)
+    reusable=sum(row["size"] for row in rows if cached and
+                 (candidate_cached(workspace/"models",row) or candidate_cached(legacy,row)))
+    # Budget all uncached weights, derived encoders, the isolated CUDA
+    # environment, Xet/temp files and two packet copies. Cached candidates
+    # are size estimates only; SHA-256 is rechecked before use in the worker.
+    reserve=(29*GIB)+2*packet_bytes
+    needed=total-reusable+reserve
+    return dict(required=needed,reusable=reusable,total=total,reserve=reserve,free=free)
+
+def workspace_status(rows,cached,packet_bytes=0,prepare=False):
+    info=ephemeral_status(prepare=prepare)
+    if info["ready"]:
+        workspace=workspace_dir(EPHEMERAL/"data",prepare=prepare)
+    else:workspace=EPHEMERAL/"data"/WORKSPACE_NAME
+    legacy=Path.home()/".cache"/WORKSPACE_NAME/"models"
+    cap=workspace_capacity(rows,info["free"],workspace,legacy,cached,packet_bytes)
+    return dict(info,**cap),workspace
+
+def check_workspace(rows,cached,packet_bytes):
+    info,workspace=workspace_status(rows,cached,packet_bytes,prepare=True)
+    send("SG_STAGE disk need %.1f free %.1f GiB"%(info["required"]/GIB,info["free"]/GIB))
+    if info["free"]<info["required"]:raise Stop("workspace_space")
+    return workspace
+
+
 def packet_storage(job):
     if job.get("magi2") or any(part.get("magi_input") for part in job.get("parts",[])):
         return "magi"
@@ -381,13 +505,33 @@ def magi_environment_ready(runtime,work,env):
     except (OSError,sp.SubprocessError):return False
 
 
-def render(req,job,work,storage,card,*,bf16_cache=None,bf16_scratch=None):
+def render(req,job,work,storage,card,*,bf16_cache=None,bf16_scratch=None,legacy_cache=None,legacy_env=None):
+    # Check the actual backing device before creating any runtime/model dirs.
+    if req.get("storage")=="workspace":
+        try:
+            device=EPHEMERAL.stat().st_dev
+            if (not os.path.ismount(EPHEMERAL) or work.stat().st_dev!=device or storage.stat().st_dev!=device):
+                raise Stop("ephemeral_mount")
+        except OSError:raise Stop("ephemeral_mount") from None
     abort=threading.Event()
     threading.Thread(target=monitor,args=(abort,),daemon=True).start()
     weights=job["weights"]
     flavor="qwen" if "qwen" in weights else "swift" if "swift" in weights else "h3"
     cuda="cu130" if card["driver"]>=580 else "cu128"
-    envdir=storage/f"{flavor}-py{sys.version_info.major}{sys.version_info.minor}-{cuda}-291"
+    envname=f"{flavor}-py{sys.version_info.major}{sys.version_info.minor}-{cuda}-291"
+    envdir=storage/envname
+    # A populated compatible home environment can be reused only if its
+    # filesystem has ample free space for dependency changes. Never move
+    # installed venvs (many entry points contain absolute paths).
+    if legacy_env is not None and req["cache"]:
+        previous=legacy_env/envname
+        try:
+            if (private_existing(previous) and (previous/".torch-ready").is_file() and
+                    not (previous/".torch-ready").is_symlink() and (previous/"bin/python").is_file() and
+                    shutil.disk_usage(previous).free>=20*GIB and magi_has_pip(previous/"bin/python")):
+                envdir=previous
+        except (Stop,OSError):pass
+    if req.get("storage")=="workspace":private_dir(envdir)
     py=envdir/"bin/python"
     marker=envdir/".torch-ready"
     # Compiled tools, libraries and verified weights can persist. Put runtime caches,
@@ -396,7 +540,15 @@ def render(req,job,work,storage,card,*,bf16_cache=None,bf16_scratch=None):
     env.update(HOME=str(work),TMPDIR=str(work),XDG_CACHE_HOME=str(work/".cache"),
                CUDA_VISIBLE_DEVICES=card["uuid"],SG_GPU_UUID=card["uuid"],
                SG_MODEL_DIR=str(private_dir(storage/"models")),PIP_NO_INPUT="1",
-               PIP_DISABLE_PIP_VERSION_CHECK="1",HF_HUB_DISABLE_IMPLICIT_TOKEN="1")
+               PIP_DISABLE_PIP_VERSION_CHECK="1",HF_HUB_DISABLE_IMPLICIT_TOKEN="1",SG_CHECK_WEIGHT_SPACE="1")
+    if req.get("storage")=="workspace":
+        # All writable model/Hub/Xet/temp caches remain on the verified large
+        # volume. Reuse only SHA-verified legacy files, not their download cache.
+        if not os.path.ismount(EPHEMERAL) or work.stat().st_dev!=EPHEMERAL.stat().st_dev:
+            raise Stop("ephemeral_mount")
+        env.update(SG_WORKSPACE_CACHE="1",HF_HOME=str(work/"hf"),HF_HUB_DISABLE_XET="0",
+                   HF_XET_CACHE=str(work/"xet"),HF_XET_CHUNK_CACHE_SIZE_BYTES="0")
+        if legacy_cache is not None and req["cache"]:env["SG_LEGACY_MODEL_DIR"]=str(legacy_cache)
     def run(command,phase):launch(command,work,env,abort,phase)
     if bf16_cache:
         env.update(bf16_environment(bf16_cache,bf16_scratch or work))
@@ -455,6 +607,10 @@ WEIGHT_FAILURES={
     b"SG_STAGE failed XetRequired":"xet",
     b"SG_STAGE failed WeightDownloadError":"weight_download",
     b"SG_STAGE failed WeightVerificationError":"weight_verify",
+    b"SG_STAGE failed WeightStorageError":"weight_storage",
+    b"SG_STAGE failed WeightAccessError":"weight_access",
+    b"SG_STAGE failed WeightSourceError":"weight_source",
+    b"SG_STAGE failed WeightNetworkError":"weight_network",
 }
 
 SETUP_FAILURES={
@@ -473,7 +629,7 @@ def serve():
         # The process group and temporary directories have unwound. Keep the
         # acknowledgement distinct from both errors and a successful download.
         if str(exc) in ("disconnect","inference","bf16_disk","magi_space","magi_fetch","magi_setup",
-                        *STORAGE_FAILURES,*SETUP_FAILURES.values(),*WEIGHT_FAILURES.values()):
+                        "workspace_space",*STORAGE_FAILURES,*SETUP_FAILURES.values(),*WEIGHT_FAILURES.values()):
             send("SG_CLEANED")
         raise
 
@@ -498,11 +654,14 @@ def _serve():
         except BlockingIOError:raise Stop("busy") from None
         # Recheck immediately before upload; a new empty volume may be
         # initialized only now, after the user confirmed this render.
-        if req.get("storage"):ephemeral_status(prepare=True)
-        with tempfile.TemporaryDirectory(prefix="job-",dir=root) as tmp:
+        workspace=None
+        if req.get("storage")=="workspace":workspace=check_workspace(req["capacity"],req["cache"],req["size"])
+        elif req.get("storage"):ephemeral_status(prepare=True)
+        work_root=workspace if workspace is not None else root
+        with tempfile.TemporaryDirectory(prefix="job-",dir=work_root) as tmp:
             work=Path(tmp)
-            storage=root if req["cache"] else work
-            if shutil.disk_usage(root).free<req["size"]*2+(5<<30):raise Stop("disk")
+            storage=work_root if req["cache"] else work
+            if shutil.disk_usage(work_root).free<req["size"]*2+(5<<30):raise Stop("disk")
             if req.get("tela") and card["gpu"] in ("A100","H100","H200"):
                 arch="sm80" if card["gpu"]=="A100" else "sm90"
                 try:
@@ -515,7 +674,18 @@ def _serve():
             if not req.get("warm"):retire(root)
             send("SG_READY")
             job=receive_job(req,work)
-            if packet_storage(job)!=req.get("storage",""):raise Stop("packet")
+            kind=packet_storage(job)
+            if workspace is not None:
+                if kind or job.get("tela") or capacity_manifest(job["weights"])!=req["capacity"]:raise Stop("packet")
+                # Recheck post-upload; no mount or permissions fallback.
+                if not os.path.ismount(EPHEMERAL) or work.stat().st_dev!=EPHEMERAL.stat().st_dev:
+                    raise Stop("ephemeral_mount")
+                budget=workspace_capacity(req["capacity"],shutil.disk_usage(work).free,workspace,
+                                          root/"models",req["cache"])
+                if budget["free"]<budget["required"]:
+                    send("SG_STAGE disk need %.1f free %.1f GiB"%(budget["required"]/GIB,budget["free"]/GIB))
+                    raise Stop("workspace_space")
+            elif kind!=req.get("storage",""):raise Stop("packet")
             warm=(job.get("tela") or {}).get("warm")=="90"
             if warm!=bool(req.get("warm")) or (warm and not (req.get("tela") and req["cache"] and
                     card["gpu"] in ("H100","H200") and job["tela"].get("sm90")=="build")):
@@ -532,6 +702,8 @@ def _serve():
                     base=magi_storage()
                     with tempfile.TemporaryDirectory(prefix="h3-refine-",dir=base) as scratch:
                         render(req,job,work,private_dir(base/"h3-refine") if req["cache"] else Path(scratch),card)
+                elif workspace is not None:
+                    render(req,job,work,storage,card,legacy_cache=root/"models",legacy_env=root)
                 else:render(req,job,work,storage,card)
             except BaseException:
                 if warm:
@@ -545,7 +717,14 @@ def _serve():
 if __name__=="__main__":
     try:
         if sys.argv[1]=="probe":send("SG_INFO "+json.dumps(inventory(),separators=(",",":")))
-        elif sys.argv[1]=="storage":send("SG_STORAGE "+json.dumps(ephemeral_status(),separators=(",",":")))
+        elif sys.argv[1]=="storage":
+            plan=json.loads(sys.stdin.buffer.readline(128*1024) or b"{}")
+            if plan.get("kind")=="workspace":
+                packet=plan.get("packet_bytes",0)
+                if type(plan.get("cache")) is not bool or type(packet) is not int or not 0<=packet<=LIMIT:raise Stop("packet")
+                info,_=workspace_status(plan.get("weights"),plan["cache"],packet)
+            else:info=ephemeral_status()
+            send("SG_STORAGE "+json.dumps(info,separators=(",",":")))
         elif sys.argv[1]=="render":serve()
         else:raise Stop("header")
     except Stop as exc:

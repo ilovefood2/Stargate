@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.38.3 · Build 60 (development / 开发版)
+
+**English** — Hyperstack standard CUDA jobs, including H3 Image and ordinary video/image models, check the mounted scratch device and required model, derived encoder, isolated environment and temporary-file space before confirmation and again before and after upload. New model and runtime files stay in the private `/ephemeral/data/stargate-ssh-v1` workspace instead of filling the boot disk. Existing compatible home-disk weights are retained and reused read-only only after SHA-256 verification when caching is enabled; no existing files are moved or deleted. Low disk space, public source/access problems and network interruptions now report distinct fixed errors without exposing raw credentials or diagnostics. Missing mounts and unsafe directories fail closed; unfinished downloads are retained when caching is enabled, but hibernation may discard the scratch volume. Native tela and non-Hyperstack SSH configurations keep their established storage routing.
+
+**中文** — Hyperstack 标准 CUDA（含 H3 Image 与普通视频、图片模型）提交前及上传前后核对独立临时盘容量，将新模型、派生编码器、独立环境与工作文件写入私有 `/ephemeral/data/stargate-ssh-v1`，不再塞满系统盘。开启缓存时只读复用通过 SHA-256 校验的原系统盘模型；不迁移、不删除已有数据。磁盘不足、公开来源访问/文件异常和网络中断以明确固定错误报告，不暴露原始凭据或日志。挂载或权限不安全时停止；开启缓存保留未完成下载，但休眠仍可能清空临时盘。原生 tela 与其他 SSH 平台保持原有存储方式。
+
 ## [2.38.2](https://github.com/ilovefood2/Stargate/releases/tag/v2.38.2) · Build 59
 
 **English** — Image Studio has its own runtime selection and cloud configuration, independent from video compute. Local-only character sheets and Ideogram use the local Mac with a clear explanation; cloud options are disabled for incompatible modes and regular image runtime preferences are retained when switching back. Restoring image settings keeps the saved compatible runtime type, prompt, references and parameters without reusing old cloud credentials or starting work. Missing local models, references or configuration are reported explicitly. Cloud image submissions still require individual upload and cost approval. Idle cloud video and MAGI-2 buttons now describe generating the next video rather than reviewing an already completed job.
