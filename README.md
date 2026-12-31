@@ -8,7 +8,7 @@
 
 <p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.37">v2.37 · Build 56</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.38">v2.38 · Build 57</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 
 <p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
 
@@ -36,7 +36,7 @@ The app is ad hoc signed and **not notarized**. The download does not contain mo
 
 ## Make your first two-shot film · Lake Line
 
-[**Watch the 6-second example**](https://github.com/ilovefood2/Stargate/releases/download/v2.36/Lake-Line-1080p.mp4) · [Download the storyboard](https://github.com/ilovefood2/Stargate/releases/download/v2.36/lake-line.md) · [Read the prompts](docs/lake-line.md)
+[**Watch the 6-second example**](https://github.com/ilovefood2/Stargate/releases/download/v2.38/Lake-Line-1080p.mp4) · [Download the storyboard](https://github.com/ilovefood2/Stargate/releases/download/v2.38/lake-line.md) · [Read the prompts](docs/lake-line.md)
 
 | 01 · The crossing | 02 · The ripple |
 | --- | --- |
