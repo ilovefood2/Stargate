@@ -9,6 +9,39 @@ import urllib.request
 from cuda_worker import checkout, install, stage, matches_gpu
 
 
+class XetRequired(ValueError):
+    """The standard Hub HTTP transport cannot start a file over 50 GB."""
+
+
+class WeightDownloadError(RuntimeError):
+    pass
+
+
+class WeightVerificationError(ValueError):
+    pass
+
+
+def download(item, path, opts):
+    from huggingface_hub import hf_hub_download
+    if item.get("size",0)>50_000_000_000:
+        from huggingface_hub import constants
+        if constants.HF_HUB_DISABLE_XET:
+            raise XetRequired("Xet disabled")
+        try:
+            import hf_xet
+        except (ImportError,OSError):
+            raise XetRequired("Xet unavailable") from None
+        stage("Xet large file")
+    try:
+        hf_hub_download(filename=item["file"],force_download=path.exists(),**opts)
+    except Exception as exc:
+        if isinstance(exc,ValueError) and "regular download method" in str(exc):
+            raise XetRequired("Xet unavailable") from None
+        raise WeightDownloadError("model download failed") from None
+    if not match(path,item["sha256"]):
+        raise WeightVerificationError("model verification failed")
+
+
 def match(path,expected):
     if not path.is_file() or path.is_symlink():return False
     with path.open("rb") as f:
@@ -18,7 +51,7 @@ def match(path,expected):
 
 
 def fetch(weights,cache):
-    from huggingface_hub import hf_hub_download,snapshot_download
+    from huggingface_hub import snapshot_download
     files={}
     for key,item in weights.items():
         if item.get("merge"):continue
@@ -46,8 +79,7 @@ def fetch(weights,cache):
         if not match(path,item["sha256"]):
             stage("download "+key+" "+str(round(item.get("size",0)/1e9,1))+" GB")
             if path.is_symlink():raise ValueError("Invalid cache path")
-            hf_hub_download(filename=name,force_download=path.exists(),**opts)
-            if not match(path,item["sha256"]):raise ValueError("model verification failed")
+            download(item,path,opts)
             stage("verified "+key)
         else:stage("cached "+key)
         files[key]=str(path)

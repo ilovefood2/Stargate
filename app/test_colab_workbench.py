@@ -600,6 +600,39 @@ p.write_bytes(b'weights')
             cuda_weights.fetch(cfg,root)
             self.assertEqual(download.call_count,2)
 
+    def test_bf16_large_encoder_xet_and_verified_cache(self):
+        import types,cuda_weights,ssh_runner
+        from unittest.mock import Mock
+        env=ssh_runner.bf16_environment(self.root/"models",self.root/"scratch")
+        self.assertEqual(env["HF_HUB_DISABLE_XET"],"0")
+        self.assertEqual(env["HF_XET_CACHE"],str(self.root/"scratch/xet"))
+        self.assertEqual(env["HF_XET_CHUNK_CACHE_SIZE_BYTES"],"0")
+        item=dict(wb.CATALOG[jobs.CLIP_BF16])
+        self.assertGreater(item["size"],50_000_000_000)
+        cache=Path(env["SG_MODEL_DIR"])
+        file=cache/item["revision"]/item["file"]
+        file.parent.mkdir(parents=True)
+        item["sha256"]=hashlib.sha256(b"test clip").hexdigest()
+        constants=types.SimpleNamespace(HF_HUB_DISABLE_XET=True)
+        download=Mock(side_effect=lambda **kw:file.write_bytes(b"test clip"))
+        hub=types.SimpleNamespace(hf_hub_download=download,snapshot_download=Mock(),constants=constants)
+        with patch.dict(sys.modules,huggingface_hub=hub,hf_xet=types.SimpleNamespace()):
+            with self.assertRaises(cuda_weights.XetRequired):
+                cuda_weights.fetch(dict(clip=item),cache)
+            download.assert_not_called()
+            constants.HF_HUB_DISABLE_XET=False
+            for _ in range(2):
+                self.assertEqual(cuda_weights.fetch(dict(clip=item),cache),dict(clip=str(file)))
+            download.assert_called_once()
+            self.assertFalse(download.call_args.kwargs["token"])
+            file.unlink()
+            download.side_effect=ValueError("too large to be downloaded using the regular download method")
+            with self.assertRaises(cuda_weights.XetRequired):
+                cuda_weights.fetch(dict(clip=item),cache)
+            download.side_effect=OSError("private diagnostic")
+            with self.assertRaisesRegex(cuda_weights.WeightDownloadError,"^model download failed$"):
+                cuda_weights.fetch(dict(clip=item),cache)
+
     def test_verified_cache_and_bad_sha(self):
         import types,cuda_weights
         from unittest.mock import Mock

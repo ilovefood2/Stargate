@@ -61,7 +61,10 @@ def install(pi):
         installer = [sys.executable,"-m","pip","install","--disable-pip-version-check","--no-cache-dir"]
     else:
         installer = ["uv","pip","install","--python",sys.executable,"--no-cache"]
-    sp.run([*installer,"--quiet",*requirements,"huggingface_hub","imageio-ffmpeg"],check=True)
+    # Older Hub packages can omit this dependency even on Linux x86_64.
+    xet=os.environ.get("HF_XET_CACHE") and os.environ.get("HF_HUB_DISABLE_XET")=="0"
+    hub=["huggingface_hub>=0.32","hf-xet>=1.2,<2"] if xet else ["huggingface_hub"]
+    sp.run([*installer,"--quiet",*requirements,*hub,"imageio-ffmpeg"],check=True)
 
 
 def weight(key,cache):

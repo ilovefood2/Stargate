@@ -136,6 +136,17 @@ class Settings(unittest.TestCase):
                 link.exchange(io.BytesIO(response),path,0,lambda *_:None,lambda *_:None)
             self.assertEqual(link.cleaned,expected)
 
+    def test_download_failure_keeps_reason_and_cleanup_separate(self):
+        path=self.root/"empty"
+        path.touch()
+        for receipt in (b"SG_CLEANED\n",b""):
+            for code,reason in (("xet","Xet"),("weight_download","模型下载"),("weight_verify","SHA-256")):
+                link=ssh.Connection("hyperstack")
+                stream=io.BytesIO(receipt+b"SG_ERROR "+code.encode()+b"\n")
+                with self.assertRaisesRegex(ssh.Error,reason):
+                    link.exchange(stream,path,0,lambda *_:None,lambda *_:None)
+                self.assertEqual(link.cleaned,bool(receipt))
+
     def test_cancel_waits_for_receipt_and_never_reports_vm_release(self):
         async def attempt(cleaned):
             started=threading.Event()
@@ -397,6 +408,17 @@ print('SG_STAGE complete',flush=True)
             self.assertEqual(archive.read("result0.mp4"),b"rendered")
         self.assertEqual(p.stdout.readline(),b"SG_DONE\n")
         self.assertEqual(p.wait(timeout=5),0)
+        self.assertFalse(list(self.storage.glob("job-*")))
+
+    def test_failed_weight_worker_reports_cleanup_without_leaking_logs(self):
+        self.worker=b"""import sys
+print("SG_STAGE step 1/2",flush=True)
+print("SG_STAGE failed XetRequired",flush=True)
+sys.exit("do not forward worker diagnostics")
+"""
+        p=self.start()
+        p.wait(timeout=10)
+        self.assertEqual(p.stdout.read(),b"SG_STAGE failed XetRequired\nSG_CLEANED\nSG_ERROR xet\n")
         self.assertFalse(list(self.storage.glob("job-*")))
 
     def test_disconnect_during_render(self):

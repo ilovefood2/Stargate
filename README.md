@@ -2,6 +2,10 @@
 
 Stargate 是一款在 Apple Silicon 上运行的本地视频和图片工作台。Swift 和 WebKit 负责窗口、文件选择和任务日志。视频使用 MiniMax-H3 和 Metal，图片可选本机 mflux 和配套的 H3 Image 引擎。工作台只监听本机回环地址。2.2 新增可选的云端视频渲染，默认仍在本地运行。
 
+## 2.35.1（构建 51）Hyperstack BF16 大文件下载
+
+BF16 高清任务通过 Hugging Face Xet 下载 51.5 GB 的 Qwen3-VL 编码器。Xet 临时文件放在节点的高速盘，任务结束时清理。启用跨任务缓存且使用同一节点时，已通过 SHA-256 校验的模型可以复用。下载、校验和推理失败分别提示。清理任务文件后，节点仍由你在 Hyperstack 管理。
+
 ## 2.35（构建 50）AI 助手的命名附件和本机 Qwen4
 
 在视频或图片工作台点「AI 助手」，选择「本机 Qwen4 · High」即可在 Mac 上使用 Qwen4 35B A3B Uncensored Q4_K_M。无需 API Key。默认从 `/Volumes/Data/models/Qwen4-35B-A3B-Uncensored-GGUF` 读取主模型及 BF16 视觉投影文件，支持通过 `STARGATE_QWEN4_DIR` 指定目录。使用 `/opt/homebrew/bin/llama-server`、High 推理和独立的本机套接字，回复或停止后释放模型。缺少视觉文件时仍可用文字提问。

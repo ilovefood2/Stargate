@@ -145,6 +145,7 @@ def launch(args,work,env,abort,phase):
         raise Stop(phase) from None
     heartbeat=time.monotonic()
     pending=b""
+    failure=phase
     try:
         while True:
             if abort.is_set():raise Stop("disconnect")
@@ -157,11 +158,13 @@ def launch(args,work,env,abort,phase):
             lines=(pending+data).replace(b"\r",b"\n").split(b"\n")
             pending=lines.pop()[-65536:]
             for line in lines:
+                if phase=="inference":
+                    failure=WEIGHT_FAILURES.get(line,failure)
                 if re.fullmatch(rb"SG_STAGE [A-Za-z0-9 /_.-]{1,80}|SG_PREVIEW [A-Za-z0-9+/=]{40,65536}",line):
                     send(line.decode("ascii"))
         status=proc.wait(timeout=10)
         if phase=="magi_fetch" and status==73:raise Stop("magi_space")
-        if status:raise Stop(phase)
+        if status:raise Stop(failure)
     finally:
         terminate(proc)
         proc.stdout.close()
@@ -244,7 +247,14 @@ def bf16_storage(weights,cached):
     except OSError:raise Stop("bf16_disk") from None
 
 
-def render(req,job,work,storage,card,*,bf16_cache=None):
+def bf16_environment(models,scratch):
+    # The 51.5 GB encoder requires Xet. Keep its transient files on the large
+    # volume, separate from both the private job inputs and verified weights.
+    return dict(SG_MODEL_DIR=str(models),HF_HUB_DISABLE_XET="0",
+                HF_XET_CACHE=str(Path(scratch)/"xet"),HF_XET_CHUNK_CACHE_SIZE_BYTES="0")
+
+
+def render(req,job,work,storage,card,*,bf16_cache=None,bf16_scratch=None):
     abort=threading.Event()
     threading.Thread(target=monitor,args=(abort,),daemon=True).start()
     weights=job["weights"]
@@ -262,7 +272,7 @@ def render(req,job,work,storage,card,*,bf16_cache=None):
                PIP_DISABLE_PIP_VERSION_CHECK="1",HF_HUB_DISABLE_IMPLICIT_TOKEN="1")
     def run(command,phase):launch(command,work,env,abort,phase)
     if bf16_cache:
-        env.update(SG_MODEL_DIR=str(bf16_cache),HF_HUB_DISABLE_XET="1")
+        env.update(bf16_environment(bf16_cache,bf16_scratch or work))
     if job.get("magi2"):
         if card["driver"]<570:raise Stop("driver")
         base=magi_storage()
@@ -308,12 +318,20 @@ def send_result(work):
         sys.stdout.buffer.flush()
 
 
+WEIGHT_FAILURES={
+    b"SG_STAGE failed XetRequired":"xet",
+    b"SG_STAGE failed WeightDownloadError":"weight_download",
+    b"SG_STAGE failed WeightVerificationError":"weight_verify",
+}
+
+
 def serve():
     try:_serve()
     except Stop as exc:
         # The process group and temporary directories have unwound. Keep the
         # acknowledgement distinct from both errors and a successful download.
-        if str(exc)=="disconnect":send("SG_CLEANED")
+        if str(exc) in ("disconnect","inference","bf16_disk",*WEIGHT_FAILURES.values()):
+            send("SG_CLEANED")
         raise
 
 
@@ -362,7 +380,7 @@ def _serve():
                     with tempfile.TemporaryDirectory(prefix="h3-job-",dir=folder) as scratch:
                         if not req["cache"]:storage=Path(scratch)
                         dest=folder if req["cache"] else private_dir(storage/"models")
-                        render(req,job,work,storage,card,bf16_cache=dest)
+                        render(req,job,work,storage,card,bf16_cache=dest,bf16_scratch=scratch)
                 elif any(part.get("magi_input") for part in job.get("parts",[])):
                     base=magi_storage()
                     with tempfile.TemporaryDirectory(prefix="h3-refine-",dir=base) as scratch:

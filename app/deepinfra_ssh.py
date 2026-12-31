@@ -34,6 +34,9 @@ ERRORS={
     "busy":"同一远端账号已有 Stargate 任务，请稍后重试",
     "disk":"远端磁盘空间不足，请检查模型缓存和工作目录",
     "bf16_disk":"BF16 高清需要可写的 /ephemeral/data 目录，首次请预留至少 105 GB，另需运行环境空间。",
+    "xet":"超过 50 GB 的模型文件需要 Xet。请检查节点的 hf-xet 和 Hugging Face Hub 下载设置。",
+    "weight_download":"模型下载失败，请检查上一条权重名称、节点网络和缓存盘空间。已校验的缓存可继续使用。",
+    "weight_verify":"下载的模型未通过 SHA-256 校验，已停止加载。请检查缓存盘和网络后重试。",
     "directory":"请检查节点用户目录下 Stargate 缓存的权限",
     "checksum":"远端上传校验失败",
     "torch":"远端 PyTorch 安装失败，请检查网络、磁盘和 Python 版本",
@@ -185,7 +188,11 @@ class Connection:
             line=message(stream.readline(65552))
             if line==b"SG_CLEANED":
                 self.cleaned=True
-                raise Error("远端任务已停止并清理")
+                if self.cancel.is_set():raise Error("远端任务已停止并清理")
+                # The runner sends the original failure after the cleanup receipt.
+                stage(self.label+" · 已确认本次远端任务清理完成")
+                message(stream.readline(256))
+                raise Error("远端任务结束，未收到有效结果")
             if line==b"SG_PING":
                 if not self.cancel.is_set():self.channel.sendall(b"+")
             elif line.startswith((b"SG_STAGE ",b"SG_PREVIEW ")):event(line,self.label)
