@@ -2,7 +2,7 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
-## 2.38.2 · Build 59 (development / 开发版)
+## [2.38.2](https://github.com/ilovefood2/Stargate/releases/tag/v2.38.2) · Build 59
 
 **English** — Image Studio has its own runtime selection and cloud configuration, independent from video compute. Local-only character sheets and Ideogram use the local Mac with a clear explanation; cloud options are disabled for incompatible modes and regular image runtime preferences are retained when switching back. Restoring image settings keeps the saved compatible runtime type, prompt, references and parameters without reusing old cloud credentials or starting work. Missing local models, references or configuration are reported explicitly. Cloud image submissions still require individual upload and cost approval. Idle cloud video and MAGI-2 buttons now describe generating the next video rather than reviewing an already completed job.
 

@@ -2,7 +2,7 @@
 
 **Built on a Mac. For Mac users.**  为 Mac 用户打造的本地优先 AI 视频与图片创作工作台。
 
-[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.38.1（Build 58）](https://github.com/ilovefood2/Stargate/releases/tag/v2.38.1) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
+[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.38.2（Build 59）](https://github.com/ilovefood2/Stargate/releases/tag/v2.38.2) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
 
 ![Stargate 2.37 Mac 工作台：示例画面、资源监控、生成参数与作品库](docs/workbench-v2.37.jpg)
 
@@ -511,7 +511,7 @@ python3 app/import_weights.py --packages "/path/to/folder-containing-models.zip.
 
 ### 图片生成与编辑
 
-2.38.2 开发版中的「运行环境」独立于视频计算资源，可在图片窗口选择本机 Mac 或 Hyperstack、Colab、DeepInfra SSH/API 等支持的云端平台，并单独配置。人物设定图与本机 Ideogram 仅支持本机，临时锁定本机选项；返回普通图片模式会恢复本次图片会话的原选择。恢复参数不自动生成，不恢复失效的旧云端节点；新云端任务仍需核对配置、上传素材和费用。每次应用启动默认本机。
+2.38.2 中的「运行环境」独立于视频计算资源，可在图片窗口选择本机 Mac 或 Hyperstack、Colab、DeepInfra SSH/API 等支持的云端平台，并单独配置。人物设定图与本机 Ideogram 仅支持本机，临时锁定本机选项；返回普通图片模式会恢复本次图片会话的原选择。恢复参数不自动生成，不恢复失效的旧云端节点；新云端任务仍需核对配置、上传素材和费用。每次应用启动默认本机。
 
 「查看日志」位于图片生成按钮上方，也可以按 ⌘L。排队时显示前方任务数、当前任务阶段和已等待时间。开始后显示运行用时和实际采样进度，约每 5 秒更新图片进程占用、系统可回收内存、macOS 内存压力和最近 8 秒的交换写入量。采样时间估算不含解码和保存。选中历史图片后可查看该图日志。最近一次图片任务未完成时，重新打开面板可以查看原因，用「恢复上次任务参数」找回提示词、参考图和设置。恢复后不会自动重试。
 
