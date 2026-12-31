@@ -21,10 +21,24 @@ Object.assign(studioEnglish,{
   "无法启动人物视角检查，请检查 Stargate 安装":"Cannot run the view checker. Check your Stargate installation.",
   "描述同一个人的五官、发型、身材、衣服、鞋和配饰…":"Describe one character’s face, hair, build, outfit, footwear and accessories…",
   "人物设定图仅支持本机图片生成":"Character sheets are local only.",
+  "人物设定图请使用本机图片或受支持的 Hyperstack CUDA 环境":"Use Local Mac or supported Hyperstack CUDA for character sheets.",
+  "云端人物设定图仅支持 Hyperstack 标准 CUDA 原版 Qwen-Image 2.1":"Cloud character sheets require stock Qwen-Image 2.1 on standard Hyperstack CUDA.",
+  "云端人物设定图需要启用模型缓存":"Cloud character sheets require model caching.",
+  "云端设定图需要原版 Qwen-Image 2.1、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限":"Cloud sheets require stock Qwen-Image 2.1, standard Hyperstack CUDA, caching and at least 10 minutes total.",
+  "云端设定图剩余时限不足 5 分钟，请重新确认后再试":"Less than five minutes remain. Review a new cloud sheet job before retrying.",
+  "云端人物设定图已达总时限":"The cloud character sheet reached its total time budget.",
+  "确认后原参考素材已变化，请重新确认":"Original references changed after approval. Review again.",
+  "超过人物设定图生成次数限制":"The character sheet reached its render-attempt limit.",
+  "缺少人物视角检查工具，请检查 Stargate 安装":"The view checker is missing. Check your Stargate installation.",
   "运行环境":"Runtime","本机 Mac · Apple Silicon":"Local Mac · Apple Silicon",
   "配置云端环境…":"Configure cloud runtime…","模型下载…":"Model downloads…",
   "图片与视频的运行环境独立。云端任务提交前确认上传和费用。":"Image and video runtimes are independent. Confirm uploads and costs before cloud submission.",
-  "人物设定图仅在本机生成，不上传图片和提示词。普通图片的环境选择和视频环境保持不变。":"Character sheets run on this Mac without uploading images or prompts. Regular image and video runtime choices are preserved.",
+  "Qwen 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。":"Qwen sheets support Local Mac or standard Hyperstack CUDA. Other cloud backends are unsupported; regular image and video settings are unchanged.",
+  "Hyperstack：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。":"Hyperstack: 4 views, up to 12 renders; the Mac checks and assembles them. Review all uploads and the total timeout before submitting.",
+  "此模型的设定图仅支持本机，不上传图片和提示词。":"Character sheets for this model run locally without uploading images or prompts.",
+  "云端设定图需要 Hyperstack 标准 CUDA、启用模型缓存，建议设置较长总时限（最少 10 分钟）。":"Cloud sheets require standard Hyperstack CUDA, model caching and a total timeout of at least 10 minutes.",
+  "生成设定图（云端）":"Generate sheet (cloud)",
+  "已恢复上次的云端设定图环境和参数 · 尚未提交":"Restored cloud sheet runtime and settings · Not submitted",
   "Ideogram 本机文生图，不上传图片和提示词。普通图片的环境选择保持不变。":"Local Ideogram text-to-image does not upload images or prompts. Your regular image runtime choice is preserved.",
   "请先配置所选图片云端环境。不会切换视频环境，也不会启动任务。":"Configure the selected image cloud runtime first. This does not switch the video runtime or start a job.",
   "本机图片模型不可用，请配置模型路径。":"Local image model unavailable. Set its model path.",
@@ -258,7 +272,7 @@ imageStudio.innerHTML = `
   </div>
   </div>`;
 document.body.appendChild(imageStudio);
-const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local" };
+const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local", sheetCompute:"local" };
 function imNote(text, bad = false) {
   $("imStatus").textContent = text;
   $("imStatus").classList.toggle("im-error", bad);
@@ -303,11 +317,13 @@ function imStrengthControls(h3,redraw){
 }
 const imProviders=["local","hyperstack","colab","deepinfra_ssh","deepinfra"];
 const imProviderNames={hyperstack:"Hyperstack · CUDA",colab:"Colab · CUDA",deepinfra_ssh:"DeepInfra SSH · CUDA",deepinfra:"DeepInfra · API"};
-function imLocalOnly(){return $("imSheet").checked||$("imBackend").value==="ideogram"}
-function imProvider(){return imLocalOnly()?"local":imState.preferredCompute}
+function imSheetCloud(){return $("imSheet").checked&&$("imBackend").value==="qwen"}
+function imLocalOnly(){return $("imBackend").value==="ideogram"||$("imSheet").checked&&!imSheetCloud()}
+function imAllowedProvider(provider){return provider==="local"||!imLocalOnly()&&(!imSheetCloud()||provider==="hyperstack")}
+function imProvider(){return imLocalOnly()?"local":imSheetCloud()?imState.sheetCompute:imState.preferredCompute}
 function imComputeConfig(){
   const provider=imProvider();
-  return provider==="local"?{provider:"local"}:window.stargateCompute?.imageConfig?.(provider)||null;
+  return provider==="local"?{provider:"local"}:window.stargateCompute?.imageConfig?.(provider,imSheetCloud())||null;
 }
 function imRemote(){return imProvider()!=="local"}
 function imComputeMessage(){
@@ -321,6 +337,10 @@ function imBlockReason(submission=true){
   if($("imBackend").value==="ideogram"&&imState.refs.length)return "请先移除 Ideogram 的参考图（仅支持文生图）。";
   if($("imSheet").checked&&imState.refs.length>8)return "人物设定图最多 8 张参考图";
   if(submission&&imRemote()&&!imComputeConfig())return "请先配置所选图片云端环境。不会切换视频环境，也不会启动任务。";
+  if(submission&&imSheetCloud()&&imRemote()){
+    const c=imComputeConfig();
+    if(c.provider!=="hyperstack"||c.tela||!c.cache||c.minutes<10)return "云端设定图需要 Hyperstack 标准 CUDA、启用模型缓存，建议设置较长总时限（最少 10 分钟）。";
+  }
   if(submission&&!imRemote()&&!imState.ready)return "本机图片模型不可用，请配置模型路径。";
   return "";
 }
@@ -339,8 +359,7 @@ function imControls() {
   const remote=imRemote(), compute=imComputeConfig(), provider=imProvider();
   if(remote)imState.ready=!!compute;
   $("imDevice").textContent = remote?(compute?videoCloud.engine(compute):imProviderNames[provider]):ideo?"Apple Silicon · MPS":h3 ? "Apple Silicon · Metal" : "Apple Silicon · MLX";
-  const locked=imLocalOnly();
-  for(const option of $("imCompute").options)option.disabled=locked&&option.value!=="local";
+  for(const option of $("imCompute").options)option.disabled=!imAllowedProvider(option.value);
   $("imCompute").value=provider;
   $("imComputeConfigure").hidden=!remote;
   $("imCompute").title="查看当前图片运行环境。不会更改视频计算资源。";
@@ -367,10 +386,11 @@ function imControls() {
   const blocked=imBlockReason();
   $("imRun").disabled = imState.loading || !imState.ready || !!blocked;
   $("imRun").title=blocked;
-  $("imRun").textContent = sheet ? "生成设定图" : !count ? (remote?"生成图片（云端）":"生成图片") :
+  $("imRun").textContent = sheet ? (remote?"生成设定图（云端）":"生成设定图") : !count ? (remote?"生成图片（云端）":"生成图片") :
     edit ? (remote?"按指令编辑（云端）":"按指令编辑") : (remote?"根据底图生成（云端）":"根据底图生成");
   $("imComputeStatus").textContent=sheet?
-    "人物设定图仅在本机生成，不上传图片和提示词。普通图片的环境选择和视频环境保持不变。" : ideo?
+    imSheetCloud()?(remote?"Hyperstack：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。":"Qwen 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。"):
+    "此模型的设定图仅支持本机，不上传图片和提示词。" : ideo?
     "Ideogram 本机文生图，不上传图片和提示词。普通图片的环境选择保持不变。" :
     "图片与视频的运行环境独立。云端任务提交前确认上传和费用。";
   $("imBlockedReason").textContent=blocked;
@@ -830,19 +850,21 @@ $("imBackend").onchange = () => {
   imControls();
 };
 $("imCompute").onchange=()=>{
-  if(imLocalOnly()||imState.job||imState.batch||imState.loading){imControls();return}
+  if(imState.job||imState.batch||imState.loading){imControls();return}
   const choice=$("imCompute").value;
-  if(!imProviders.includes(choice))return;
-  imState.preferredCompute=choice;
-  window.stargateCompute?.chooseImage?.(choice);
+  if(!imProviders.includes(choice)||!imAllowedProvider(choice)){imControls();return}
+  if(imSheetCloud())imState.sheetCompute=choice;
+  else imState.preferredCompute=choice;
+  window.stargateCompute?.chooseImage?.(choice,imSheetCloud());
   imNote(imComputeMessage());imControls();
 };
 $("imComputeConfigure").onclick=()=>{
-  if(imRemote()&&!imState.job&&!imState.batch&&!imState.loading)window.stargateCompute?.configureImage?.(imProvider());
+  if(imRemote()&&!imState.job&&!imState.batch&&!imState.loading)window.stargateCompute?.configureImage?.(imProvider(),imSheetCloud());
 };
 window.addEventListener("imagecomputechange",e=>{
-  if(!imLocalOnly()&&imProviders.includes(e.detail?.provider)){
-    imState.preferredCompute=e.detail.provider;
+  if(!imLocalOnly()&&!!e.detail?.sheet===imSheetCloud()&&imProviders.includes(e.detail?.provider)&&imAllowedProvider(e.detail.provider)){
+    if(imSheetCloud())imState.sheetCompute=e.detail.provider;
+    else imState.preferredCompute=e.detail.provider;
     if(!imState.job&&!imState.batch)imNote(imComputeMessage());
     imControls();
   }
@@ -1014,8 +1036,10 @@ function restoreImageSettings(p, recovery = false) {
   imApplyOptions(p);
   // Restore only the declared compatible environment type. A saved cloud
   // job does not re-activate an old node or copy a stale target/credential.
-  if(!imLocalOnly()&&imProviders.includes(p.compute_provider))imState.preferredCompute=p.compute_provider;
-  if(!imLocalOnly()&&p.compute_provider==="unsupported")imState.preferredCompute="local";
+  if(imSheetCloud()){
+    imState.sheetCompute=p.compute_provider==="hyperstack"?"hyperstack":"local";
+  } else if(!imLocalOnly()&&imProviders.includes(p.compute_provider))imState.preferredCompute=p.compute_provider;
+  if(!$("imSheet").checked&&!imLocalOnly()&&p.compute_provider==="unsupported")imState.preferredCompute="local";
   imSetManual(p.manual_mask && imState.refs.length ?
     {path:p.manual_mask,missing:!!p.missing_mask,url:API+"/api/asset/"+encodeURIComponent(p.manual_mask)} : null,p);
   imControls();
@@ -1023,7 +1047,7 @@ function restoreImageSettings(p, recovery = false) {
   if (imState.job) return;
   const changed = !imRemote()&&p.image_path && (p.image_engine==="h3" ? imState.h3 : p.image_engine==="ideogram"?imState.ideogram:imState.model)?.path !== p.image_path;
   imNote(changed ? "已恢复提示词和参数。模型与上次不同，请检查模型路径。" :
-    p.character_sheet?"已恢复上次的本机设定图参数 · 不会自动启动":
+    p.character_sheet?(imRemote()?"已恢复上次的云端设定图环境和参数 · 尚未提交":"已恢复上次的本机设定图参数 · 不会自动启动"):
     p.compute_provider==="unsupported"?"上次云端环境不支持当前图片工作台，请选择运行环境后再提交。已保留提示词和参数。":
     "已恢复上次的图片环境和参数 · 尚未提交", !!changed||p.compute_provider==="unsupported");
 }

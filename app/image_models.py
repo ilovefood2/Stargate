@@ -290,8 +290,10 @@ def picture_settings(data):
     # approval or previous cloud target. Local-only modes override it in UI.
     cloud=data.get("cloud_render")
     provider=cloud.get("provider") if isinstance(cloud,dict) else None
-    if photo.get("character_sheet") or isinstance(data.get("backend"),str) and data["backend"]!="cloud":
+    if isinstance(data.get("backend"),str) and data["backend"]!="cloud":
         photo["compute_provider"]="local"
+    elif photo.get("character_sheet"):
+        photo["compute_provider"]="hyperstack" if provider=="hyperstack" and photo["image_engine"] in ("generate","edit","auto") else "local"
     elif provider in ("hyperstack","colab","deepinfra_ssh","deepinfra"):
         photo["compute_provider"]=provider
     elif data.get("backend")=="cloud":

@@ -20,7 +20,7 @@ w.fetch=async(url,r)=>{
   if(route==="/api/cloud")response=cloudState;
   else if(route==="/api/images")response={model:{bytes:modelReady?1:0,label:"Qwen",path:"mock-Qwen"},h3:{bytes:1,label:"H3",path:"mock-H3"},ideogram:{bytes:1,label:"Ideogram"},items:[],unfinished};
   else if(route==="/api/generate")response={job_id:"local-job"};
-  else if(route==="/api/cloud/prepare"){assert.equal(body.params.mode,"image");response={ticket:"cloud-ticket",cloud:body.cloud,workbench:true,photos:[],model:"Synthetic image",width:body.params.width,height:body.params.height,seed:body.params.seed,prompt:body.params.prompt,weights:{base:"fixture"}}}
+  else if(route==="/api/cloud/prepare"){assert.equal(body.params.mode,"image");response={ticket:"cloud-ticket",cloud:body.cloud,workbench:true,photos:[],model:"Synthetic image",width:body.params.width,height:body.params.height,seed:body.params.seed,prompt:body.params.prompt,weights:{base:"fixture"},sheet_views:body.params.character_sheet?4:null}}
   else if(route==="/api/cloud/confirm")response={job_id:"cloud-job"};
   else if(route.startsWith("/api/job/"))response={status:"queued",ahead:1,elapsed:0};
   else if(route==="/api/cloud/discard")response={ok:true};
@@ -41,8 +41,9 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   await w.showImageStudio();
   $("imRecovery").click();
   assert.equal($("imCompute").value,"local");
-  assert.equal($("imCompute").querySelector('[value="hyperstack"]').disabled,true);
-  assert.match($("imComputeStatus").textContent,/仅在本机生成/);
+  assert.equal($("imCompute").querySelector('[value="hyperstack"]').disabled,false);
+  assert.equal($("imCompute").querySelector('[value="colab"]').disabled,true);
+  assert.match($("imComputeStatus").textContent,/支持本机或 Hyperstack/);
   assert.match($("imDevice").textContent,/Apple Silicon/);
   assert.equal($("imRun").disabled,false);
   const restored=ex.imReadOptions();
@@ -67,7 +68,7 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   // Configure the IMAGE runtime separately, then change only VIDEO runtime.
   $("imComputeConfigure").click();await tick();
   assert.match($("computeTitle").textContent,/图片运行环境/);
-  $("computeMinutes").value="61";$("computeRate").value="2.25";$("computeApply").click();
+  $("computeMinutes").value="61";$("computeRate").value="2.25";$("computeCache").checked=false;$("computeApply").click();
   assert.equal(ex.videoCloud.imageConfig("hyperstack").minutes,61);
   $("computeButton").click();await tick();change("computeProvider","local");$("computeApply").click();
   assert.equal(ex.videoCloud.provider(),"local");assert.equal($("imCompute").value,"hyperstack");
@@ -79,6 +80,30 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   const accepted=$("imRun").onclick();await tick();$("reviewApprove").click();await accepted;await tick();
   assert.equal(count("/api/cloud/confirm"),1);assert.equal(count("/api/generate"),1);endMockJob();
 
+  // Genuine sheet cloud route: independently select, require cache, explicit cost review.
+  ex.restoreImageSettings(sheet);
+  change("imCompute","hyperstack");assert.equal($("imCompute").value,"hyperstack");
+  assert.equal($("imRun").disabled,true);assert.match($("imBlockedReason").textContent,/缓存/);
+  $("imComputeConfigure").click();await tick();$("computeCache").checked=true;
+  $("computeApply").click();assert.equal($("imRun").disabled,false);
+  assert.match($("imRun").textContent,/生成设定图（云端）/);
+  const before=count("/api/cloud/confirm");
+  const sheetReview=$("imRun").onclick();await tick();
+  assert.equal(count("/api/cloud/confirm"),before);
+  assert.equal($("computeReview").open,true);
+  assert.match($("reviewJob").textContent,/4 个视角，最多 12 次生成/);
+  $("reviewCancel").click();await sheetReview;assert.equal(count("/api/cloud/confirm"),before);
+  const acceptSheet=$("imRun").onclick();await tick();$("reviewApprove").click();await acceptSheet;await tick();
+  assert.equal(count("/api/cloud/confirm"),before+1);endMockJob();
+  const latestSheet=calls.filter(c=>c.route==="/api/cloud/prepare").at(-1).body;
+  assert.equal(latestSheet.params.character_sheet,true);assert.equal(latestSheet.params.seed,42);
+  assert.equal(latestSheet.params.sources[0],ref);assert.equal(latestSheet.cloud.provider,"hyperstack");
+  assert.equal(latestSheet.cloud.cache,true);assert.equal(ex.videoCloud.provider(),"local");
+  ex.restoreImageSettings({...sheet,compute_provider:"hyperstack"});assert.equal($("imRun").disabled,false);
+  assert.equal($("imCompute").value,"hyperstack");
+  change("imBackend","h3");assert.equal($("imCompute").value,"local");
+  assert.equal($("imCompute").querySelector('[value="hyperstack"]').disabled,true);
+  change("imBackend","qwen");assert.equal($("imCompute").value,"hyperstack");
   // Restore a normal cloud record without changing video settings; an old
   // unconfigured cloud provider needs explicit setup, not a stale target.
   ex.restoreImageSettings({...sheet,character_sheet:false,compute_provider:"hyperstack"});
@@ -105,11 +130,11 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   $("imMaskRemove").click();assert.equal($("imRun").disabled,false);
   // Bilingual runtime controls, no prompt mutation.
   ex.restoreImageSettings(sheet);w.setInterfaceLanguage("en");await tick();
-  assert.match($("imComputeStatus").textContent,/Character sheets run on this Mac/);
+  assert.match($("imComputeStatus").textContent,/Qwen sheets support Local Mac or standard Hyperstack CUDA/);
   assert.equal($("imCompute").options[0].textContent,"Local Mac · Apple Silicon");
   assert.equal($("imRun").textContent,"Generate sheet");assert.equal($("imPrompt").value,sheet.prompt);
   w.setInterfaceLanguage("zh-Hans");await tick();
-  assert.match($("imComputeStatus").textContent,/仅在本机生成/);
+  assert.match($("imComputeStatus").textContent,/支持本机或 Hyperstack/);
   assert.equal($("imRun").textContent,"生成设定图");
   // MAGI idle/queued actions do not refer to reviewing an already completed job.
   $("computeButton").click();await tick();change("computeProvider","hyperstack");$("computeApply").click();
@@ -119,5 +144,5 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   ex.state.activeJobs=[{id:"fixture"}];ex.syncGenerateButton();assert.match($("genLabel").textContent,/加入队列/);
   ex.state.activeJobs=[];ex.state.submitting=true;ex.syncGenerateButton();assert.match($("genLabel").textContent,/正在准备/);
   w.magiStudio=savedMagi;w.close();
-  console.log("PASS independent image compute, local-only recovery, cloud review, separate configs, missing inputs, busy queue, bilingual CTA");
+  console.log("PASS independent image compute, local and cloud sheet recovery, cloud review, separate configs, missing inputs, busy queue, bilingual CTA");
 })().catch(e=>{console.error(e);w.close();process.exitCode=1});

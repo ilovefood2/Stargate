@@ -1,0 +1,138 @@
+"""Offline cloud sheet data contract, using actual packets, not a real GPU."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import character_sheet as sheet
+import cloud
+import colab_workbench as wb
+import image_models as im
+import jobs
+import pipeline as g
+import ssh_node
+import test_character_sheet
+
+
+class CloudSheet(unittest.TestCase):
+    def setUp(self):
+        t=tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root=Path(t.name)
+        self.upload=self.root/("a"*32+".png")
+        g.ff("-f","lavfi","-i","color=gray:s=512x864","-frames:v","1",self.upload)
+        self.cfg=dict(provider="hyperstack",profile="workbench",gpu="A100",minutes=90,rate=1.5,
+                      node_id="fixture",index=0,cache=True)
+        self.params=dict(mode="image",character_sheet=True,image_engine="auto",width=1152,height=864,
+                         seed=42,steps=20,quantize=4,prompt="Fictional character",sources=[self.upload.name])
+        self.body=dict(params=self.params,cloud=self.cfg)
+        checker=self.root/"StargateSheetCheck"
+        checker.touch()
+        for p in (
+            patch.object(jobs.mp,"read",return_value={}),
+            patch.object(jobs.mp,"path",return_value=im.STOCK),
+            patch.object(jobs,"UPLOADS",self.root),
+            patch.object(g,"BIN",self.root/"StargateRender"),
+            patch.object(g,"RUNTIME",self.root),
+            patch.object(ssh_node,"lookup",return_value=dict(target=dict(address="fixture.invalid",port=22),uuid="fixture")),
+            patch.object(ssh_node,"options",return_value=self.cfg),
+            patch.object(cloud,"status",return_value={"installed":{"hyperstack":True}}),
+        ):
+            p.start();self.addCleanup(p.stop)
+
+    def test_admission_and_review(self):
+        spec=jobs.resolve(self.body)
+        self.assertEqual(spec["backend"],"cloud")
+        self.assertEqual(spec["local_backend"],"mlx")
+        self.assertEqual(spec["image_engine"],"edit")
+        self.assertEqual(set(spec["weights"]),{"qwen"})
+        self.assertEqual(spec["windows"],1)
+        review=wb.review(spec)
+        self.assertEqual(review["sheet_views"],4)
+        self.assertIn("12",str(review["notes"]))
+        self.assertIn("90",str(review["notes"]))
+        self.assertEqual(im.picture_settings(dict(self.params,backend="cloud",cloud_render=self.cfg))["compute_provider"],"hyperstack")
+        self.assertEqual(im.picture_settings(dict(self.params,backend="mlx"))["compute_provider"],"local")
+        for provider in ("colab","deepinfra","deepinfra_ssh","local"):
+            with self.assertRaises(ValueError):wb.resolve(self.body,dict(self.cfg,provider=provider))
+        for cfg in (dict(self.cfg,cache=False),dict(self.cfg,minutes=5),dict(self.cfg,tela=True)):
+            with self.assertRaises(ValueError):wb.resolve(self.body,cfg)
+        for engine in ("h3","ideogram"):
+            with self.assertRaises(ValueError):wb.resolve(dict(self.body,params=dict(self.params,image_engine=engine)),self.cfg)
+        with self.assertRaises(ValueError):jobs.resolve(dict(params=self.params),remote=True)
+        with self.assertRaises(ValueError):
+            wb.resolve(dict(self.body,params=dict(self.params,sources=[self.upload.name]*9)),self.cfg)
+
+    def render_fixture(self, *, reject_at=None,reject_always=False,network_fail_at=None,cancel_at=None,expire_after=None):
+        dest=self.root/"out"
+        dest.mkdir()
+        spec=wb.resolve(self.body,self.cfg)
+        real_run=g.run
+        calls=[]
+        def run(args,*a,**kw):
+            if len(args)<4 or Path(args[2]).name!="cloud_bridge.py":
+                return real_run(args,*a,**kw)
+            tmp=Path(args[3])
+            # This is the exact ZIP a normal SSH render would receive.
+            with zipfile.ZipFile(tmp/"input.zip") as z:
+                job=json.loads(z.read("job.json"))
+                self.assertEqual(set(job["weights"]),{"qwen"})
+                self.assertEqual(len(job["parts"]),1)
+                part=job["parts"][0]
+                self.assertNotIn("character_sheet",part)
+                self.assertNotIn(str(self.root),str(job))
+                self.assertTrue(all(name in z.namelist() for name in part["images"]))
+                self.assertTrue(all(name.startswith("input") for name in part["images"]))
+            opts=json.loads((tmp/"options.json").read_text())
+            self.assertEqual(opts["provider"],"hyperstack")
+            self.assertEqual(opts["node_id"],"fixture")
+            self.assertEqual(opts["storage"],"workspace")
+            self.assertTrue(opts["cache"])
+            self.assertLessEqual(opts["minutes"],90)
+            calls.append((tmp.parent.name,part["seed"],len(part["images"]),part["image_engine"],opts["minutes"]))
+            if network_fail_at==len(calls):raise ValueError("synthetic network failure")
+            if cancel_at==len(calls):raise InterruptedError("stop")
+            img=tmp/"output.png"
+            g.ff("-f","lavfi","-i",f"color=gray:s={part['width']}x{part['height']}","-frames:v","1",img)
+            with zipfile.ZipFile(tmp/"result.zip","x") as z:z.write(img,"result0.png")
+            (tmp.parent/"cloud-usage.json").write_text('{"remote_cleanup":"confirmed"}')
+            if expire_after==len(calls):clock[0]=999999999
+        def inspect(path):
+            view,attempt=map(int,path.parent.name.split("-"))
+            result=test_character_sheet.Sheets().metrics(view)
+            if view==reject_at and (attempt==0 or reject_always):result["faces"]=[{},{}]
+            return result
+        clock=[10000000]
+        with patch.object(g,"run",side_effect=run),patch.object(sheet,"inspect",side_effect=inspect),patch.object(wb.time,"monotonic",side_effect=lambda:clock[0]):
+            if reject_always or network_fail_at or cancel_at or expire_after:
+                with self.assertRaises((ValueError,InterruptedError)):
+                    wb.render(spec,wb.stamp(spec),dest)
+                self.assertFalse((dest/"image.png").exists())
+            else:
+                wb.render(spec,wb.stamp(spec),dest)
+                self.assertEqual((g.probe(dest/"image.png")[0]["width"],g.probe(dest/"image.png")[0]["height"]),(1152,864))
+        report=json.loads((dest/"cloud-usage.json").read_text())
+        self.assertEqual(report["sheet_attempts"],len(calls))
+        self.assertEqual(report["remote_cleanup"],"unknown" if network_fail_at or cancel_at else "confirmed")
+        self.assertFalse(any(p.name.startswith(".sheet-") for p in dest.iterdir()))
+        return calls
+
+    def test_four_real_packets_with_quality_retry(self):
+        calls=self.render_fixture(reject_at=2)
+        self.assertEqual([c[:2] for c in calls],[("0-0",42),("1-0",43),("2-0",44),("2-1",48),("3-0",45)])
+        self.assertEqual([c[2] for c in calls],[1,2,1,1,1])
+        self.assertEqual({c[3] for c in calls},{"edit"})
+
+    def test_three_quality_attempts_then_stop(self):
+        self.assertEqual(len(self.render_fixture(reject_at=2,reject_always=True)),5)
+
+    def test_transport_failure_no_retry(self):
+        self.assertEqual(len(self.render_fixture(network_fail_at=2)),2)
+
+    def test_cancel_no_retry(self):
+        self.assertEqual(len(self.render_fixture(cancel_at=2)),2)
+
+    def test_total_deadline_no_next_render(self):
+        self.assertEqual(len(self.render_fixture(expire_after=1)),1)

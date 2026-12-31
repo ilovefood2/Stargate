@@ -31,6 +31,69 @@ class RemoteAssistant(unittest.TestCase):
         self.deep=dict(self.lan,provider="deepseek")
         self.answer={"choices":[{"message":{"content":"test answer","reasoning_content":"internal"},"finish_reason":"stop"}]}
 
+    def sse(self,*rows,done=True):
+        import io
+        payload=b"".join((("data: "+json.dumps(row)+"\n\n").encode()) for row in rows)
+        return io.BytesIO(payload+(b"data: [DONE]\n\n" if done else b""))
+
+    def test_stream_length_preserves_visible_and_usage(self):
+        text="Visible answer "*1000
+        rows=({"choices":[{"delta":{"reasoning_content":"SECRET REASONING","content":text},"finish_reason":None}]},
+              {"choices":[{"delta":{"content":" ending"},"finish_reason":"length"}]},
+              {"choices":[],"usage":{"prompt_tokens":10000,"completion_tokens":8192,"total_tokens":18192,"completion_tokens_details":{"reasoning_tokens":100}}})
+        result=r.completion(r.stream_response(self.sse(*rows)))
+        self.assertEqual(result["state"],"partial")
+        self.assertEqual(result["text"],text+" ending")
+        self.assertEqual(result["finish_reason"],"length")
+        self.assertTrue(result["retryable"])
+        self.assertEqual(result["usage"]["reasoning_tokens"],100)
+        self.assertNotIn("SECRET",str(result))
+
+    def test_stream_disconnect_never_complete_and_stop_is_complete(self):
+        row={"choices":[{"delta":{"content":"visible"},"finish_reason":"stop"}]}
+        for done,expected in ((False,"partial"),(True,"done")):
+            result=r.completion(r.stream_response(self.sse(row,done=done)))
+            self.assertEqual(result["state"],expected)
+            self.assertEqual(result["text"],"visible")
+        row["choices"][0]["finish_reason"]="content_filter"
+        result=r.completion(r.stream_response(self.sse(row)))
+        self.assertFalse(result["retryable"])
+        self.assertEqual(result["finish_reason"],"content_filter")
+        row["choices"][0].update(delta={"reasoning_content":"secret"},finish_reason="length")
+        self.assertEqual(r.completion(r.stream_response(self.sse(row)))["state"],"error")
+
+    def test_context_error_private_body_not_echoed(self):
+        resp=Mock(status=400)
+        resp.read.return_value=b'{"error":{"code":"context_length_exceeded","message":"private prompt secret"}}'
+        error=r.http_error(resp)
+        self.assertEqual(error.code,"context");self.assertNotIn("secret",str(error))
+        resp.status=429;self.assertTrue(r.http_error(resp).retryable)
+
+    def test_explicit_budget_and_manual_text_continuation(self):
+        config=dict(self.deep,deepModel="deepseek-v4-pro")
+        self.a.settings(dict(config,action="save",key="fixture"))
+        body=dict(config,action="start",mode="ask",text="a"*15000,deep_max_tokens=16384,
+                  deep_reasoning="high",continuation="previous visible")
+        with patch.object(r,"exchange",return_value={"choices":[{"message":{"content":"next paragraph","reasoning_content":"hidden"},"finish_reason":"length"}]}) as send:
+            self.a.handle(body,False)
+            self.a.thread.join(2)
+            self.assertEqual(self.a.job["state"],"partial")
+            self.assertTrue(self.a.job["retryable"])
+            self.assertEqual(send.call_count,1)
+            payload=send.call_args.args[2]
+            self.assertEqual(payload["max_tokens"],16384)
+            self.assertEqual(payload["reasoning_effort"],"high")
+            self.assertTrue(payload["stream"]);self.assertTrue(payload["stream_options"]["include_usage"])
+            self.assertEqual(payload["messages"][1]["content"],body["text"])
+            self.assertEqual(payload["messages"][2],{"role":"assistant","content":"previous visible"})
+            self.assertNotIn("reasoning_content",str(payload))
+        for update in (dict(deep_max_tokens=2),dict(deep_reasoning="invalid"),dict(mode="image"),
+                       dict(text="x"*64001)):
+            with self.assertRaises(ValueError):self.a.handle(dict(body,**update),False)
+        with self.assertRaises(ValueError):glimmer.messages(dict(body,provider="lan"))
+        self.assertEqual(r.output_options()["deep_max_tokens"],8192)
+        self.assertEqual(r.output_options()["deep_reasoning"],"none")
+
     def test_private_addresses_only(self):
         self.assertEqual(r.lan_url("192.168.0.15"),"http://192.168.0.15:8082/v1")
         self.assertEqual(r.lan_url("http://172.31.1.2:9999/v1/"),"http://172.31.1.2:9999/v1")

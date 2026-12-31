@@ -17,6 +17,29 @@
     "请检查 macOS 钥匙串访问权限":"Check Keychain access on this Mac.",
     "服务器有多个模型，请填写模型名称":"Several models are available. Enter a model ID.",
     "服务器未提供所选模型":"The selected model is unavailable.","服务器没有可用模型":"No models available.",
+    "输出上限（token）":"Output limit (tokens)","思考模式":"Thinking mode","关闭思考（默认）":"Off (default)",
+    "低强度思考":"Low effort","高强度思考":"High effort",
+    "输出上限包含思考和正文；思考可能增加费用。":"The output budget includes thinking and text; thinking may increase charges.",
+    "继续回答":"Continue answer","重新请求":"Retry request",
+    "已保留部分回复 · 未完成":"Partial reply preserved · Incomplete",
+    "DeepSeek 输出设置无效":"Invalid DeepSeek output settings.",
+    "文字超过当前助手输入上限，请缩短或分段提问":"Input exceeds this assistant's limit. Shorten it or split it into questions.",
+    "输入和输出预算超出服务可接受的长度，请减少文字或附件，或降低输出上限":"The input and output budget exceed the service limit. Reduce text, attachments or the output budget.",
+    "请求无效，请检查模型、输入格式和图片支持":"Invalid request. Check the model, input format and image support.",
+    "服务拒绝访问，请检查 API Key 和权限":"Access denied. Check the API key and permissions.",
+    "远程服务暂时出错，请稍后重试":"Remote service error. Retry later.",
+    "回复达到输出上限或上下文限制，已保留收到的正文。可提高输出预算、缩短输入或手动继续":"The reply reached the output/context limit. Received text was kept. Increase the budget, shorten input, or continue manually.",
+    "服务因内容审核停止，未执行任何额外请求":"The service stopped due to content review. No additional request was made.",
+    "服务系统资源不足，回复未完成，可稍后手动重试":"The service was resource-constrained. Retry manually later.",
+    "服务中断了生成，回复未完成":"The service interrupted generation before completion.",
+    "服务返回了未请求的工具调用，未执行":"The service returned an unrequested tool call. It was not executed.",
+    "助手没有返回正文":"No answer text returned.",
+    "服务未确认完成回复，请检查模型或手动重试":"The service did not confirm completion. Check the model or retry manually.",
+    "等待远程回复超时，已保留收到的正文":"The response timed out. Received text was kept.",
+    "远程连接中断，已保留收到的正文":"The remote connection was interrupted. Received text was kept.",
+    "远程助手返回格式不完整，已保留收到的正文":"The response format was incomplete. Received text was kept.",
+    "达到本机回复大小保护上限，已保留收到的正文":"Reached the app's response-size protection limit. Received text was kept.",
+    "仅 DeepSeek 文字自由提问支持手动继续回复":"Manual continuation is available for text-only DeepSeek questions.",
     "API Key 无效或未填写":"Invalid or missing API key.","DeepSeek 余额不足":"Insufficient DeepSeek balance.",
     "服务器正在加载或繁忙，请稍后重试":"Server loading or busy. Retry shortly.",
     "服务正在加载或繁忙，请稍后重试":"Server loading or busy. Retry shortly.",
@@ -99,6 +122,13 @@
     <div class="glRow"><select id="glMode" aria-label="AI 助手">
       <option value="draft">撰写提示词</option><option value="ask">自由提问</option>
     </select><span id="glLocal">本机运行 · 回复后释放内存</span></div>
+    <div id="glOutputOptions" hidden>
+      <div class="glRow"><label for="glMaxTokens">输出上限（token）</label>
+        <select id="glMaxTokens"><option value="4096">4,096</option><option value="8192" selected>8,192</option><option value="16384">16,384</option><option value="32768">32,768</option></select>
+        <label for="glReasoning">思考模式</label><select id="glReasoning"><option value="none" selected>关闭思考（默认）</option><option value="low">低强度思考</option><option value="high">高强度思考</option></select>
+      </div>
+      <p class="im-help">输出上限包含思考和正文；思考可能增加费用。</p>
+    </div>
     <textarea id="glInput" maxlength="8000" rows="5" aria-label="输入想法、提示词或问题" aria-controls="glMentions" placeholder="输入想法或问题，键入 @ 引用附件"></textarea>
     <div id="glMentions" hidden></div>
     <section id="glMedia">
@@ -113,6 +143,8 @@
       <button id="glStop" hidden>停止</button><button id="glSend" class="glPrimary">发送</button>
     </div>
     <p id="glStatus" role="status" aria-live="polite"></p>
+    <p id="glUsage" role="status" hidden></p>
+    <div id="glFollowup" class="glRow" hidden><button type="button" id="glContinue" hidden>继续回答</button><button type="button" id="glRetry" hidden>重新请求</button></div>
     <div id="glReview" hidden>
       <textarea id="glResult" rows="8" aria-label="编辑回复"></textarea>
       <div class="glRow"><button id="glCopy">复制</button><button id="glApply" class="glPrimary">填入提示词</button></div>
@@ -123,7 +155,31 @@
     body:JSON.stringify({action,...params})});
   let field,original,mode,limit,ready,vision,busy=false,job="",preparing=null,session=0;
   const provider=$("glProvider"),secret=$("glSecret"),endpoint=$("glEndpoint");
-  let saved={},local={},configuring=false;
+  let saved={},local={},configuring=false,lastResponse=null,lastRequest=null;
+  const inputLimit=()=>provider.value==="deepseek"&&$("glMode").value==="ask"?64000:8000;
+  function updateInputLimit(){text.maxLength=inputLimit()}
+  function outputOptions(){
+    return provider.value==="deepseek"?{deep_max_tokens:Number($("glMaxTokens").value),deep_reasoning:$("glReasoning").value}:{};
+  }
+  function sameRequest(){
+    return !!lastRequest&&provider.value===lastRequest.provider&&$("glDeepModel").value===lastRequest.deepModel&&
+      text.value===lastRequest.text&&$("glMode").value===lastRequest.uiMode;
+  }
+  function followup(){
+    const eligible=sameRequest()&&provider.value==="deepseek"&&!!lastResponse?.retryable;
+    const canContinue=eligible&&lastRequest.uiMode==="ask"&&!lastRequest.attached&&
+      ["partial","stopped"].includes(lastResponse.state)&&!!result.value.trim()&&result.value.length<=200000;
+    $("glContinue").hidden=!canContinue;
+    $("glRetry").hidden=!eligible;
+    $("glFollowup").hidden=!eligible;
+    $("glContinue").disabled=$("glRetry").disabled=busy||configuring||!ready;
+  }
+  function showUsage(usage){
+    const p=$("glUsage"),valid=usage&&Number.isInteger(usage.prompt_tokens)&&Number.isInteger(usage.completion_tokens);
+    p.hidden=!valid;
+    p.textContent=valid?tr("输入 ","Input ")+usage.prompt_tokens+tr(" · 输出 "," · Output ")+usage.completion_tokens+" tokens"+
+      (Number.isInteger(usage.reasoning_tokens)?tr(" · 思考 "," · Thinking ")+usage.reasoning_tokens:""):"";
+  }
   function values(){
     return {provider:provider.value,endpoint:endpoint.value.trim(),model:$("glModel").value.trim(),deepModel:$("glDeepModel").value};
   }
@@ -147,6 +203,7 @@
   function display(){
     const lan=provider.value==="lan",deep=provider.value==="deepseek",here=!lan&&!deep;
     const changed=dirty(),pro=deep&&$("glDeepModel").value==="deepseek-v4-pro";
+    $("glOutputOptions").hidden=!deep;updateInputLimit();
     const key=savedKey();
     const qwen=provider.value==="qwen",machine=qwen?local.qwen:local;
     ready=here?!!machine?.ready:!changed&&key!==null&&(!deep||!!key);
@@ -176,6 +233,8 @@
   };
   endpoint.oninput=()=>{secret.value="";media.uncheck();display()};
   for(const el of [secret,$("glModel"),$("glDeepModel")])el.oninput=()=>{media.uncheck();display()};
+  $("glMode").onchange=()=>{updateInputLimit();followup()};
+  text.addEventListener("input",followup);
   $("glDeepModel").onchange=()=>{
     display();
     if(provider.value==="deepseek"&&savedKey()&&!secret.value&&dirty())return configure("save");
@@ -207,7 +266,7 @@
   function controls(running){
     busy=running;
     const locked=busy||configuring;
-    for(const id of ["glProvider","glEndpoint","glModel","glDeepModel","glSecret","glSave"])$(id).disabled=locked;
+    for(const id of ["glProvider","glEndpoint","glModel","glDeepModel","glSecret","glSave","glMaxTokens","glReasoning"])$(id).disabled=locked;
     $("glTest").disabled=locked||dirty()||!ready;
     $("glForget").hidden=dirty()||!savedKey();
     $("glForget").disabled=locked;
@@ -218,6 +277,7 @@
     media.controls(locked,vision);
     $("glMode").disabled=$("glApply").disabled=$("glClose").disabled=locked;
     text.readOnly=busy;
+    followup();
   }
   async function show(image){
     const current=++session;
@@ -227,6 +287,8 @@
     mode=image?($("imSheet").checked?"sheet":"image"):(state.mode==="viggle"?"swap":"video");
     limit=mode==="sheet"?4200:image?5000:8000;
     $("glMode").value="draft";
+    $("glMaxTokens").value="8192";$("glReasoning").value="none";
+    lastRequest=lastResponse=null;showUsage(null);
     $("glReview").hidden=true;
     $("glCopy").textContent="复制";
     result.value="";
@@ -245,39 +307,63 @@
     }catch(err){if(current===session){load({provider:"local"});note(err.message,true)}}
     finally{if(current===session){configuring=false;controls(false)}}
   }
-  $("glSend").onclick=async()=>{
+  async function start(intent="send"){
     if(!ready||busy||configuring)return;
-    if(text.value.length>8000)return note("文字过长，请缩短后再试",true);
+    if(text.value.length>inputLimit())return note("文字超过当前助手输入上限，请缩短或分段提问",true);
+    const continuing=intent==="continue";
+    if(intent!=="send"&&(!sameRequest()||!lastResponse?.retryable))return;
+    if(continuing){
+      if($("glContinue").hidden||!result.value.trim()||media.count())return note("仅 DeepSeek 文字自由提问支持手动继续回复",true);
+      if(!confirm(tr("继续会把原问题及当前可见回复再次发送给 DeepSeek，是一次新请求，按用量另外计费。继续吗？","Continuing sends the original question and visible reply to DeepSeek in a new, separately billed request. Continue?")))return;
+    }else if(intent==="retry"&&!confirm(tr("重新请求会再次发送当前文字及勾选的附件，DeepSeek 按用量另外计费。重试吗？","Retrying sends the current text and selected attachments again and incurs DeepSeek usage charges. Retry?")))return;
     try{media.validate()}catch(e){return note(e.message,true)}
     if(!text.value.trim()&&!media.count())return note("请输入问题、提示词或选择附件",true);
+    const prior=continuing?result.value:"";
+    const visible=reply=>{
+      if(typeof reply!=="string"||!reply.trim())return false;
+      result.value=prior?prior+"\n\n"+reply:reply;
+      $("glReview").hidden=false;$("glCopy").textContent="复制";return true;
+    };
     const controller=preparing=new AbortController();
     controls(true);
     try{
       const attachments=await media.prepare(controller.signal);
       if(controller.signal.aborted)return note("已停止");
+      if(continuing&&attachments.length)return note("仅 DeepSeek 文字自由提问支持手动继续回复",true);
       preparing=null;controls(true);
+      const originalRequest={...values(),text:text.value,mode:$("glMode").value==="ask"?"ask":mode,
+        en:document.documentElement.lang==="en",attachments,...outputOptions()};
+      lastRequest={provider:provider.value,deepModel:$("glDeepModel").value,text:text.value,
+        uiMode:$("glMode").value,attached:attachments.length>0};
+      lastResponse=null;showUsage(null);
       note(provider.value==="local"?"正在加载 Glimmer…":provider.value==="qwen"?"正在加载 Qwen4…":tr("正在连接…","Connecting…"));
-      let response=await send("start",{...values(),text:text.value,mode:$("glMode").value==="ask"?"ask":mode,
-        en:document.documentElement.lang==="en",attachments});
+      let response=await send("start",{...originalRequest,...(continuing?{continuation:prior}:{})});
       job=response.id;
       controls(true);
       while(["loading","writing","stopping"].includes(response.state)){
-        if(response.state==="writing")note("正在撰写…");
+        if(response.state==="writing"){note("正在撰写…");visible(response.text)}
         await new Promise(resolve=>setTimeout(resolve,650));
         response=await send("status",{id:job});
       }
-      if(response.state==="stopped")return note("已停止");
-      if(response.state!=="done")throw Error(response.error||tr("助手没有返回正文","No answer returned."));
-      result.value=response.text;
-      $("glReview").hidden=false;
-      $("glCopy").textContent="复制";
-      note("已完成，请核对后再填入提示词");
-      result.focus();
+      lastResponse=response;showUsage(response.usage);
+      const hasText=visible(response.text);
+      if(response.state==="stopped"){
+        note(hasText?tr("已停止，已保留收到的部分正文。","Stopped. Received text was preserved."):"已停止");
+      }else if(response.state==="done"){
+        note("已完成，请核对后再填入提示词");
+      }else{
+        note((response.error||tr("助手没有返回正文","No answer returned."))+
+          (!hasText&&result.value?tr(" · 本次未收到新正文，保留上一次回复。"," · No new text received; previous reply preserved."):""),true);
+      }
+      if(hasText)result.focus();
     }catch(err){
       if(job)send("stop",{id:job}).catch(()=>{});
       note(err.message,true);
     }finally{job="";preparing=null;controls(false)}
-  };
+  }
+  $("glSend").onclick=()=>start();
+  $("glContinue").onclick=()=>start("continue");
+  $("glRetry").onclick=()=>start("retry");
   $("glStop").onclick=async()=>{
     if(preparing){preparing.abort();note("正在停止…");return}
     if(!job)return;
@@ -305,6 +391,7 @@
     if(panel.open)return;
     session++;
     media.clear();
+    lastResponse=lastRequest=null;showUsage(null);
     secret.value=text.value=result.value="";
   };
 })();

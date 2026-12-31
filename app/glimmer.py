@@ -26,6 +26,7 @@ QWEN_SERVER = Path("/opt/homebrew/bin/llama-server")
 LOCAL = ("local", "qwen")
 MAX_ATTACHMENTS, MAX_VIDEOS, MAX_FRAMES = 12, 4, 16
 MAX_ENCODED = 11 * 1024 * 1024
+DEEP_ASK_CHARS = 64_000
 # Pin the server and its @rpath libraries because the removable volume can change.
 FILES = ["llama-server", "libllama-server-impl.dylib"] + [
     "lib" + name + ".1.dylib" for name in ("ggml-base", "ggml-blas", "ggml-cpu", "ggml-metal",
@@ -129,9 +130,11 @@ def messages(body):
     mode, text, image = (body.get(key, "") for key in ("mode", "text", "image"))
     items=body.get("attachments",[])
     require(isinstance(items,list) and len(items)<=MAX_ATTACHMENTS and not (items and image),"附件数量或格式无效")
+    max_text=DEEP_ASK_CHARS if body.get("provider")=="deepseek" and mode=="ask" else 8000
     require(isinstance(mode, str) and mode in MODES and isinstance(text, str) and
-            len(text) <= 8000 and "\0" not in text and isinstance(image, str) and (text.strip() or image or items),
+            "\0" not in text and isinstance(image, str) and (text.strip() or image or items),
             "请输入问题、提示词或选择一张参考图")
+    require(len(text)<=max_text,"文字超过当前助手输入上限，请缩短或分段提问")
     system = MODES[mode] + " Use the language of the user's text unless they request another language."
     if not text.strip():
         system += " Respond in English." if body.get("en") else " Respond in simplified Chinese."
@@ -149,7 +152,17 @@ def messages(body):
             system += " Describe the requested visual details in words. Do not invent numbered workbench slots from @names."
     if image:parts.append(visual_part(image))
     parts.append(dict(type="text",text=text.strip() or "Describe the supplied references."))
-    return [dict(role="system", content=system), dict(role="user", content=parts)]
+    chat=[dict(role="system", content=system), dict(role="user", content=parts)]
+    if "continuation" in body:
+        previous=body["continuation"]
+        require(body.get("provider")=="deepseek" and mode=="ask" and not image and not items and
+                isinstance(previous,str) and 0<len(previous.strip())<=remote.MAX_VISIBLE and "\0" not in previous,
+                "仅 DeepSeek 文字自由提问支持手动继续回复")
+        # Prior assistant text is context only. No tool definitions or hidden
+        # reasoning are sent back. The user confirms the new request in UI.
+        chat.extend([dict(role="assistant",content=previous),
+                     dict(role="user",content="Continue the answer from its last point. Do not repeat the previous answer. Use the same language and follow the original question.")])
+    return chat
 
 
 class LocalConnection(http.client.HTTPConnection):
@@ -264,7 +277,8 @@ class Assistant:
                     require(config==remote.settings(),"请先保存连接设置")
                     require(not (vision and provider=="deepseek" and config["deepModel"]=="deepseek-v4-pro"),
                             "DeepSeek Pro 仅支持文字，请改用 Flash")
-                    target,args=self.remote_run,(config,chat)
+                    options=remote.output_options(body) if provider=="deepseek" else None
+                    target,args=self.remote_run,(config,chat,options)
                 self.job = dict(id=secrets.token_hex(12), state="loading",provider=provider)
                 self.cancelled.clear()
                 self.thread = threading.Thread(target=target, args=args, daemon=True)
@@ -276,18 +290,31 @@ class Assistant:
                     self.stop()
             return dict(self.job)
 
-    def remote_run(self,config,chat):
-        result=dict(state="error",error="远程助手请求失败")
+    def publish_partial(self,text):
+        # Memory only, visible answer only. Pollers may show it during the
+        # current request, but no prompt, key or reasoning is logged.
+        with self.lock:
+            if self.job.get("state")=="writing" and not self.cancelled.is_set():
+                self.job["text"]=text[:remote.MAX_VISIBLE]
+
+    def remote_run(self,config,chat,options=None):
+        result=dict(state="error",error="远程助手请求失败",retryable=False)
         try:
             with self.lock:
                 if self.cancelled.is_set():return
                 self.job["state"]="writing"
-            result=dict(state="done",text=remote.run(config,chat,self))
+            result=remote.run(config,chat,self,options,details=True)
+        except remote.RequestError as exc:
+            result.update(error=str(exc),finish_reason=exc.code,retryable=exc.retryable)
         except ValueError as exc:
             if type(exc) is ValueError:result["error"]=str(exc)
         finally:
             with self.lock:
-                self.job.update(dict(state="stopped") if self.cancelled.is_set() else result)
+                if self.cancelled.is_set():
+                    visible=result.get("text") or self.job.get("text","")
+                    self.job.update(dict(state="stopped",text=visible,finish_reason="aborted",retryable=True,
+                                         usage=result.get("usage",{})))
+                else:self.job.update(result)
 
     def generate(self, path, chat, vision):
         qwen=self.job.get("provider")=="qwen"

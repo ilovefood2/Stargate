@@ -2,6 +2,16 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.38.4 · Build 61 (development / 开发版)
+
+**English** — Qwen-Image 2.1 character sheets can now use Local Mac or a verified existing Hyperstack standard CUDA node. The image and sheet runtimes remember separate session choices without changing video compute. Cloud sheets require the stock model, cached weights and a total time budget. A single upload/cost review covers four linked views and up to two quality retries per view. Only the accepted portrait/front panel is used as a generated identity reference; the Mac checks orientation/framing and assembles a complete sheet. Transport failure, cancellation, exhausted retries or time budget stop the sequence. No incomplete sheet is published. The rental stays under the owner's control; cleanup may take extra time. Other cloud providers and H3 Image cloud sheets are not supported.
+
+DeepSeek now streams visible text and uses a selectable 4K–32K output budget (8K default). Free text questions accept up to 64,000 characters; optional thinking shares the output budget. Incomplete visible replies are preserved with the available usage and completion reason. Text-only questions can be continued, or the request retried, only after explicit confirmation of a new separately billed request. No automatic extra requests or hidden reasoning output.
+
+**中文** — Qwen-Image 2.1 人物设定图可选择本机或已验证的 Hyperstack 标准 CUDA 节点。普通图片、设定图分别保留本次会话的运行环境，不改变视频环境。云端使用原版模型、启用模型缓存并设置总时限；一次上传/费用确认覆盖四个连续视角，每栏最多两次质量重试。只沿用通过检查的特写与正面全身生成图作为后续人物参考，Mac 逐栏检查构图/方向后合成。不因传输失败自动重发；取消、超时或重试耗尽不保存不完整成品。清理可能额外耗时，节点租期仍由用户管理。其他云端平台及 H3 Image 云端设定图暂不支持。
+
+DeepSeek 流式保留可见正文，输出上限可选 4K–32K token（默认 8K），自由文字提问最多 64,000 字符；可选思考与正文共用输出预算。未完整回复保留已接收文字，显示可获得的用量与停止原因。文字自由提问可手动继续，或手动重试；每次均须确认额外计费的新请求。不会自动额外请求或显示隐藏思考内容。
+
 ## 2.38.3 · Build 60 (development / 开发版)
 
 **English** — Hyperstack standard CUDA jobs, including H3 Image and ordinary video/image models, check the mounted scratch device and required model, derived encoder, isolated environment and temporary-file space before confirmation and again before and after upload. New model and runtime files stay in the private `/ephemeral/data/stargate-ssh-v1` workspace instead of filling the boot disk. Existing compatible home-disk weights are retained and reused read-only only after SHA-256 verification when caching is enabled; no existing files are moved or deleted. Low disk space, public source/access problems and network interruptions now report distinct fixed errors without exposing raw credentials or diagnostics. Missing mounts and unsafe directories fail closed; unfinished downloads are retained when caching is enabled, but hibernation may discard the scratch volume. Native tela and non-Hyperstack SSH configurations keep their established storage routing.

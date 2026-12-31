@@ -1,4 +1,4 @@
-"""Four linked local still renders. Only publish a fully assembled sheet."""
+"""Four linked still renders. Only publish a fully assembled sheet."""
 import json
 import re
 import subprocess
@@ -12,7 +12,7 @@ SIZES = {(1152, 864): 256, (1440, 1088): 320, (1728, 1280): 384}
 VIEWS = ("正面特写", "正面全身", "左侧全身", "背面全身")
 
 
-def configure(spec):
+def configure(spec, *, remote=False):
     require((spec["width"], spec["height"]) in SIZES, "请选择人物设定图尺寸")
     require(not spec.get("composite") and not spec.get("auto_mask") and spec.get("image_strength") is None,
             "人物设定图不能使用局部蒙版或底图重绘")
@@ -21,7 +21,7 @@ def configure(spec):
     spec["character_sheet"] = True
     if spec["backend"] == "mlx":
         import image_models as im
-        require(im.EDIT_ENTRY.is_file(), "请先安装 Qwen-Image 2.1 指令编辑")
+        require(remote or im.EDIT_ENTRY.is_file(), "请先安装 Qwen-Image 2.1 指令编辑")
         require(spec["image_engine"] == ("edit" if spec["sources"] else "generate"),
                 "请使用自动模式生成设定图")
     return spec
@@ -173,13 +173,16 @@ def portrait_crop(raw, path, width, height):
     return ""
 
 
-def render(spec, dest, render_one):
+def render(spec, dest, render_one, *, check=None):
     width,height = spec["width"],spec["height"]
+    def guard():
+        g.check_stop()
+        if check:check()
     with tempfile.TemporaryDirectory(prefix=".sheet-", dir=dest) as d:
         root, outputs = Path(d), []
         for i, view in enumerate(VIEWS):
             for attempt in range(3):
-                g.check_stop()
+                guard()
                 work = root/f"{i}-{attempt}"
                 work.mkdir()
                 suffix = f" · 重试 {attempt}/2 · {reason}" if attempt else ""
@@ -187,7 +190,7 @@ def render(spec, dest, render_one):
                 piece = panel(spec, i, outputs, attempt)
                 g.say(f"SHEET {i+1}/4 · seed {piece['seed']}")
                 render_one(piece, work)
-                g.check_stop()
+                guard()
                 raw = work/"image.png"
                 info = g.probe(raw)[0]
                 require((info.get("width"), info.get("height")) == (piece["width"], piece["height"]),
@@ -197,7 +200,7 @@ def render(spec, dest, render_one):
                 reason = "" if i else portrait_crop(raw,path,width,height)
                 if not reason:
                     reason = reject(inspect(path),i)
-                g.check_stop()
+                guard()
                 if not reason:
                     outputs.append(path)
                     g.say("SHEET 通过 · "+view)
@@ -205,7 +208,7 @@ def render(spec, dest, render_one):
                 g.say("SHEET 未通过 · "+view+" · "+reason)
             else:
                 raise ValueError(view+" · "+reason+" · 已重试 2 次，未合成设定图")
-        g.check_stop()
+        guard()
         g.say("STAGE 合成人物设定图")
         sheet = root/"sheet.png"
         g.ff(*[arg for path in outputs for arg in ("-i",path)],
@@ -213,7 +216,7 @@ def render(spec, dest, render_one):
              "-frames:v","1",sheet)
         image = g.probe(sheet)[0]
         require((image.get("width"),image.get("height")) == (width,height), "设定图尺寸不符")
-        g.check_stop()
+        guard()
         sheet.replace(dest/"image.png")
         g.say("PROGRESS 人物设定图 4/4")
         g.say("RESULT "+str(dest/"image.png"))

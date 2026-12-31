@@ -7,6 +7,8 @@ const dom=new JSDOM('<html lang="zh-CN"><body>'+ids.map(id=>'<button id="'+id+'"
 const w=dom.window,$=id=>w.document.getElementById(id),tick=()=>new Promise(r=>setImmediate(r));
 const all=q=>[...w.document.querySelectorAll(q)],fields=()=>all(".glItem input[type=text]"),checks=()=>all(".glItem input[type=checkbox]");
 const requests=[],errors=[],live=new Set(),released=[];
+let answer={state:"done",id:"test",text:"ok"},allow=false,confirms=[];
+w.confirm=message=>{confirms.push(message);return allow};
 w.addEventListener("error",e=>errors.push(e.message));
 w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
 w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event("close"))};
@@ -29,7 +31,7 @@ w.api=async(url,req)=>{
   const body=JSON.parse(req.body);
   if(body.action==="check")return {ready:true,vision:true,qwen:{ready:true,vision:true}};
   if(body.action==="save")settings={...settings,provider:body.provider,deepModel:body.deepModel};
-  if(body.action==="start"){requests.push(body);return {state:"done",id:"test",text:"ok"}}
+  if(body.action==="start"){requests.push(body);return answer}
   return settings;
 };
 w.eval('const $=id=>document.getElementById(id),API="/mock",studioEnglish={},uploaded={},pathDialog={},imageStudio={},'+
@@ -96,6 +98,34 @@ const clip=name=>new w.File([""],name,{type:"video/mp4"});
   $("glClose").click();assert.ok(!released.includes("blob:editor"));
   $("mediaBrowse").click();await tick();
   assert.equal(all(".maCard").length,3);assert.ok(!$("maTarget").hidden);
+  $("mediaPanel")?.close?.();
+  await $("sgGlimmer").onclick();
+  await select("deepseek");
+  $("glDeepModel").value="deepseek-v4-pro";$("glDeepModel").oninput();await $("glSave").onclick();
+  $("glMode").value="ask";$("glMode").onchange();
+  assert.equal($("glInput").maxLength,64000);
+  assert.equal($("glOutputOptions").hidden,false);assert.equal($("glMaxTokens").value,"8192");
+  assert.equal($("glReasoning").value,"none");
+  $("glInput").value="a".repeat(12000);$("glInput").oninput();
+  answer={state:"partial",id:"partial",finish_reason:"length",text:"first section",retryable:true,
+    error:"回复达到输出上限",usage:{prompt_tokens:3000,completion_tokens:8192}};
+  const n=requests.length;
+  await $("glSend").onclick();
+  assert.equal(requests.length,n+1);assert.equal(requests.at(-1).deep_max_tokens,8192);
+  assert.equal(requests.at(-1).deep_reasoning,"none");
+  assert.equal($("glResult").value,"first section");
+  assert.equal($("glContinue").hidden,false);assert.equal($("glRetry").hidden,false);
+  assert.match($("glUsage").textContent,/8192/);
+  await $("glContinue").onclick();assert.equal(requests.length,n+1);assert.match(confirms.at(-1),/另外计费/);
+  allow=true;$("glMaxTokens").value="16384";$("glReasoning").value="low";
+  answer={state:"done",id:"continue",text:"second section",usage:{prompt_tokens:3100,completion_tokens:10}};
+  await $("glContinue").onclick();assert.equal(requests.length,n+2);
+  assert.equal(requests.at(-1).continuation,"first section");
+  assert.equal(requests.at(-1).deep_max_tokens,16384);assert.equal(requests.at(-1).deep_reasoning,"low");
+  assert.equal($("glResult").value,"first section\n\nsecond section");
+  assert.equal($("glContinue").hidden,true);assert.equal($("glRetry").hidden,true);
+  await select("qwen");assert.equal($("glOutputOptions").hidden,true);assert.equal($("glInput").maxLength,8000);
+  $("glClose").click();
   assert.deepEqual(errors,[]);
   console.log("PASS · multi-file and library, Qwen, @names, sampling, limits, cancellation and cleanup");
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>w.close());

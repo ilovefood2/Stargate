@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 
 import cuda_optim
@@ -149,7 +150,14 @@ def resolve(data,cfg):
     require(p["mode"] in ("t2v","i2v","flf2v","ref2v","viggle","image","viggle_2x","metal_scale"),
             "预览和本机工具请直接在工作台执行")
     if p["mode"]=="viggle":require(p.get("swap_engine") in ("metal","viggle"),"请重新选择人物替换引擎")
-    s=jobs.resolve(dict(params=p,model=data.get("model",""),hosted=cfg["provider"]=="deepinfra"),remote=True)
+    sheet=bool(p.get("character_sheet"))
+    if sheet:
+        require(p["mode"]=="image" and cfg["provider"]=="hyperstack" and not cfg.get("tela")
+                and cfg.get("cache") is True and cfg["minutes"]>=10 and p.get("image_engine","auto") in ("auto","generate","edit"),
+                "云端设定图需要原版 Qwen-Image 2.1、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限")
+        require(g.BIN.with_name("StargateSheetCheck").is_file(),"缺少人物视角检查工具，请检查 Stargate 安装")
+    s=jobs.resolve(dict(params=p,model=data.get("model",""),hosted=cfg["provider"]=="deepinfra"),
+                   remote=True,cloud_sheet=sheet)
     local=s["backend"]
     if s["mode"]=="viggle":
         n=s["swap"]["count"]
@@ -254,6 +262,10 @@ def review(s):
     if s.get("refmods"):uploads.append("RefMod · 选中成员的潜变量 / Selected latents")
     if s.get("dials"):uploads.append("Dial · 合成偏移向量 / Combined offsets")
     if s.get("auto_relay"):uploads.append("另运行一次 RelayVSR，上传生成视频 / Additional RelayVSR job to upscale the result")
+    if s.get("character_sheet"):
+        uploads.append("四个视角 · 原参考图及通过检查的生成分栏 / Four views · selected references and approved generated panels")
+        notes.append("每栏最多重试 2 次，最多 12 次生成；Mac 逐栏检查并合成，失败或超时停止，不发布不完整设定图。 / Up to 2 quality retries per view, 12 renders total. The Mac checks and assembles the views; stop on failure or timeout, no incomplete sheet.")
+        notes.append(f"总时限 {s['cloud']['minutes']} 分钟，涵盖上传、下载、检查及重试；超时不发起后续生成，清理可能额外用时；同一已租用节点，不申请新 GPU，整机租费仍按租期计算。 / {s['cloud']['minutes']} min budget for transfer, checks and retries; cleanup may take extra time. Same rented node; no new GPU allocation; node rental continues independently.")
     labels=s["weight_names"]
     title=labels.get("base",labels.get("qwen",labels.get("swift")))
     acceleration=None
@@ -282,7 +294,7 @@ def review(s):
         notes.append("逐步预览将通过 Colab 日志回传缩略图 / Previews appear in Colab session logs")
     return dict(workbench=True,acceleration=acceleration,model=title,weights=labels,seconds=s.get("seconds"),seed=s.get("seed"),
                 width=s["width"],height=s["height"],sampler=s.get("sampler"),steps=s.get("steps"),
-                mode=s["mode"],windows=s["windows"],uploads=uploads,photos=photos,notes=notes,
+                mode=s["mode"],windows=s["windows"],sheet_views=4 if s.get("character_sheet") else None,uploads=uploads,photos=photos,notes=notes,
                 download=round(sum(r["size"] for r in s["weights"].values() if not r.get("merge"))/1e9,2),
                 prompt=s.get("prompt",""),negative=s.get("negative_prompt",""),
                 loras=[s.get("strength")]+[v for _,v in s.get("extra_loras",[])])
@@ -500,9 +512,17 @@ class Packet:
                 settings["comparison"]=comparison(job,self.assets.values(),self.tmp,self.s.get("quality"))
         (self.tmp/"options.json").write_text(json.dumps(settings))
 
-    def finish(self):
+    def finish(self, *, deadline=None):
         import cloud
         self.write()
+        if deadline is not None:
+            # Recheck after packaging so normalization/ZIP time cannot
+            # silently extend the approved remote time budget.
+            settings=json.loads((self.tmp/"options.json").read_text())
+            remaining=min(settings["minutes"],int((deadline-time.monotonic())//60))
+            require(remaining>=5,"云端设定图剩余时限不足 5 分钟，请重新确认后再试")
+            settings["minutes"]=remaining
+            (self.tmp/"options.json").write_text(json.dumps(settings))
         provider=self.s["cloud"]["provider"]
         platform=ssh_node.LABELS.get(provider,provider)
         g.say(f"STAGE {platform} · {len(self.parts)} 个窗口 · {(self.tmp/'input.zip').stat().st_size/1024**2:.1f} MiB")
@@ -542,12 +562,86 @@ class Packet:
                 g.say("STAGE tela · 已保存本机断点 · "+str(self.s["tela"]["checkpoint"]))
 
 
+def render_cloud_sheet(s,expected,dest):
+    """One consent/queue item, bounded ordinary SSH image packets, Mac validation.
+    Generated reference images are confined to the current four-view scratch.
+    Never repeat a failed transport or switch to a new node/provider.
+    """
+    import character_sheet
+    cfg=s["cloud"]
+    require(cfg["provider"]=="hyperstack" and cfg["cache"] and not s.get("tela")
+            and s["local_backend"]=="mlx" and "qwen" in s["weights"],
+            "不支持的云端人物设定图")
+    start=time.monotonic()
+    deadline=start+60*cfg["minutes"]
+    reports=[]
+    originals={Path(p).resolve() for p in s["sources"]}
+    def usage():
+        elapsed=max(0,time.monotonic()-start)
+        result=dict(provider=cfg["provider"],gpu=cfg["gpu"],engine="CUDA",elapsed_sec=round(elapsed,2),
+                    node_rate_usd_h=cfg["rate"],sheet_attempts=len(reports),
+                    remote_cleanup="confirmed" if reports and all(reports) else "unknown")
+        if cfg["rate"]:
+            result.update(estimate=round(elapsed*cfg["rate"]/3600,4),unit="USD")
+        # Atomic report also survives errors, timeouts and cancelled subrenders.
+        with tempfile.NamedTemporaryFile(mode="w",dir=dest,prefix=".sheet-usage-",delete=False) as f:
+            json.dump(result,f)
+            pending=Path(f.name)
+        try:pending.replace(dest/"cloud-usage.json")
+        finally:pending.unlink(missing_ok=True)
+    def render_one(piece,work):
+        g.check_stop()
+        require(len(reports)<12,"超过人物设定图生成次数限制")
+        remaining=int((deadline-time.monotonic())//60)
+        require(remaining>=5,"云端设定图剩余时限不足 5 分钟，请重新确认后再试")
+        require(stamp(s)==expected,"确认后原参考素材已变化，请重新确认")
+        for src in piece["sources"]:
+            path=Path(src)
+            if path.resolve() not in originals:
+                require(path.is_file() and not path.is_symlink()
+                        and path.parent.parent.resolve()==work.parent.resolve()
+                        and path.name in ("image.png","portrait.png")
+                        and path.parent!=work,"设定图引用文件不属于当前任务")
+        part=dict(piece,backend="cloud",windows=1,cloud=dict(cfg,minutes=remaining))
+        part["cuda"]=cuda_optim.for_gpu(cuda_optim.plan(part,part,part["weights"],1),cfg["gpu"])
+        tmp=work/"packet"
+        tmp.mkdir(mode=0o700)
+        batch=Packet(part,tmp,stamp(part))
+        batch(part,work,tmp)
+        reports.append(False)
+        usage()
+        try:
+            batch.finish(deadline=deadline)
+            g.check_stop()
+            require(time.monotonic()<deadline,"云端人物设定图已达总时限")
+            require(stamp(s)==expected,"确认后原参考素材已变化，请重新确认")
+            (work/"generated.png").replace(work/"image.png")
+        finally:
+            try:
+                log=work/"cloud-usage.json"
+                if log.is_file() and log.stat().st_size<64*1024:
+                    report=json.loads(log.read_text())
+                    reports[-1]=report.get("remote_cleanup")=="confirmed"
+            except (OSError,ValueError,AttributeError):pass
+            usage()
+    # The existing local checker understands the Qwen source/edit semantics.
+    base=dict(s,backend="mlx")
+    # No remote transport retry: only the established local pose-quality checker
+    # may request the next independently seeded render within the approved limit.
+    try:
+        character_sheet.render(base,dest,render_one,check=lambda:
+                               require(time.monotonic()<deadline,"云端人物设定图已达总时限"))
+    finally:
+        if reports:usage()
+
+
 def render(s,expected,dest):
     import swap,longform,image_models as im,finishing
     require(stamp(s)==expected,"素材或权重已变化，请重新确认")
     verify_weights(s)
     g.check_stop()
     g.room(dest,4*g.GIB)
+    if s.get("character_sheet"):return render_cloud_sheet(s,expected,dest)
     with tempfile.TemporaryDirectory(dir=dest,prefix=".cloud-") as scratch:
         tmp=Path(scratch)
         batch=Packet(s,tmp,expected)

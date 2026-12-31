@@ -133,15 +133,15 @@ def fit_canvas(w,h):
         else:b-=32
     return a,b
 
-def resolve(data, *, remote=False):
+def resolve(data, *, remote=False, cloud_sheet=False):
     if "take_edit" in data:
         require(not remote and "cloud" not in data and (data["params"].get("longform") or {}).get("chain")
                 and data["params"].get("mode") in ("t2v","ref2v","i2v","flf2v"),"镜头操作仅支持本机长视频")
     if "take_import" in data:
         require(not remote and "cloud" not in data and "take_edit" not in data,"仅支持本地导入")
     if data.get("params",{}).get("character_sheet"):
-        require(data["params"].get("mode")=="image" and not remote and "cloud" not in data,
-                "人物设定图仅支持本机图片生成")
+        require(data["params"].get("mode")=="image" and (not remote or cloud_sheet),
+                "人物设定图请使用本机图片或受支持的 Hyperstack CUDA 环境")
     if "cloud" in data:
         import cloud
         return cloud.resolve(data,media)
@@ -206,7 +206,7 @@ def resolve(data, *, remote=False):
             result=images_backend.resolve(mp.path(cfg,"image"),p,seed,media,remote=remote)
         if p.get("character_sheet"):
             import character_sheet
-            return character_sheet.configure(result)
+            return character_sheet.configure(result,remote=remote)
         return result
     quality=p.get("quality","native")
     require(quality in ("native","1080","60","4k","fit24","fit60"),"未知导出选项")
