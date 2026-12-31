@@ -15,6 +15,7 @@ import duration
 import cloud
 import colab_lease
 import materials
+import asset_trash
 import inspiration
 import optional_weights
 import storyboard, model_scan, finishing, mcp_local, refmods, batch_jobs
@@ -27,6 +28,7 @@ guard=threading.RLock()
 dispatch=threading.Condition(guard)
 queue_paused=False
 assets=materials.Library(UPLOADS)
+asset_session=None
 glimmer=Assistant()
 logs=collections.deque(maxlen=500)
 tasks={}
@@ -544,6 +546,26 @@ def release_memory():
     note(status)
     return dict(ok=True,released_bytes=released,mps_requested=pending,message=status)
 
+def trash_assets(body,*,confirmed=False):
+    require(asset_session is not None,"素材移除服务不可用，请重新打开项目。")
+    require(isinstance(body,dict) and set(body)==({"paths","protected","token"} if confirmed else {"paths","protected"}),"素材移除请求无效")
+    paths,protected=body["paths"],body["protected"]
+    require(Path(UPLOADS).resolve()==(RT/"uploads").resolve() and not UPLOADS.is_symlink() and
+            HISTORY.resolve()==j.g.HISTORY and HISTORY.parent==ROOT/"outputs","项目路径异常，已阻止移除。")
+    with asset_session.exclusive(), asset_trash.access(RT,exclusive=True):
+        with guard:
+            require(not running and not active() and not glimmer.busy() and not refmods.busy(),"请等所有任务和 AI 助手完成后再移除素材。")
+            require(mcp_local.SESSION is None,"请先关闭 MCP 助手连接，再移除素材。")
+            with cloud.LOCK:
+                require(not any(record[0]>time.monotonic() for record in cloud.PENDING.values()),"请先完成或取消云端任务确认，再移除素材。")
+        require(not asset_trash.other_sessions(ROOT,HISTORY),"请先关闭此项目的其他 Stargate 窗口或旧版任务，再移除素材。")
+        if not confirmed:return asset_trash.preview(assets,HISTORY,RT,paths,protected)
+        helper=j.g.BIN.with_name("StargateTrash")
+        result=asset_trash.execute(assets,HISTORY,RT,paths,protected,body["token"],lambda name,sig:asset_trash.move_native(UPLOADS,name,sig,helper))
+        note("已移到废纸篓："+str(result["moved_files"])+" 份项目素材副本")
+        return result
+
+
 def trash_work(name):
     """Serialize removals with queue admission. Never permanently erase a file."""
     with guard:
@@ -765,6 +787,9 @@ class Handler(BaseHTTPRequestHandler):
             if key=="video-plan":
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 return j.video_plan(json.loads(self.rfile.read(size)))
+            if key in ("materials/trash-plan","materials/trash"):
+                require(self.headers.get_content_type()=="application/json","请求格式无效")
+                return trash_assets(json.loads(self.rfile.read(size)),confirmed=key=="materials/trash")
             if key in ("materials","last-frame"):
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 payload=json.loads(self.rfile.read(size))
@@ -944,7 +969,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stream(im.image_file(key[len("api/still/"):]),"image/png")
             if key.startswith("api/output/") and self.command!="POST":return self.stream(j.video_file(key[11:]))
             if key.startswith("api/"):
-                data=self.api(key[4:],parse_qs(parsed.query))
+                # All normal mutations can proceed together, but not while a
+                # confirmed media removal holds exclusive access. Cancellation
+                # remains available; it cannot create a media reference.
+                if self.command=="POST" and key not in ("api/materials/trash-plan","api/materials/trash","api/clear_vram") and not key.startswith("api/cancel/"):
+                    with asset_trash.access(RT):data=self.api(key[4:],parse_qs(parsed.query))
+                else:data=self.api(key[4:],parse_qs(parsed.query))
                 return self.send_body(json.dumps(data,ensure_ascii=False).encode())
             if self.command=="POST":raise FileNotFoundError
             self.send_body(page(key),mimetypes.guess_type(key)[0] or "application/octet-stream")
@@ -955,7 +985,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(str(e).encode(),"text/plain; charset=utf-8",400)
     do_GET=do_POST=do_HEAD=route
 def main():
+    global asset_session
     for d in (HISTORY,UPLOADS,mp.WEIGHTS):d.mkdir(exist_ok=True,parents=True)
+    asset_session=asset_trash.SessionLease(RT)
     page("index.html")
     http=ThreadingHTTPServer(("127.0.0.1",0),Handler)
     parent=os.getppid()
@@ -978,4 +1010,5 @@ def main():
             try:p.wait(timeout=195 if tasks.get(k,{}).get("cloud") else 5)
             except sp.TimeoutExpired:pass
         with guard:queue_renderer.close()
+        if asset_session:asset_session.close();asset_session=None
 if __name__=="__main__":main()

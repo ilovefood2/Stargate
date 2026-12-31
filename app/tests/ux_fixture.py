@@ -1,6 +1,6 @@
 """Make offline fixture pages; no real user data and no server."""
 from pathlib import Path
-import re,subprocess,base64,sys,struct,zlib
+import re,subprocess,base64,sys,struct,zlib,plistlib
 root=Path.cwd()
 out=root/"output"/"ux-review"
 out.mkdir(parents=True,exist_ok=True)
@@ -66,7 +66,7 @@ for tag,base,theme,lang in [("before",True,"dark","zh-Hans"),("after",False,"dar
     scriptlist=re.search(r"SCRIPTS = \((.*?)\)",get("app/webui.py",base),re.S)[1]
     scripts=re.findall(r'"([^"]+\.js)"',scriptlist)
     sheet="true" if tag=="after-sheet" else "false"
-    pre=setup.replace("THEME",repr(theme)).replace("LANG",repr(lang)).replace("VERSION",repr("2.36" if base else "2.37")).replace("EXPERT",repr("1" if tag=="after-magi" else "0")).replace("SHOW_SHEET",sheet)
+    pre=setup.replace("THEME",repr(theme)).replace("LANG",repr(lang)).replace("VERSION",repr("2.36" if base else plistlib.loads((root/"app/Info.plist").read_bytes())["CFBundleShortVersionString"])).replace("EXPERT",repr("1" if tag=="after-magi" else "0")).replace("SHOW_SHEET",sheet)
     end=post.replace("SHOW_MAGI","true" if tag=="after-magi" else "false").replace("LANG",repr(lang)).replace("SHOW_SHEET",sheet)
     js=(pre+"\nconst studioEnglish="+get("app/ui/en.json",base)+";\n"+"\n;\n".join(get("app/ui/"+f,base) for f in scripts if f!="start.js")+"\n;\n"+end).replace("</script>","<\\/script>")
     html=html.replace('<script src="app.js"></script>',"<script>"+js+"</script>")

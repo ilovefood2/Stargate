@@ -228,5 +228,5 @@ const extraVideo = (() => {
     if(guides.length)p.guides=guides.map(g=>({...g}));
     if($("xaCtrl").value)p.control={...files,edges:$("xaCtrl").value!=="mask"&&$("xaEdge").checked,mode:$("xaCtrl").value,strength:+$("xaStrength").value,start:+$("xaStart").value,end:+$("xaEnd").value};
   }
-  return {apply,restore,drawDials,requestRelay};
+  return {apply,restore,drawDials,requestRelay,assetRefs:()=>[guides,files]};
 })();

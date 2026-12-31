@@ -26,7 +26,9 @@
         <div class="maRow"><select id="maToGroup"></select><button id="maAdd">加入</button></div>
         <button id="maUnlink">从当前分组移出</button>
         <button id="maHide">隐藏所选</button>
+        <button id="maTrash" class="maDanger" type="button">移到废纸篓</button>
         <p>隐藏或移出分组会保留文件和作品引用。可在「已隐藏」恢复。</p>
+        <p>仅移除无引用的项目素材副本。原始文件不受影响，可从废纸篓恢复。</p>
       </div>
     </div>
     <footer><span id="maStatus" role="status"></span><span id="maCount"></span>
@@ -40,6 +42,18 @@
     <input id="maEditName" placeholder="输入名称" aria-label="名称" maxlength="160">
     <div id="maEditError" role="alert"></div><div class="maRow"><button id="maEditCancel">取消</button><button id="maEditSave" class="maPrimary">保存</button></div>`;
   document.body.append(editor);
+  const trashReview=document.createElement("dialog");
+  trashReview.id="maTrashReview";
+  trashReview.setAttribute("aria-labelledby","maTrashTitle");
+  trashReview.innerHTML=`<h3 id="maTrashTitle">检查素材移除</h3>
+    <p>已有作品、预设、灵感或草稿使用的素材会保留，不会破坏原有引用。其他项目窗口与任务完成后才能移除。</p>
+    <strong id="maTrashSummary" role="status"></strong>
+    <div id="maTrashRows" aria-label="素材检查结果"></div>
+    <p id="maTrashError" role="alert"></p><div class="maRow maTrashActions">
+      <button type="button" id="maTrashCancel">取消</button><button type="button" id="maTrashConfirm" class="maDanger" disabled>移到废纸篓</button>
+    </div>`;
+  document.body.append(trashReview);
+  let trashPlan=null,trashRunning=false;
   const mediaURL = id => API + "/api/asset/" + encodeURIComponent(id);
   const send = (path, data) => api("/api/" + path, {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)
@@ -183,6 +197,8 @@
     $("maTags").replaceChildren(...(i?membership(i):[]).map(g=>make("span",g.name)));
     $("maRename").disabled=count!==1;
     $("maHide").disabled=$("maAdd").disabled=$("maUnlink").disabled=!count;
+    $("maTrash").disabled=!count||!!assistantPick||imageMode;
+    $("maTrash").title=assistantPick||imageMode?"请在主素材库中管理移除":"先检查作品和草稿引用，再移到废纸篓";
     $("maHide").textContent=scope==="hidden"?"恢复所选":"隐藏所选";
     $("maUnlink").hidden=!current();
     $("maReset").disabled=!count;
@@ -213,6 +229,92 @@
     if(body.paths&&!confirmFiltered())return;
     return run(async()=>{await send("materials",body);await refresh();note(msg)});
   }
+  // Collect opaque IDs only. Never send a prompt, media name, URL or draft
+  // content to the trash API. Include inactive generation modes and native
+  // autosaved drafts so a view switch cannot make their inputs disposable.
+  function collectIds(values){
+    const out=new Set(),seen=new Set(),todo=[values];
+    const suffixes=new Set(["jpg","jpeg","heic","heif","png","bmp","tiff","webp","gif","mp4","m4v","mov","avi","webm","mkv","mp3","flac","ogg","wav","aac","m4a","aiff"]);
+    while(todo.length){
+      const value=todo.pop();
+      if(typeof value==="string"){
+        for(const match of value.matchAll(/(?:^|[^a-f0-9])([a-f0-9]{32}\.([a-z0-9]{2,6}))(?![a-z0-9])/g))if(suffixes.has(match[2]))out.add(match[1]);
+      }else if(value&&typeof value==="object"&&!seen.has(value)){
+        const proto=Object.getPrototypeOf(value);
+        if(Array.isArray(value)||proto===Object.prototype||proto===null){seen.add(value);todo.push(...Object.values(value));}
+      }
+    }
+    return [...out];
+  }
+  async function trashProtected(){
+    const values=[state.refAssets,state.viggle,uploaded,
+      typeof imState!=="undefined"?[imState.refs,imState.mask,imState.batch?.params]:null,
+      typeof swapStudio!=="undefined"?swapStudio.assetRefs?.():null,
+      typeof stargateBoard!=="undefined"?stargateBoard.assetRefs?.():null,
+      typeof studioTools!=="undefined"?studioTools.assetRefs?.():null,
+      typeof extraVideo!=="undefined"?extraVideo.assetRefs?.():null,
+      window.magiStudio?.assetRefs?.()];
+    for(const el of document.querySelectorAll("img[src],video[src],audio[src],source[src]"))
+      if(!dialog.contains(el)&&!trashReview.contains(el)&&el.src.includes("/api/asset/"))values.push(el.src);
+    const bridge=window.webkit?.messageHandlers?.videoDraft;
+    let saved=[];
+    if(bridge){
+      try{const raw=await bridge.postMessage({action:"load",draft:""});if(raw)saved=collectIds(JSON.parse(raw))}
+      catch{throw Error("无法读取已保存的视频草稿，已阻止移除。请重新打开应用。")}
+    }
+    return {current:collectIds(values),saved};
+  }
+  const en=()=>document.documentElement.lang==="en";
+  function trashDetails(item){
+    const labels=en()?{works:"Work records",presets:"Presets",inspiration:"Inspiration",draft:"Drafts"}:
+      {works:"作品记录",presets:"预设",inspiration:"灵感",draft:"草稿"};
+    const details=Object.entries(item.refs||{}).map(([k,v])=>(labels[k]||k)+" "+v);
+    if(item.shared)details.push(en()?"Shared file / importing":"共享文件或导入中");
+    return details.join(" · ");
+  }
+  function showTrashPlan(plan,paths){
+    trashPlan={plan,paths};
+    $("maTrashSummary").textContent=en()?`${plan.eligible_items} items (${plan.eligible_files} copies, ${fileSize(plan.eligible_bytes)}) can be moved; ${plan.protected_items} protected.`:
+      `可移除 ${plan.eligible_items} 项（${plan.eligible_files} 份副本，${fileSize(plan.eligible_bytes)}），保留 ${plan.protected_items} 项。`;
+    $("maTrashRows").replaceChildren(...plan.items.map(item=>{
+      const row=make("div",null,item.blocked?"maTrashBlocked":"maTrashReady");
+      row.append(make("strong",item.name),make("p",(item.blocked?(en()?"Keep · ":"保留 · ")+trashDetails(item):
+        (en()?"Move · ":"移除 · ")+(en()?`${item.copies} copies`:`${item.copies} 份副本`)+" · "+fileSize(item.bytes))));
+      return row;
+    }));
+    $("maTrashError").textContent="";
+    $("maTrashConfirm").disabled=!plan.eligible_items;
+    $("maTrashCancel").disabled=false;
+    trashReview.showModal();$("maTrashCancel").focus();
+  }
+  $("maTrash").onclick=()=>{
+    if(busy||assistantPick||imageMode||!selected.size||!confirmFiltered())return;
+    const paths=[...selected];
+    return run(async()=>{
+      note("正在检查素材引用…");
+      const plan=await send("materials/trash-plan",{paths,protected:await trashProtected()});
+      if(dialog.open)showTrashPlan(plan,paths);
+    });
+  };
+  $("maTrashCancel").onclick=()=>{if(!trashRunning)trashReview.close()};
+  trashReview.oncancel=e=>{if(trashRunning)e.preventDefault()};
+  trashReview.onclose=()=>{if(!trashRunning)trashPlan=null};
+  $("maTrashConfirm").onclick=async()=>{
+    if(trashRunning||!trashPlan?.plan.eligible_items)return;
+    const {plan,paths}=trashPlan;
+    trashRunning=true;dialog.classList.add("maBusy");$("maTrashConfirm").disabled=$("maTrashCancel").disabled=true;
+    $("maTrashError").textContent="";
+    try{
+      const result=await send("materials/trash",{paths,token:plan.token,protected:await trashProtected()});
+      trashReview.close();trashPlan=null;
+      const summary=en()?`Moved ${result.moved_items} items (${result.moved_files} copies) · ${result.protected_items} protected · ${result.failed_items} incomplete.`:
+        `已移到废纸篓 ${result.moved_items} 项（${result.moved_files} 份副本） · 保留 ${result.protected_items} 项 · 未完全移除 ${result.failed_items} 项。`;
+      try{await refresh()}catch{note(summary+(en()?" Refresh failed; refresh manually.":" 刷新失败，请手动刷新。"),true);return}
+      const failed=result.failed_items?(en()?" Check Trash/permissions and retry remaining copies: ":" 请检查废纸篓、磁盘或权限，再重试剩余副本：")+(result.errors||[]).slice(0,3).map(x=>x.name).join(", "):"";
+      note(summary+failed,!!result.failed_items);
+    }catch(e){$("maTrashError").textContent=e.message;note(e.message,true)}
+    finally{trashRunning=false;dialog.classList.remove("maBusy");$("maTrashCancel").disabled=false;/* A new review is required after any failed or uncertain request. */}
+  };
   function edit(op) {
     const field=$("maEditName");
     $("maEditTitle").textContent=({rename:"重命名素材",create:"新建分组",renameGroup:"分组改名"})[op];
@@ -355,6 +457,7 @@
   });
   $("maClose").onclick=()=>dialog.close();
   dialog.onclose=()=>{
+    if(trashReview.open&&!trashRunning)trashReview.close();
     assistantPick=null;
     mediaViews.release(dialog);
     delete $("maPreview").dataset.source;

@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.38 · Build 57
+
+**English** — In Media, select one or more items and choose **Move to Trash** to review their project-owned copies. Works, presets, inspiration and draft references protect the entire deduplicated item; shared or linked files are kept. Confirm only unused copies; any incomplete removal is reported. Finder Trash can recover the files, and refreshing Media restores their catalog entries. Original source files and generated works are not deleted. Close other project windows and wait for tasks/assistant operations to finish first.
+
+**中文** — 素材库支持单选、多选后「移到废纸篓」。确认页检查作品、预设、灵感、草稿与同内容副本；有引用或共享文件的素材整组保留。确认后仅移除未引用的项目素材副本，逐项报告未完全移除的情况。可以从 Finder 废纸篓恢复文件，再刷新素材库。不会删除外部原文件或已生成作品；请先关闭同项目其他窗口并等待任务与助手操作结束。
+
 ## 2.37 · Build 56
 
 ### English

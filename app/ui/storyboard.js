@@ -1115,7 +1115,7 @@ const stargateBoard = (() => {
       await loadText(await file.text());
     }catch(err){toast(err.message,"error")}
   },true);
-  return {reorder,previewShots,parse, shot, plan, loadText, configure, status, preview, splitPrompt,
+  return {assetRefs:()=>[rows,draft],reorder,previewShots,parse, shot, plan, loadText, configure, status, preview, splitPrompt,
     exit(){if(batch||checking) fail("请等待当前分镜结束","Wait for the active storyboard");dialog.close()},
     review(){if(!dialog.open||tab!=="shots"||batch||checking)fail("请先打开分镜","Open the storyboard first");
       $("sbSubmit").click()}};

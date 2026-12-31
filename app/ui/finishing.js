@@ -624,5 +624,5 @@ const studioTools = (() => {
   // Presets only carry the current adapter stack, never attached audio or guide files.
   const adapters=()=>stacks[key()].map(({name,strength})=>({name,strength}));
   function setAdapters(items){stacks[key()]=items.map(({name,strength})=>({name,strength}));sync()}
-  return {sync,restore,addParams,onJobSettled,openWork,adapters,setAdapters};
+  return {sync,restore,addParams,onJobSettled,openWork,adapters,setAdapters,assetRefs:()=>track};
 })();

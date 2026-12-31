@@ -114,3 +114,21 @@
 #sbReview footer {display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 #sbReview button {padding:8px 12px;border-radius:8px;cursor:pointer;background:var(--panel-2);color:var(--text);border:1px solid var(--border-light)}
 #sbReview #sbConfirmTrash {background:#813540;color:white}
+
+#mediaLibrary #maTrash {display:flex;width:100%;margin:0 0 8px}
+#mediaLibrary .maDanger,#maTrashReview .maDanger {color:var(--danger-text);border-color:var(--danger-text);background:var(--danger-bg)}
+#mediaLibrary .maDanger:disabled,#maTrashReview button:disabled {opacity:.45;cursor:default}
+#maTrashReview {margin:auto;padding:20px;width:min(540px,90vw);max-height:88vh;color:var(--text);background:var(--panel);border-radius:16px;border:1px solid var(--border-light);box-shadow:0 24px 80px var(--shadow);font:13px -apple-system,BlinkMacSystemFont,sans-serif}
+#maTrashReview[open] {display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto auto;gap:12px}
+#maTrashReview::backdrop {background:var(--backdrop);backdrop-filter:blur(5px)}
+#maTrashReview h3,#maTrashReview p {margin:0;overflow-wrap:anywhere}
+#maTrashReview p {font-size:12px;line-height:1.6;color:var(--muted)}
+#maTrashReview #maTrashRows {overflow:auto;max-height:38vh;border:1px solid var(--border);border-radius:8px;background:var(--inset);min-height:0}
+#maTrashRows>div {padding:9px 12px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+#maTrashRows>div:last-child {border:0}
+#maTrashRows .maTrashBlocked p {color:var(--danger-text)}
+#maTrashRows .maTrashReady p {color:var(--muted)}
+#maTrashReview #maTrashError {color:var(--danger-text)}
+#maTrashReview .maTrashActions {justify-content:flex-end;flex-wrap:wrap}
+#maTrashReview button {font:inherit;padding:8px 12px;border-radius:8px;background:var(--panel-2);color:var(--text);border:1px solid var(--border-light);cursor:pointer}
+#maTrashReview button:focus-visible {outline:2px solid var(--accent-2);outline-offset:1px}
