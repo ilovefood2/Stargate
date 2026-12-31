@@ -1,8 +1,28 @@
 # Stargate 使用指南
 
-[English overview](README.md) · [中英更新日志](CHANGELOG.md) · [双镜头示例](docs/lake-line.md)
+**Built on a Mac. For Mac users.**  为 Mac 用户打造的本地优先 AI 视频与图片创作工作台。
 
-Stargate 是一款在 Apple Silicon 上运行的本地视频和图片工作台。Swift 和 WebKit 负责窗口、文件选择和任务日志。视频使用 MiniMax-H3 和 Metal，图片可选本机 mflux 和配套的 H3 Image 引擎。工作台只监听本机回环地址。2.2 新增可选的云端视频渲染，默认仍在本地运行。
+[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.37（Build 56）](https://github.com/ilovefood2/Stargate/releases/tag/v2.37) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
+
+![Stargate 2.37 Mac 工作台：示例画面、资源监控、生成参数与作品库](docs/workbench-v2.37.jpg)
+
+*2.37 界面演示，使用已公开的 Lake Line 示例画面；资源读数和参数仅作演示，不是性能测试。*
+
+- **视频创作：** MiniMax H3 支持文字、首尾帧、参考素材、人物替换及镜头续拍。通过分镜、预设、素材库和作品库组织短片。
+- **图片创作：** 可为 Qwen-Image 2.1、H3 Image 等支持的本机模型配置路径，执行生成、多图编辑与四视角人物设定图。
+- **本机优先：** 使用 Apple Silicon 的 Metal / MLX 等本机推理路径。可选云端 GPU 和远程服务需要单独配置，可能产生服务商费用。
+
+### 快速上手
+
+1. Apple 芯片 Mac，macOS 15 或更高版本；安装 Xcode 命令行工具与 FFmpeg。
+2. [下载并解压最新版](https://github.com/ilovefood2/Stargate/releases/latest)，打开 App 时选择已有项目目录或新项目目录。
+3. 在「模型路径」中配置需要的权重，选择视频或图片工作台开始创作。
+
+应用采用 ad hoc 签名，未经 Apple 公证。下载包不包含模型权重、可选 Python 环境和用户项目数据。
+
+[观看已公开的 Lake Line 6 秒示例（v2.36）](https://github.com/ilovefood2/Stargate/releases/download/v2.36/Lake-Line-1080p.mp4) · [下载双镜头分镜](https://github.com/ilovefood2/Stargate/releases/download/v2.36/lake-line.md) · [查看提示词](docs/lake-line.md)
+
+以下为完整使用指南。Swift 与 WebKit 负责窗口、文件选择与任务日志，工作台服务只监听本机回环地址；默认本机运行，云端生成需要选择和核对计算配置。
 
 ## 致谢
 

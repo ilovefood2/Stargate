@@ -1,47 +1,62 @@
-# Stargate
+<p align="center">
+  <img src="app/ui/logo.svg" alt="Stargate logo" width="86" />
+</p>
 
-**Stargate is a video and image studio for Apple silicon Macs.** Direct shots with text, images or reference footage. Render MiniMax H3 locally with Metal or review a job before sending it to a cloud GPU.
+<h1 align="center">Stargate</h1>
 
-[Download for Mac](https://github.com/ilovefood2/Stargate/releases/latest) · [Watch the 6-second demo](https://github.com/ilovefood2/Stargate/releases/download/v2.36/Lake-Line-1080p.mp4) · [Changelog / 更新日志](CHANGELOG.md) · [中文使用指南](README.zh-CN.md)
+<p align="center"><strong>Built on a Mac. For Mac users.</strong></p>
 
-![Earlier Lake Line demonstration in Stargate 2.36](docs/workbench.jpg)
+<p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-*The Lake Line demonstration above was captured in 2.36. The 2.37 release reorganizes the workbench controls.*
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.37">v2.37 · Build 56</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">What's new</a></p>
 
-## Example film · Lake Line
+<p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
+
+![Stargate 2.37 Mac video workbench with a Lake Line example frame, resource status, generation settings and gallery](docs/workbench-v2.37.jpg)
+
+<sub>2.37 interface preview using the previously published Lake Line example. Resource readings and settings are illustrative, not benchmark results.</sub>
+
+## What you can make
+
+| Direct video | Design images and characters |
+| --- | --- |
+| Guide MiniMax H3 with text, first and last frames, reference images or video. Continue a take, refine a shot or replace a character. | Generate and edit images with supported local models such as Qwen-Image 2.1 and H3 Image. Build a linked four-view character sheet and inspect each panel. |
+| **Build a short film** | **Keep control of the workflow** |
+| Plan shots and presets, organize references, reuse prompts, continue takes and join or export clips. | Configure model paths, watch the queue, track actual sampling progress and inspect memory, disk and task logs. |
+
+**Local first.** Local rendering uses your Mac rather than a cloud generation subscription. Model weights and compatible hardware are separate. Optional cloud GPUs and remote services require setup and can incur provider charges.
+
+## What's new in 2.37
+
+- **Clearer workbench:** dedicated video and image workspaces, grouped tools, contextual model checks, one MAGI-2 model entry and a visible resource/status bar.
+- **Better character sheets:** four views generated together; click the finished portrait, front, profile or back to inspect it without rerendering.
+- **Safer project and queue handling:** open your existing project from a relocated app, preserve shared local model locks, and retain the resource lock while a resident renderer is loaded.
+- **Reliability fixes:** native sampling fallback, offline adapters, retained model settings, media numbering and task/log status.
+
+Read the [complete bilingual changelog](CHANGELOG.md).
+
+## Get started
+
+1. On an Apple silicon Mac with **macOS 15 or later**, install the Xcode Command Line Tools and FFmpeg (including `ffprobe`).
+2. [Download the latest Mac build](https://github.com/ilovefood2/Stargate/releases/latest), unzip it and open `Stargate.app`. Choose an existing writable project folder or create a new one. The app can live separately from the project.
+3. In **Model Paths**, select compatible model weights. For the Lake Line example, configure H3 FL2VA and the pi-H3 1.5 four-step adapter.
+
+The app is ad hoc signed and **not notarized**. The download does not contain model weights, optional Python environments or user project data.
+
+## Make your first two-shot film · Lake Line
+
+[**Watch the 6-second example**](https://github.com/ilovefood2/Stargate/releases/download/v2.36/Lake-Line-1080p.mp4) · [Download the storyboard](https://github.com/ilovefood2/Stargate/releases/download/v2.36/lake-line.md) · [Read the prompts](docs/lake-line.md)
 
 | 01 · The crossing | 02 · The ripple |
 | --- | --- |
 | ![A red train crosses a stone viaduct above a turquoise lake](docs/crossing.webp) | ![A golden leaf floats on water as ripples spread across the surface](docs/ripple.webp) |
 | Establish the valley with a wide shot. | Cut to a detail on the surface of the lake. |
 
-Rendered on a Mac with H3 FL2VA, pi-H3 1.5, four Euler steps and seed 42. The two 3-second clips use a 1344 × 768 canvas and a 1080p export at 24 fps.
+This earlier demonstration was rendered on a Mac with H3 FL2VA, pi-H3 1.5, four Euler steps and seed 42. The two 3-second clips use a 1344 × 768 canvas and a 1080p export at 24 fps. It is hosted with the v2.36 release; it is not a new 2.37 speed or quality benchmark.
 
-1. **Render both shots.** [Download the storyboard](https://github.com/ilovefood2/Stargate/releases/download/v2.36/lake-line.md) or [read the prompts](docs/lake-line.md). In **Text to Video**, open **Shots & presets → Import shots**. Select both shots, enable **Auto-join** and click **Queue shots**.
+1. **Render both shots.** In **Text to Video**, open **Shots & presets → Import shots**. Import the storyboard, select both shots, enable **Auto-join** and click **Queue shots**.
 2. **Change the ending.** Edit just the second prompt. Try *A silver fish breaks the surface beside the leaf and disappears.* Select only that shot to render a new take.
 3. **Continue the journey.** Open the train clip in **Gallery** and click **Continue from Last Frame**. Try *The camera holds as the last carriage leaves the bridge. Steam drifts across the empty tracks.*
-
-## New in 2.37 · Workbench and project reliability
-
-- A clearer workbench groups creation tools, task status, resource monitoring, model checks and export choices. MAGI-2 is selected through the expert video-model selector, with standalone drafts and H3 refinement still available.
-- Character sheets generate four linked views automatically. Inspect the finished portrait, front, profile or back separately, without generating the image again or changing the full-sheet source.
-- Select your existing project when opening an app from another location. The original project's model, settings, history and legacy Pi-H3 lock remain in use. New-version projects also share a local resource lock, including resident video renderers.
-- Fixed native sampling fallback, unavailable adapters, model-setting refresh, media tag renumbering and task/log status. See the [bilingual changelog](CHANGELOG.md) for details.
-
-## Features
-
-- **Video** · Guide H3 with keyframes, extend a take or compare a character swap with the original. MAGI-2 is also available on Hyperstack.
-- **Images** · Generate stills, edit with multiple references and build character sheets.
-- **Prompts** · Save prompts with preview clips or ask the AI assistant to describe named references.
-- **Batch jobs** · In **Gallery → Tasks**, filter runs, pause the queue, cancel selected jobs or retry with saved seeds. Each cloud retry requires confirmation.
-
-## Get started
-
-1. On **macOS 15 or later**, install the Xcode Command Line Tools and FFmpeg (including `ffprobe`).
-2. Unzip the [Mac release](https://github.com/ilovefood2/Stargate/releases/latest). You can put `Stargate.app` beside `models/` in a writable project folder or keep the app elsewhere. When prompted, select your existing project folder to keep its models, settings and works.
-3. Open **Model Paths** to configure your weights. For the demo, use H3 FL2VA and the pi-H3 1.5 four-step adapter.
-
-The Mac build is ad hoc signed and unnotarized. Model weights and optional Python environments are separate.
 
 <details>
 <summary>Local model paths, source build and optional cloud setup</summary>
