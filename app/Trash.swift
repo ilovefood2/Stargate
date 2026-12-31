@@ -3,7 +3,9 @@ import Foundation
 // The caller chooses a completed job or a recognized, rebuildable cache file.
 let fm = FileManager.default
 let gallery = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
-let args = CommandLine.arguments
+var args = CommandLine.arguments
+let recordOnly = args.count == 3 && args[1] == "--record"
+if recordOnly { args.remove(at: 1) }
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(1)
@@ -35,7 +37,12 @@ let job = gallery.appendingPathComponent(args[1],isDirectory:true)
 do {
     let metadata=job.appendingPathComponent("job.json")
     let output = fm.fileExists(atPath:job.appendingPathComponent("video.mp4").path) ? "video.mp4" : "image.png"
-    for u in [job,metadata,job.appendingPathComponent(output)] {
+    var check = [job,metadata]
+    if recordOnly {
+        let names = try fm.contentsOfDirectory(atPath:job.path)
+        guard !names.contains("image.png"), !names.contains("video.mp4") else {fail("任务已有作品，请刷新。")}
+    } else {check.append(job.appendingPathComponent(output))}
+    for u in check {
         let flags = try u.resourceValues(forKeys: [.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey])
         guard flags.isSymbolicLink == false, (u == job ? flags.isDirectory : flags.isRegularFile) == true
         else {fail("作品包含无效路径，已取消。")}

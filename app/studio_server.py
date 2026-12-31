@@ -17,13 +17,15 @@ import colab_lease
 import materials
 import inspiration
 import optional_weights
-import storyboard, model_scan, finishing, mcp_local, refmods
+import storyboard, model_scan, finishing, mcp_local, refmods, batch_jobs
 from glimmer import Assistant
 from jobs import ROOT,RT,UPLOADS,HISTORY,require,GIB
 from webui import page
 os.umask(0o077)
 prefix="/"+secrets.token_urlsafe(32)+"/"
 guard=threading.RLock()
+dispatch=threading.Condition(guard)
+queue_paused=False
 assets=materials.Library(UPLOADS)
 glimmer=Assistant()
 logs=collections.deque(maxlen=500)
@@ -126,6 +128,7 @@ def stage(t,line):
 def waiting_detail(k):
     ids=active()
     ahead=ids.index(k)
+    if queue_paused:return ahead,"队列暂停，等待恢复"
     if not ahead:return 0,"等待启动"
     other=tasks[ids[0]]
     if other["status"]!="running":return ahead,"等待前方任务启动"
@@ -188,6 +191,7 @@ def cancel(k):
         if t["status"]=="queued":release_holds(t)
         (HISTORY/k/".cancelled").touch(exist_ok=True)
         t.update(status="cancelled",error="已取消",finished=time.monotonic())
+        dispatch.notify_all()
         note(k+" · 已取消")
         update_waiting_logs()
         proc=running.get(k)
@@ -382,7 +386,8 @@ def worker():
         t=tasks[k]
         dest=HISTORY/k
         try:
-            with guard:
+            with dispatch:
+                while queue_paused and t["status"]=="queued":dispatch.wait()
                 if t['status']=="cancelled":continue
                 t.update(status="running",note="启动中",started=time.monotonic())
                 update_waiting_logs()
@@ -512,7 +517,7 @@ def trash_work(name):
         return move_locked(key)
 
 
-def move_locked(key):
+def move_locked(key,*,record_only=False):
     with work_hold.hold(HISTORY/key,exclusive=True):
         job=HISTORY/key/"job.json"
         require(job.is_file() and not job.is_symlink(),"作品缺少有效任务记录。")
@@ -520,7 +525,12 @@ def move_locked(key):
         require(isinstance(meta,dict) and meta.get("mode")!="test-pattern","该项目不在作品库中。")
         helper=j.g.BIN.with_name("StargateTrash")
         require(helper.is_file(),"找不到废纸篓组件，请重新构建应用。")
-        result=sp.run([helper,key],cwd=HISTORY,stdin=sp.DEVNULL,capture_output=True,text=True,env=j.g.CLEAN)
+        args=[helper,key]
+        if record_only:
+            require(not any((HISTORY/key/name).exists() or (HISTORY/key/name).is_symlink()
+                            for name in ("video.mp4","image.png")),"任务已有作品，请刷新后重新选择")
+            args=[helper,"--record",key]
+        result=sp.run(args,cwd=HISTORY,stdin=sp.DEVNULL,capture_output=True,text=True,env=j.g.CLEAN)
         require(result.returncode==0,result.stderr.strip()[:160] or "移到废纸篓失败。")
         note(key+" · 已移到废纸篓")
         return dict(ok=True)
@@ -693,6 +703,9 @@ class Handler(BaseHTTPRequestHandler):
                                       params.get("name",[""])[0],int(group) if group else None)
             limit=12288 if key=="glimmer" else 1024 if key in ("generate","takes","video-plan") else 512 if key in ("assistant","cloud/prepare") else 128
             require(0<=size<limit*1024,"请求过大")
+            if key=="tasks":
+                require(self.headers.get_content_type()=="application/json","请求格式无效")
+                return batch_jobs.command(sys.modules[__name__],json.loads(self.rfile.read(size)))
             if key=="video-plan":
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 return j.video_plan(json.loads(self.rfile.read(size)))
@@ -815,6 +828,7 @@ class Handler(BaseHTTPRequestHandler):
                 adapter=None if cfg.get("fl2va",{}).get("flash") else j.PI4
                 return submit(dict(model=model,params=dict(mode="t2v",diagnostic=True,prompt="Morning sun shines through golden ginkgo leaves. A gentle breeze moves the leaves. Soft rustling sounds.",width=672,height=384,seconds=1,length=39,steps=4,sampler_name="euler",lora_name=adapter,lora_strength=1.,seed=42,quality="native")))
         else:
+            if key=="tasks":return batch_jobs.listing(sys.modules[__name__])
             if key=="cloud":return dict(cloud.status(),colab_busy=colab_busy(),colab_failed=failed_colab_allocation())
             if key=="model-paths":
                 try:return dict(items=mp.describe(mp.read()))

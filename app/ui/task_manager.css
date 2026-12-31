@@ -1,0 +1,53 @@
+#tmOpen{font-size:12px;font-weight:600;white-space:nowrap;color:var(--accent-text);padding:3px 8px;border-radius:6px;background:var(--accent-glow)}
+#tmOpen.paused{color:var(--amber)}
+#taskManager{margin:auto;color:var(--text);background:var(--panel);border:1px solid var(--border-light);border-radius:18px;width:min(1070px,95vw);height:min(742px,93vh);max-height:94vh;box-shadow:0 20px 80px var(--shadow);font-size:13px;overflow:hidden}
+#taskManager[open]{display:flex;flex-direction:column}
+#taskManager::backdrop{background:var(--backdrop);backdrop-filter:blur(6px)}
+#taskManager [hidden]{display:none!important}
+#taskManager :is(header,footer,nav,.tmFilters,#tmTools,.tmActions,.tmTitleLine){display:flex;align-items:center;gap:9px;min-width:0}
+#taskManager header{padding:21px 24px 16px}
+#taskManager header div,#tmSelected,#tmClear{margin-right:auto}
+#taskManager h2{font-size:19px;font-weight:620;line-height:1.5}
+#taskManager :is(small,.tmTime,.tmTitleLine span,.tmEllipsis){font-size:12px;font-weight:400;color:var(--hint)}
+#taskManager :is(button,input,select){font:inherit;min-width:0;color:var(--text);border:1px solid var(--border-light);border-radius:8px;background:var(--panel-2);padding:8px 12px}
+#taskManager :is(button,select,label,input[type=checkbox]){cursor:pointer;white-space:nowrap}
+#taskManager input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);vertical-align:middle;padding:0}
+#taskManager button:hover:not(:disabled){border-color:var(--accent-2);background:var(--hover)}
+#taskManager :is(button,input):disabled{opacity:.43;cursor:default}
+#taskManager button.tmPrimary{background:var(--accent);color:white;border-color:transparent}
+#taskManager button.tmPrimary:hover:not(:disabled){background:var(--accent-hover)}
+#taskManager button.tmDanger{color:var(--danger-text);background:var(--danger-bg);border-color:transparent}
+#tmPanel{display:flex;min-height:0;flex-direction:column;flex:1}
+#taskManager .tmFilters{padding:0 24px 9px}
+#taskManager :is(#tmSearch,#tmKind){background:var(--inset);height:36px}
+#tmSearch{flex:1}#tmKind{width:160px}
+#taskManager nav{padding:3px 24px 12px;overflow-x:auto;gap:4px;flex-shrink:0}
+#taskManager :is(nav button,.tmActions button,#tmTools button){font-size:12px;color:var(--hint);border-color:transparent;background:transparent;padding:5px 8px}
+#taskManager nav button[aria-pressed=true]{background:var(--selected);color:var(--selected-text);font-weight:600}
+#taskManager #tmTools{background:var(--panel-2);border-block:1px solid var(--border-light);padding:6px 24px;color:var(--hint);font-size:12px}
+#taskManager #tmTools #tmPrev,#taskManager #tmTools #tmNext{font-size:20px;line-height:1;padding:3px 7px}
+#tmList{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#tmList article{display:grid;grid-template-columns:19px minmax(180px,1.65fr) minmax(140px,1fr) minmax(144px,1fr) 141px;gap:13px;align-items:center;border-bottom:1px solid var(--border);padding:12px 24px;cursor:pointer}
+#tmList article:hover{background:var(--hover)}
+#tmList article.picked{background:color-mix(in srgb,var(--accent) 15%,var(--panel))}
+#tmList article>div{min-width:0;line-height:1.65}
+#tmList :is(.tmTitleLine span,.tmEllipsis,.tmMeta strong){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tmList .tmTitleLine strong{flex-shrink:0}
+#tmList .tmMeta strong{display:block;font-weight:500}
+#taskManager .tmActions{gap:0;justify-content:flex-end}
+#taskManager .tmActions button{padding:5px;color:var(--accent-text)}
+#tmList .st-done{color:var(--green)}#tmList .st-error{color:var(--red)}
+#tmList :is(.st-cancelling,.st-unfinished){color:var(--amber)}
+#tmList :is(.st-queued,.st-running){color:var(--accent-text)}
+#tmList :is(.st-other,.st-cancelled){color:var(--muted)}
+#tmList progress{display:block;width:100%;height:5px;margin-top:5px;accent-color:var(--accent)}
+#tmList .tmEmpty{padding:60px 0;color:var(--hint);text-align:center}
+#taskManager footer{padding:14px 24px;border-top:1px solid var(--border-light);flex-wrap:wrap}
+#tmMessage,#tmBanner{font-size:12px;line-height:1.6;color:var(--hint);padding:0 24px 11px;overflow:auto;max-height:65px;overflow-wrap:anywhere}
+#tmMessage:empty{display:none}#tmMessage.tmError{color:var(--red)}#tmBanner{color:var(--amber)}
+@media(max-width:855px){
+ #tmList article{grid-template-columns:18px minmax(146px,1.5fr) minmax(126px,1fr) 128px;gap:8px;padding:10px 16px}
+ #tmList .tmMeta{display:none}
+ #taskManager small{display:none}
+ #taskManager #tmTools{padding:5px 16px;gap:4px}
+}

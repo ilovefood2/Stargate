@@ -1081,7 +1081,7 @@ async function pollVideoRound(){
         const e = Math.round((Date.now() - Number(a.dataset.start || Date.now())) / 1e3),
           n = a.querySelector(".hg-bar i");
         if ("queued" === t.status) {
-          s.textContent = "排队中 · 第 " + (t.ahead + 1) + " 项" + (t.waiting_for?.startsWith("图片") ? " · " + t.waiting_for : "");
+          s.textContent = t.waiting_for?.startsWith("队列暂停") ? t.waiting_for : "排队中 · 第 " + (t.ahead + 1) + " 项" + (t.waiting_for?.startsWith("图片") ? " · " + t.waiting_for : "");
           a.dataset.start = Date.now();
         }
         else {
