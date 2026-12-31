@@ -2,7 +2,9 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
-## 2.38 · Build 57
+## 2.38 · Build 57 (development / 开发版)
+
+The latest public release is still v2.37. / 当前 GitHub 正式发布版仍为 v2.37。
 
 **English** — In Media, select one or more items and choose **Move to Trash** to review their project-owned copies. Works, presets, inspiration and draft references protect the entire deduplicated item; shared or linked files are kept. Confirm only unused copies; any incomplete removal is reported. Finder Trash can recover the files, and refreshing Media restores their catalog entries. Original source files and generated works are not deleted. Close other project windows and wait for tasks/assistant operations to finish first.
 
