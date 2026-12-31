@@ -32,6 +32,7 @@ ERRORS={
     "changed":"远端 GPU 编号、型号或设备标识已变化，请重新验证",
     "busy":"同一远端账号已有 Stargate 任务，请稍后重试",
     "disk":"远端磁盘空间不足，请检查模型缓存和工作目录",
+    "bf16_disk":"BF16 高清需要可写的 /ephemeral/data 目录，首次请预留至少 105 GB，另需运行环境空间。",
     "directory":"请检查节点用户目录下 Stargate 缓存的权限",
     "checksum":"远端上传校验失败",
     "torch":"远端 PyTorch 安装失败，请检查网络、磁盘和 Python 版本",

@@ -16,6 +16,8 @@ UPLOADS=RT/"uploads"
 PY=Path(os.environ.get("STARGATE_PYTHON",str(RT/".venv/bin/python")))
 FL="minimax_h3_fl2va_Q4_K.gguf"
 REF="minimax_h3_ref2va_pruned_int8_convrot.safetensors"
+REF_BF16="minimax_h3_ref2va_pruned_bf16.safetensors"
+CLIP_BF16="qwen3vl_32b_minimax_h3_bf16.safetensors"
 FL_INT8="minimax_h3_fl2va_pruned_int8_convrot.safetensors"
 REMIX_REF="minimax_h3_ref2va_remix_animate_v2.safetensors"
 FUSION8="minimax_h3_ref2v_turbo_fusion_8step_v1.0_pruned_comfyui.safetensors"
@@ -101,7 +103,7 @@ def catalog_ui(remote=False):
     preferred={mp.custom_id(slot,cfg[slot]) for slot in mp.MAIN if slot in cfg}
     if CLIP in clips:clips={CLIP:clips[CLIP],**clips}
     return dict(models=[dict(**info(k,v),preferred=k in preferred,remix=k==REMIX_REF,singularity=k==SINGULARITY,fusion_base=k==REF,
-                             label=FILES[SINGULARITY][0] if k==SINGULARITY else FILES[REMIX][0] if k==REMIX_REF else v.name if k in preferred or k.startswith("library_") else k,
+                             label="H3 Ref2VA · BF16 · Pruned" if k==REF_BF16 else FILES[SINGULARITY][0] if k==SINGULARITY else FILES[REMIX][0] if k==REMIX_REF else v.name if k in preferred or k.startswith("library_") else k,
                              family="hyperflow" if "hyperflow" in k.lower() else "minimax-h3",
                              variant="ref2va" if "ref2va" in k.lower() else "fl2va") for k,v in models.items()],
                 loras=[lora(k,v) for k,v in loras.items()],text_encoders=list(clips),
@@ -144,6 +146,15 @@ def resolve(data, *, remote=False):
         return cloud.resolve(data,media)
     p=data["params"]
     mode=p["mode"]
+    bf16=data.get("model")==REF_BF16
+    if bf16 or p.get("clip_name")==CLIP_BF16:
+        require(remote and bf16 and p.get("clip_name")==CLIP_BF16 and
+                (mode=="ref2v" or (mode=="viggle" and p.get("swap_engine")=="metal")),
+                "请在 Hyperstack 标准 CUDA 的参考生成或 H3 换人中重新选择 BF16 高清")
+        require(not any(p.get(k) for k in ("lora_name","reuse","swap_pins"))
+                and p.get("sampler_name")=="euler" and p.get("steps") in (20,25)
+                and p.get("metal_mode","quality")=="quality",
+                "BF16 高清使用 Euler 20 或 25 步，请关闭加速 LoRA 和采样复用并选择质量模式")
     require("magi_refine_source" not in p,"MAGI-2 精修须在 Hyperstack 工作台单独确认")
     if mode=="magi2":
         import magi
@@ -227,7 +238,8 @@ def resolve(data, *, remote=False):
     if name==REMIX_REF and "remix" in cfg:chosen("remix")
     spec.update(prompt=prompt,model=chosen(slot) if custom else weight(models[name]),
                 clip=chosen("clip") if clip==CLIP else weight(clips[clip]),
-                vae=chosen("video"),audio_vae=chosen("audio"),flash=flash)
+                vae=str(wb.default_file("video")) if bf16 else chosen("video"),
+                audio_vae=str(wb.default_file("audio")) if bf16 else chosen("audio"),flash=flash)
     if p.get("dials"):
         require(mode!="viggle" and name!=REMIX_REF and not p.get("extra_loras") and
                 p.get("lora_name") not in (PIKA,PI2,PI4),
@@ -302,7 +314,7 @@ def resolve(data, *, remote=False):
         spec["soundtrack"]=media(p["soundtrack"])
         require(g.probe(spec["soundtrack"])[2],"所选文件没有音轨")
     if not spec.get("swap"):spec["mute"]=bool(p.get("mute",False))
-    native=(method=="euler" or lora==PIKA) and (name in (FL,FL_INT8,REF,REMIX_REF,SINGULARITY) or
+    native=(method=="euler" or lora==PIKA) and (name in (FL,FL_INT8,REF,REF_BF16,REMIX_REF,SINGULARITY) or
                ((custom or name.startswith("library_")) and not flash) or
                (flash and name.lower().endswith(".gguf")))
     if advanced.configure(p,spec,cfg,media,remote=remote):native=False
@@ -326,7 +338,7 @@ def resolve(data, *, remote=False):
         # The cloud workbench also uses the native H3 plan for continuation,
         # but CUDA renders it. The shared 2.1 MP / 2048 edge limit applies above.
         cloud_extend=remote and p.get("finish_op")=="extend"
-        require(steps>=2 and (cloud_extend or w*h<=METAL_AREA),
+        require(steps>=2 and (bf16 or cloud_extend or w*h<=METAL_AREA),
                 "Metal 最少 2 步，生成画布上限为 1344 × 768 像素总量")
     require(native or not spec.get("swap"),"此换人模式需要原生 Metal、默认 H3 编码器与匹配的采样器")
     if ref:require(native or len(videos)<=3,"4 条视频参考需要 Metal；最多 12 份素材和 3 条音轨")

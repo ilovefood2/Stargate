@@ -131,6 +131,12 @@ def plain_gguf(path):
 
 def text_encoder(path):
     import comfy.sd
+    if Path(path).name=="qwen3vl_32b_minimax_h3_bf16.safetensors":
+        import torch
+        if not torch.cuda.is_bf16_supported():raise RuntimeError("BF16 is unavailable on this device")
+        stage("CUDA Qwen3-VL BF16")
+        return comfy.sd.load_clip(ckpt_paths=[path],clip_type=comfy.sd.CLIPType.MINIMAX,
+                                 model_options={"dtype":torch.bfloat16},disable_dynamic=True)
     if path.endswith(".gguf"):
         from sg_gguf import nodes
         return nodes.CLIPLoaderGGUF().load_patcher([path],comfy.sd.CLIPType.MINIMAX,[plain_gguf(path)])

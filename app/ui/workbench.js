@@ -126,7 +126,7 @@ async function loadSelects() {
     a.innerHTML = "";
     const s =
       e.text_encoders.find((e) => e.includes("heretic") && e.includes("nvfp4")) ||
-      e.text_encoders.find((e) => !e.toLowerCase().endsWith(".gguf")) ||
+      e.text_encoders.find((e) => !e.toLowerCase().endsWith(".gguf") && e!==window.precisionStudio?.clip) ||
       e.text_encoders[0];
     (e.text_encoders.forEach((e) => {
       const t = document.createElement("option");
@@ -172,7 +172,7 @@ function updateModelMeta() {
   if (((state.currentModel = e || null), updatePathLabel(e), !e))
     return void ($("modelMeta").textContent = "");
   const t = "hyperflow" === e.family,
-    a = t ? "HyperFlow H3 Flash" : e.remix ? "Remix Animate v2" : e.singularity ? "Singularity V3" : "MiniMax-H3",
+    a = t ? "HyperFlow H3 Flash" : e.name===window.precisionStudio?.model ? "MiniMax-H3 BF16" : e.remix ? "Remix Animate v2" : e.singularity ? "Singularity V3" : "MiniMax-H3",
     s = t ? "HyperFlowLoader" : "gguf" === e.format ? "UnetLoaderGGUF" : "UNETLoader";
   $("modelMeta").innerHTML =
     `<b>${a}</b> · ${e.variant.toUpperCase()} · ${e.format.toUpperCase()} · ${e.size_gb}G<br><span id="computeEngine">${window.stargateCompute?.engine()||"Apple Silicon · 本地推理"}</span>`;
@@ -208,10 +208,12 @@ function updateModelMeta() {
     } else ((o.value = ""), ($("steps").value = 20), ($("sampler").value = "euler"));
     $("modeHint").textContent = "Euler 优先使用原生 Metal。高级采样、Viggle 和 2× 放大使用 MPS（实验性）。";
   }
+  window.precisionStudio?.modelChanged(e);
   $("stepsVal").textContent = $("steps").value;
   updateAdapters(true);
 }
 function updateAdapters(reset = false) {
+  if (window.precisionStudio?.active())queueMicrotask(window.precisionStudio.display);
   studioTools.sync();
   const model = state.currentModel;
   const ref = state.mode === "ref2v";
@@ -263,6 +265,7 @@ function presetAdapter(variant, steps) {
 }
 function pickLoraSteps(steps) {
   const model = state.currentModel;
+  if(window.precisionStudio?.active())return;
   if (!model || model.family === "hyperflow" || state.mode === "viggle") return;
   const variant = model.variant === "ref2va" ? "ref2v" : "fl2v";
   const adapter = model.remix ? state.loras.find(l => l.pika) : presetAdapter(variant, steps);
@@ -950,6 +953,8 @@ async function clearVram() {
 function videoDraft(forBoard=false) {
   requireMediaReady();
   if(state.catalogLoading)throw Error("正在同步模型，请稍候");
+  if(window.precisionStudio?.active() && !window.precisionStudio.available())
+    throw Error("BF16 高清需要 Hyperstack 标准 CUDA，请复核计算资源");
   currentModeModel();
   const a = 32 * Math.round((parseInt($("width").value) || 1344) / 32),
     s = 32 * Math.round((parseInt($("height").value) || 768) / 32),
@@ -995,6 +1000,7 @@ function videoDraft(forBoard=false) {
   refModUI.apply(r);
   if (!forBoard && state.mode!=="viggle") longVideo.apply(r);
   workspaceTools.apply(r,forBoard);
+  window.precisionStudio?.apply(r);
   return {model:state.currentModel?.name || "",params:r};
 }
 async function generate() {
@@ -1266,6 +1272,9 @@ function stop() { return cancelVideoJobs([...state.activeJobs]); }
 function reuseSettings(e) {
   if (e) {
     if(e.mode==="magi2" || e.magi_refine_source)return window.magiStudio.open(e);
+    if(e.model && e.model===window.precisionStudio?.model &&
+       (window.stargateCompute?.provider?.()!=="hyperstack" || window.stargateCompute.tela?.()))
+      return toast("复用 BF16 前请先选择 Hyperstack 标准 CUDA","error");
     if(e.mode==="flf2v" && !e.image_path)setFrame("first",null);
     if(e.mode==="flf2v" && !e.last_image_path)setFrame("last",null);
     restoreVideoMedia(e);

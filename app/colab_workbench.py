@@ -49,6 +49,8 @@ def supplement(models,clips,vaes,loras):
             if "motion_transfer" in name or "character_swap" in name]]:
         loras.setdefault(k,virtual(k))
     clips.setdefault(j.CLIP,default_file("clip"))
+    models[j.REF_BF16]=virtual(j.REF_BF16)
+    clips[j.CLIP_BF16]=virtual(j.CLIP_BF16)
     vaes.setdefault(j.VIDEO,default_file("video"))
     vaes.setdefault(j.AUDIO,default_file("audio"))
 
@@ -142,6 +144,8 @@ def models(s):
 def resolve(data,cfg):
     import jobs,swap
     p=data["params"]
+    if data.get("model")==jobs.REF_BF16:
+        require(cfg["provider"]=="hyperstack" and not cfg.get("tela"),"BF16 高清请使用 Hyperstack 标准 CUDA")
     require(p["mode"] in ("t2v","i2v","flf2v","ref2v","viggle","image","viggle_2x","metal_scale"),
             "预览和本机工具请直接在工作台执行")
     if p["mode"]=="viggle":require(p.get("swap_engine") in ("metal","viggle"),"请重新选择人物替换引擎")
@@ -219,6 +223,9 @@ def review(s):
             *s.get("sources",[]),*[i["path"] for i in s.get("guides",[])]] if p]
     uploads=[]
     notes=[]
+    if s["weight_names"].get("base")=="minimax_h3_ref2va_pruned_bf16.safetensors":
+        notes.append("H3 Ref2VA BF16 · Qwen3-VL BF16 · 视频 FP16 · 音频 FP32 · 无加速 LoRA")
+        notes.append("编码与采样分阶段加载。基础权重 97.55 GB，附加模型另计。")
     if swap:
         uploads.append(f"源片选区 / Source · {swap['start']:.3f}–{swap['start']+swap['count']/24:.3f} s")
         if swap.get("face_crop"):uploads.append("仅跟踪裁切画面 / Tracked crop only")

@@ -204,6 +204,10 @@ def resolve(data, media):
     p = data["params"]
     mode = p["mode"]
     raw = data["cloud"]
+    import jobs
+    if data.get("model")==jobs.REF_BF16 or p.get("clip_name")==jobs.CLIP_BF16:
+        require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,
+                "BF16 高清请选择 Hyperstack，并关闭原生 tela")
     if "magi_refine_source" in p:
         import magi
         require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,

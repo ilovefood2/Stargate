@@ -33,7 +33,7 @@ def plan(s, params, weights, windows):
     base = weights["base"]["file"].lower()
     return dict(kind="h3", mode=mode, reuse=reuse, reuse_blocked=bool(params.get("reuse") and not reuse),
                 int8_weights="int8" in base or "remix_animate_v2_pruned" in base,
-                retain=windows > 1 and mode != "original",
+                retain=windows > 1 and mode != "original" and not base.endswith("ref2va_pruned_bf16.safetensors"),
                 # HyperFlow provides its own operations and model loader.
                 dtype="auto" if mode=="original" or s.get("flash") else "BF16")
 

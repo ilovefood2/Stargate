@@ -226,7 +226,23 @@ def magi_storage():
     except OSError:raise Stop("magi_disk") from None
 
 
-def render(req,job,work,storage,card):
+def bf16_storage(weights,cached):
+    """Use a private large volume, allowing warm starts with limited remaining space."""
+    if not os.path.ismount("/ephemeral"):raise Stop("bf16_disk")
+    try:
+        base=private_dir(Path("/ephemeral/data"))
+        models=private_dir(private_dir(base/"models")/"H3-BF16") if cached else base
+        needed=0
+        for item in weights.values():
+            p=models/item["revision"]/item["file"]
+            if not cached or not p.is_file() or p.is_symlink() or p.stat().st_size!=item["size"]:
+                needed+=item["size"]
+        if shutil.disk_usage(models).free < needed+(6<<30):raise Stop("bf16_disk")
+        return models
+    except OSError:raise Stop("bf16_disk") from None
+
+
+def render(req,job,work,storage,card,*,bf16_cache=None):
     abort=threading.Event()
     threading.Thread(target=monitor,args=(abort,),daemon=True).start()
     weights=job["weights"]
@@ -243,6 +259,8 @@ def render(req,job,work,storage,card):
                SG_MODEL_DIR=str(private_dir(storage/"models")),PIP_NO_INPUT="1",
                PIP_DISABLE_PIP_VERSION_CHECK="1",HF_HUB_DISABLE_IMPLICIT_TOKEN="1")
     def run(command,phase):launch(command,work,env,abort,phase)
+    if bf16_cache:
+        env.update(SG_MODEL_DIR=str(bf16_cache),HF_HUB_DISABLE_XET="1")
     if job.get("magi2"):
         if card["driver"]<570:raise Stop("driver")
         base=magi_storage()
@@ -335,7 +353,14 @@ def _serve():
                     card["gpu"] in ("H100","H200") and job["tela"].get("sm90")=="build")):
                 raise Stop("packet")
             try:
-                if any(part.get("magi_input") for part in job.get("parts",[])):
+                if (job.get("weights",{}).get("base",{}).get("file")==
+                        "diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors"):
+                    folder=bf16_storage(job["weights"],req["cache"])
+                    with tempfile.TemporaryDirectory(prefix="h3-job-",dir=folder) as scratch:
+                        if not req["cache"]:storage=Path(scratch)
+                        dest=folder if req["cache"] else private_dir(storage/"models")
+                        render(req,job,work,storage,card,bf16_cache=dest)
+                elif any(part.get("magi_input") for part in job.get("parts",[])):
                     base=magi_storage()
                     with tempfile.TemporaryDirectory(prefix="h3-refine-",dir=base) as scratch:
                         render(req,job,work,private_dir(base/"h3-refine") if req["cache"] else Path(scratch),card)

@@ -44,6 +44,7 @@ function updatePathLabel(model) {
 $("clipSelect").addEventListener("change",()=>updatePathLabel(state.currentModel));
 function acceptsModel(m) {
   const variant = variantForMode(state.mode);
+  if(m && m.name===window.precisionStudio?.model && !window.precisionStudio.available())return false;
   return m?.variant === variant && (state.mode !== "viggle" ||
     (m.family === "minimax-h3" && (swapStudio.native() || (!m.remix && m.format === "safetensors"))));
 }

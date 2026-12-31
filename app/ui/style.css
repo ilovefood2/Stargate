@@ -70,6 +70,13 @@
 .sgLight :is(input, textarea)::placeholder { color: var(--dim); opacity: 1; }
 .sgLight .hist-card .hist-actions button { color: white; }
 :root.sgLight .sgCompute, :root.sgLight dialog { box-shadow: 0 20px 64px var(--shadow); }
+#h3Precision{margin-top:12px;padding:12px;background:var(--panel-2);border:1px solid var(--border-light);border-radius:12px}
+#h3Precision[hidden],#h3Precision button[hidden]{display:none}
+#h3Precision .bf-line{display:flex;align-items:center;flex-wrap:wrap;gap:7px;font-size:12px}
+#h3Precision strong{margin-right:auto;color:var(--text)}
+#h3Precision button{cursor:pointer;background:transparent;border:1px solid var(--border-light);border-radius:7px;color:var(--text);font:inherit;padding:6px 8px}
+#h3Precision button:hover,#h3Precision [aria-pressed=true]{color:var(--accent-text);background:var(--accent-glow);border-color:var(--accent-text)}
+#h3Precision small{display:block;margin-top:8px;color:var(--muted);line-height:1.55}
 
 * {
   box-sizing: border-box;

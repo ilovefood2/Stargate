@@ -38,7 +38,7 @@ const studioTools = (() => {
     $("sgQuick").querySelector('[value="pika"]').disabled=!ref;
     $("sgQuick").querySelector('[value="fusion8"]').disabled=!ref || !state.currentModel?.fusion_base ||
       !state.loras.some(l=>l.fusion && l.available!==false);
-    $("sgQuick").disabled=state.currentModel?.family==="hyperflow";
+    $("sgQuick").disabled=state.currentModel?.family==="hyperflow" || !!window.precisionStudio?.active();
     $("sgAdapters").replaceChildren();
     for(const l of candidates) if(!stack.some(x=>x.name===l.name))
       $("sgAdapters").add(new Option(l.label||l.name,l.name));

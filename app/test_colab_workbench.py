@@ -50,6 +50,48 @@ class Workbench(unittest.TestCase):
             self.addCleanup(probe.stop)
         self.received=[]
 
+    def test_bf16_profile(self):
+        self.samples()
+        cfg=dict(provider="hyperstack",gpu="H100",minutes=60,index=0,cache=True,rate=0,profile="workbench")
+        self.assertNotIn(jobs.REF_BF16,jobs.catalog()[0])
+        self.assertIn(jobs.CLIP_BF16,jobs.catalog_ui(remote=True)["text_encoders"])
+        for mode,steps in [("viggle",20),("ref2v",25)]:
+            q=request(mode,provider="hyperstack",clip_name=jobs.CLIP_BF16,steps=steps,
+                      refs=dict(images=[self.img],videos=[],audios=[]),width=1920,height=1088)
+            q["model"]=jobs.REF_BF16
+            if mode=="viggle":
+                q["params"].update(swap_engine="metal",source_video=self.movie,ref_images=[self.img],
+                                  swap_start=0,swap_end=4,short_edge=736,swap_window=73,swap_preset="20")
+            s=wb.resolve(q,cfg)
+            self.assertEqual(s["steps"],steps)
+            self.assertEqual(set(s["weights"]),{"base","clip","video","audio"})
+            for slot,filename in (("base",jobs.REF_BF16),("clip",jobs.CLIP_BF16),("video",jobs.VIDEO),("audio",jobs.AUDIO)):
+                self.assertEqual(s["weights"][slot],wb.CATALOG[filename])
+            self.assertEqual(s["cuda"]["dtype"],"BF16")
+            self.assertFalse(s["cuda"]["int8_weights"] or s["cuda"]["retain"])
+            self.assertEqual(wb.review(s)["download"],97.55)
+            for change in (dict(clip_name=jobs.CLIP),dict(lora_name=jobs.PIKA),dict(steps=6)):
+                with self.assertRaises(ValueError):wb.resolve(dict(q,params=dict(q["params"],**change)),cfg)
+            with self.assertRaises(ValueError):cloud.resolve(dict(q,cloud=dict(cfg,tela={})),jobs.media)
+            with self.assertRaises(ValueError):jobs.resolve(dict(model=q["model"],params=q["params"]))
+
+    def test_bf16_scratch_budget(self):
+        import ssh_runner as ssh
+        from types import SimpleNamespace
+        folder=self.root/"fresh"
+        folder.mkdir()
+        item=dict(revision="rev",file="diffusion_models/base.safetensors",size=128)
+        with patch.object(ssh.os.path,"ismount",return_value=False):
+            with self.assertRaisesRegex(ssh.Stop,"bf16_disk"):ssh.bf16_storage({},True)
+        with patch.object(ssh.os.path,"ismount",return_value=True),patch.object(ssh,"private_dir",return_value=folder), \
+                patch.object(ssh.shutil,"disk_usage",return_value=SimpleNamespace(free=6<<30)):
+            with self.assertRaisesRegex(ssh.Stop,"bf16_disk"):ssh.bf16_storage(dict(base=item),True)
+            p=folder/item["revision"]/item["file"]
+            p.parent.mkdir(parents=True)
+            p.write_bytes(bytes(128))
+            self.assertEqual(ssh.bf16_storage(dict(base=item),True),folder)
+            with self.assertRaisesRegex(ssh.Stop,"bf16_disk"):ssh.bf16_storage(dict(base=item),False)
+
     def samples(self):
         g.ff("-f","lavfi","-i","testsrc2=size=192x128:rate=24","-f","lavfi","-i","anullsrc=r=48000:cl=stereo",
              "-t","4.5","-c:v","libx264","-c:a","aac",self.root/self.movie)

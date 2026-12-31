@@ -497,11 +497,12 @@ const swapStudio = (() => {
     if(code.startsWith("turbo"))return state.loras.find(l=>l.variant==="ref2v"&&l.steps===Number(code.slice(5))&&!l.pika&&!l.fusion&&!l.extra&&l.available!==false);
   }
   function eligible(model) {
+    if(model && model.name===window.precisionStudio?.model && !window.precisionStudio.available())return false;
     return model?.family==="minimax-h3" && model.variant==="ref2va" && model.available!==false &&
       (native() || (!model.remix && model.format==="safetensors"));
   }
   function baseModel(){
-    const options=state.models.filter(m=>!m.remix&&eligible(m));
+    const options=state.models.filter(m=>!m.remix&&m.name!==window.precisionStudio?.model&&eligible(m));
     return options.find(m=>!m.preferred&&!m.scanned&&!m.name.startsWith("library_"))||
       options.find(m=>m.preferred)||options[0];
   }
@@ -567,7 +568,8 @@ const swapStudio = (() => {
     $("swFaces").hidden=$("swMask").value!=="faces"&&($("swBlur").value==="0"||cropEnabled()||(depth&&$("swMask").value==="ellipse"));
     $("swBase").disabled=!baseModel();
     $("swRemix").disabled=!state.models.some(m=>m.remix && eligible(m))||!preset("pika");
-    for(const option of $("swPreset").options)option.disabled=!Number(option.value)&&!preset(option.value);
+    for(const option of $("swPreset").options)option.disabled=!Number(option.value)&&
+      (window.precisionStudio?.active()||!preset(option.value));
     if(!$("swPreset").value||$("swPreset").selectedOptions[0]?.disabled){
       if($("swPreset").value && $("swPreset").value!=="pika")toast("原采样方案不可用，已回退到原生 20 步，请复核","error");
       $("swPreset").value="20";

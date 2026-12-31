@@ -688,6 +688,12 @@ const videoCloud = (() => {
       tr("复用环境内已校验的权重，仅下载缺失或损坏的模型。","Reuse verified weights on this runtime. Download only missing or damaged weights."):
       tr("仅本次运行使用模型缓存","Temporary model cache");
     $("reviewCache").hidden=!!plan.deepinfra;
+    if(c.provider==="hyperstack" && plan.weights?.base==="minimax_h3_ref2va_pruned_bf16.safetensors"){
+      $("reviewCache").textContent=c.cache?
+        tr("权重在节点临时盘按需下载和校验，保留至实例释放。","Verified cache on the instance scratch disk. ")+
+        " /ephemeral/data/models/H3-BF16":
+        tr("云端临时下载，任务结束后清理。","Download to temporary storage and remove after the job.");
+    }
     if(c.provider==="hyperstack" && (params.mode==="magi2"||params.magi_refine_source)){
       const folder=params.mode==="magi2"?"/ephemeral/data/models/MAGI-2":"/ephemeral/data/h3-refine/models";
       $("reviewCache").textContent=c.cache?
