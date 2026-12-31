@@ -58,4 +58,9 @@ For cloud rendering, install `uv` and run [setup_cloud.sh](app/setup_cloud.sh) f
 
 </details>
 
+## Credits
+
+- Thank you to **小肥猴 (FX-FeiHou)** for [H3-tela Studio](https://github.com/FX-FeiHou/H3-tela-Studio). Its character swap and storyboard workflows helped shape Stargate’s Mac interface.
+- Thank you to **Sfumato AI** for [tela](https://github.com/sfumato-ai/tela), the C++20/CUDA inference engine that powers Stargate’s optional native tela backend for MiniMax H3.
+
 [Feature guide (Chinese)](FEATURES.md) · [tela setup (Chinese)](TELA.md) · [Engine license](engine/LICENSE) · [Third-party notices](engine/THIRD_PARTY_NOTICES.md)

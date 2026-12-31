@@ -4,6 +4,11 @@
 
 Stargate 是一款在 Apple Silicon 上运行的本地视频和图片工作台。Swift 和 WebKit 负责窗口、文件选择和任务日志。视频使用 MiniMax-H3 和 Metal，图片可选本机 mflux 和配套的 H3 Image 引擎。工作台只监听本机回环地址。2.2 新增可选的云端视频渲染，默认仍在本地运行。
 
+## 致谢
+
+- 感谢 **小肥猴（FX-FeiHou）** 开发的 [H3-tela Studio](https://github.com/FX-FeiHou/H3-tela-Studio)。Stargate 的 Mac 界面设计借鉴了其中的人物替换与分镜工作流。
+- 感谢 **Sfumato AI** 开发的 [tela](https://github.com/sfumato-ai/tela)。Stargate 的可选原生 tela 后端使用这套 C++20/CUDA 引擎运行 MiniMax H3 推理。
+
 ## 2.36（构建 52）任务管理
 
 在作品库标题旁打开「任务管理」。按状态、类型、提示词、模型、编号、种子或报错筛选，支持全选本页、全选筛选结果和跨页勾选。可单独筛选「原片直出」检查重复短片。修改筛选条件会清空勾选。
