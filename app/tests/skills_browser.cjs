@@ -150,7 +150,7 @@ w.fetch=async(url,r)=>{
   }
   w.ex.selectPicture({...stored});assert.equal(selected(),4,"refreshing the same result preserves preview");
   buttons[0].click();assert.ok(canvas.hidden&&!image.hidden);assert.equal(selected(),0);
-  for(const [w0,h0,c] of [[1152,864,256],[1728,1280,384]]){
+  for(const [w0,h0,c] of [[1152,864,256],[1728,1280,384],[2048,864,512]]){
     assert.deepEqual(Array.from(w.ex.imSheetBounds(w0,h0,4)),[w0-c,0,c,h0]);
   }
   buttons[2].click();w.ex.selectPicture({...stored,name:"next-sheet.png"});assert.equal(selected(),0);

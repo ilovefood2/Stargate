@@ -100,6 +100,8 @@ const image=n=>new w.File(["test"],n,{type:"image/png"}),video=n=>new w.File(["t
   const tile=first("#imStrip button");
   refreshes[0](images(12));await stale;
   assert.equal(all("#imStrip > div").length,13);
+  assert.ok(!$("imOutput").hasAttribute("src"),"gallery refresh never auto-selects previous work");
+  tile.click();assert.ok($("imOutput").hasAttribute("src"),"explicit selection still opens a previous result");
   const same=a.refreshImages();refreshes[2](images(13));await same;
   assert.equal(first("#imStrip button"),tile);
   $("imClose").click();
@@ -132,6 +134,13 @@ const image=n=>new w.File(["test"],n,{type:"image/png"}),video=n=>new w.File(["t
   const error=a.pollActiveJobs();polls[3]({status:"error",error:"test"});await error;
   assert.equal(result.style.display,"block");
   assert.equal(result.currentTime,.6);
+  await a.generate();w.clearInterval(state.pollTimer);
+  const foreign=a.pollActiveJobs();polls[4]({status:"unavailable",owned:false});await foreign;
+  assert.equal(state.activeJobs.length,0);
+  assert.equal($("histGen-job"),null);
+  assert.equal($("btnStop").style.display,"none");
+  assert.doesNotMatch($("toast").textContent,/生成失败|任务不存在/);
+  assert.match($("toast").textContent,/无法读取|cannot read/);
   w.close();
   console.log("Lifecycle passed: latest selection, lazy galleries, cancellation receipts, shared polling, preview recovery");
 })().catch(e=>{console.error(e);w.close();process.exitCode=1});

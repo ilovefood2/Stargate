@@ -26,7 +26,7 @@ class QueueTests(unittest.TestCase):
         self.weights={"base":{"repo":"fixture/model","size":100,"sha256":"0"*64}}
         self.jobs=[];self.running=False;self.fail_first=False;self.change_after=False;self.cancelled=False
         self.server=SimpleNamespace(RT=rt,HISTORY=hist,assets=SimpleNamespace(last_frame=lambda video,title:{"path":self.frame}),
-             active=lambda:[],submit=self.submit,job_status=self.job_status,cancel=self.cancel)
+             active=lambda:[],submit=self.submit,job_status=self.job_status,cancel=self.cancel,QUEUE_OWNER_ID="fixture-owner")
         self.stack=ExitStack();self.addCleanup(self.stack.close)
         for obj,name,replacement in [
             (jobs,"media",lambda name:str(self.files[name])),(jobs,"video_file",self.movie),
@@ -70,10 +70,10 @@ class QueueTests(unittest.TestCase):
         self.jobs.append(copy.deepcopy(b))
         return {"job_id":ident}
     def job_status(self,k):
-        if self.cancelled:return {"status":"cancelled","error":"cancelled"}
-        if self.running:return {"status":"running","progress":42,"note":"sampling"}
-        if self.fail_first and len(self.jobs)==1:return {"status":"error","error":"synthetic rejection"}
-        return {"status":"done","progress":100}
+        if self.cancelled:return {"status":"cancelled","error":"cancelled","owned":True}
+        if self.running:return {"status":"running","progress":42,"note":"sampling","owned":True}
+        if self.fail_first and len(self.jobs)==1:return {"status":"error","error":"synthetic rejection","owned":True}
+        return {"status":"done","progress":100,"owned":True}
     def cancel(self,k):self.cancelled=True
     def req(self,local=False,n=2,relay=True):
         entries=[]
@@ -138,6 +138,47 @@ class QueueTests(unittest.TestCase):
         final=self.wait_for(lambda r:r["status"]=="stopped")
         self.assertEqual(len(self.jobs),1)
         self.assertEqual([s["status"] for s in final["shots"]],["done","stopped","stopped"])
+    def test_cross_window_active_batch_does_not_claim_foreign_leaf(self):
+        self.running=True
+        review=self.prepare(n=2);self.confirm(review)
+        own=self.wait_for(lambda r:r["shots"][0]["status"]=="running")
+        self.assertTrue(own["owner_local"]);self.assertTrue(own["shots"][0]["job_local"])
+        stranger=SimpleNamespace(**vars(self.server))
+        stranger.QUEUE_OWNER_ID="other-window"
+        stranger.job_status=lambda k:{"status":"unavailable","owned":False}
+        before=q.read(self.server)
+        foreign=q.status(stranger)["batch"]
+        self.assertEqual(foreign["status"],"running")
+        self.assertFalse(foreign["owner_local"])
+        self.assertEqual(foreign["shots"][0]["job"],own["shots"][0]["job"])
+        self.assertFalse(foreign["shots"][0]["job_local"])
+        self.assertIsNone(foreign["shots"][0]["progress"])
+        self.assertEqual(before,q.read(self.server))
+        self.assertEqual(len(self.jobs),1)
+        # Old version records lack an owner marker, but the explicit local
+        # job status still proves that the observer must not poll the leaf.
+        old=copy.deepcopy(before);old.pop("owner_session")
+        legacy=q.public(stranger,old)
+        self.assertFalse(legacy["owner_local"]);self.assertFalse(legacy["shots"][0]["job_local"])
+        self.running=False
+        self.wait_for(lambda r:r["status"]=="done")
+        self.assertEqual(q.status(stranger)["batch"]["status"],"done")
+        self.assertEqual(len(self.jobs),2)
+
+    def test_terminal_race_does_not_mark_success_interrupted(self):
+        review=self.prepare();_,r,_=q.PENDING[review["ticket"]]
+        r["status"]="running";q.save(self.server,r)
+        original=q.acquire
+        def complete_before_lock(server):
+            latest=q.read(server);latest["status"]="done"
+            for s in latest["shots"]:s["status"]="done"
+            q.save(server,latest)
+            return original(server)
+        with patch.object(q,"acquire",side_effect=complete_before_lock):
+            self.assertEqual(q.status(self.server)["batch"]["status"],"done")
+        self.assertEqual(q.read(self.server)["status"],"done")
+        self.assertEqual(self.jobs,[])
+
     def test_changed_reference_rejected_before_confirm(self):
         review=self.prepare()
         self.files[self.asset].write_bytes(b"different")
@@ -235,10 +276,30 @@ class QueueTests(unittest.TestCase):
         self.confirm(review)
         active=self.wait_for(lambda r:r["shots"][0]["status"]=="running")
         q.command(self.server,{"op":"stop","id":active["id"],"mode":"now"})
-        final=self.wait_for(lambda r:r["status"]=="error")
+        final=self.wait_for(lambda r:r["status"]=="stopped")
         self.assertTrue(self.cancelled)
         self.assertEqual(len(self.jobs),1)
-        self.assertEqual(final["shots"][1]["status"],"blocked")
+        self.assertEqual([s["status"] for s in final["shots"]],["stopped","stopped"])
+
+    def test_cancel_waits_for_cleanup_before_releasing_batch(self):
+        self.running=True
+        cleanup=[False]
+        old=self.server.job_status
+        def check(k):
+            if self.cancelled and not cleanup[0]:return {"status":"cancelling","owned":True}
+            return old(k)
+        self.server.job_status=check
+        review=self.prepare(n=2);self.confirm(review)
+        active=self.wait_for(lambda r:r["shots"][0]["status"]=="running")
+        q.command(self.server,{"op":"stop","id":active["id"],"mode":"now"})
+        stopping=self.wait_for(lambda r:r["status"]=="stopping" and self.cancelled)
+        self.assertEqual(len(self.jobs),1)
+        self.assertEqual(stopping["shots"][0]["status"],"running")
+        self.assertIsNone(q.acquire(self.server))
+        cleanup[0]=True
+        final=self.wait_for(lambda r:r["status"]=="stopped")
+        self.assertEqual([x["status"] for x in final["shots"]],["stopped","stopped"])
+        self.assertEqual(len(self.jobs),1)
 
     def test_restart_auto_batch_never_replays(self):
         req=self.req(relay=False);req["shots"][1]["carry"]="auto"

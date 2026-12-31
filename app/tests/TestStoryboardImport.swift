@@ -17,8 +17,11 @@ let check="""
   const tick=()=>new Promise(r=>setTimeout(r,110));
   let fixtureBatch=null;
   const fetchFixture=window.fetch;
-  window.fetch=async (url,opt)=>url.includes("/api/storyboard-batch")?
-    {ok:true,json:async()=>({batch:fixtureBatch})}:fetchFixture(url,opt);
+  window.fetch=async (url,opt)=>{
+    if(url.includes("/api/storyboard-batch"))return {ok:true,json:async()=>({batch:fixtureBatch})};
+    if(url.includes("/api/images"))return {ok:true,json:async()=>({model:{label:"Fixture",bytes:1,path:"Fixture"},items:[{name:"20261231-005500-00000001.png",width:1440,height:1088,character_sheet:true,steps:40,seed:42}],unfinished:{job_id:"20261231-005500-00000002",reason:"Old synthetic history error"}})};
+    return fetchFixture(url,opt);
+  };
   const fits=(id)=>{
     const e=el(id),r=e?.getBoundingClientRect();
     if(!r||!(r.width>0&&r.height>0&&r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1))
@@ -39,11 +42,15 @@ let check="""
       await window.openStoryboard("shots");await tick();
       fits("sbRead");fits("sbClose");
       if(el("sbRead").disabled||!el("sbRead").closest("header"))throw Error("Import unavailable in edit mode");
-      fixtureBatch={id:"fixture-running-"+lang+theme,status:"running",provider:"hyperstack",count:1,shots:[{index:0,title:"Synthetic shot",status:"running"}]};
+      fixtureBatch={id:"fixture-running-"+lang+theme,status:"running",provider:"hyperstack",owner_local:false,count:1,shots:[{index:0,title:"Synthetic shot",status:"running",job:"foreign-synthetic-leaf",job_local:false}]};
       await stargateBoard.recover();await tick();
       fits("sbRead");fits("sbImportHint");
       if(!el("sbRead").disabled||!el("sbImportHint").textContent.includes(lang==="en"?"locked":"锁定"))
         throw Error("Active batch import lock not explained");
+      if(state.activeJobs.includes("foreign-synthetic-leaf")||el("histGen-foreign-synthetic-leaf"))
+        throw Error("Foreign batch registered a local job");
+      if(el("sbList").querySelector("progress").hasAttribute("value"))
+        throw Error("Foreign progress shown as measured");
       fixtureBatch={...fixtureBatch,status:"done",shots:[{index:0,title:"Synthetic shot",status:"done"}]};
       await stargateBoard.recover();await tick();
       fits("sbRead");
@@ -62,6 +69,13 @@ let check="""
       el("sbClose").click();
     }
   }
+  await showImageStudio();await tick();
+  if(imState.selected||el("imOutput").hasAttribute("src"))throw Error("Image workspace selected prior history");
+  if(el("imStatus").textContent.includes("Old synthetic history error")||el("imRecovery").hidden)
+    throw Error("Old failure displayed by default or recovery unavailable");
+  const card=el("imStrip").querySelector("button");card.click();await tick();
+  if(!imState.selected||!el("imOutput").hasAttribute("src"))throw Error("Explicit history image inaccessible");
+  el("imClose").click();
   window.layoutResult="PASS";
 })().catch(e=>window.layoutResult=String(e));
 """

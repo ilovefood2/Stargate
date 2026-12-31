@@ -24,6 +24,9 @@ from jobs import ROOT,RT,UPLOADS,HISTORY,require,GIB
 from webui import page
 os.umask(0o077)
 prefix="/"+secrets.token_urlsafe(32)+"/"
+# Non-secret session identity for project-owned batch records. Never share
+# the HTTP capability prefix or impersonate another service.
+QUEUE_OWNER_ID=uuid.uuid4().hex
 guard=threading.RLock()
 dispatch=threading.Condition(guard)
 queue_paused=False
@@ -188,8 +191,10 @@ def update_waiting_logs():
 def job_status(k):
     with guard:
         t=tasks.get(k)
-        if not t:return dict(status="error",error="任务不存在")
+        if not t:
+            return dict(status="unavailable",owned=False,error="当前工作台无法读取该任务状态，请在任务管理或原工作台核对。")
         data=t.copy()
+        data["owned"]=True
         for key in ("_hold","_fds","relay_cloud"):data.pop(key,None)
         if t["status"]=="done" and k in running:
             data.update(status="running",note="正在准备后续任务",step=None,total=None)

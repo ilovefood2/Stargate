@@ -2,6 +2,15 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.4 · Build 69
+- Character sheets isolate recognized multi-view layout directions from each single-view render, preserve the original prompt and appearance/wardrobe details, and avoid passing both an original front reference and its derived portrait unnecessarily. Duplicate-person retries switch the accepted subject reference strategy, without dropping designated wardrobe inputs or relaxing person-count, pose or cropping checks.
+- Optional 2048×864 wide character sheet (four 512×864 columns) for broad wings, costumes and props, with correct orientation geometry, preview/crop mapping and cloud packet sizes. Existing layouts remain the default; no automatic layout change.
+- Shared storyboard batches owned by another workbench instance no longer register its leaf jobs in the current window or falsely report them failed. The UI labels external progress, keeps actual batch state and explicit stop controls, and treats unknown local status as unverified, never resubmitting. Terminal records are re-read under the project lock before interruption recovery. Cancellation waits for current-job cleanup and stops later shots.
+- Fresh image workspaces don't select a historical result or automatically display the previous failed task as the current error. View gallery/history, restore settings or inspect logs explicitly; real current job completion continues to show actual results.
+- 人物设定图单栏移除可识别的多视图排版指令，保留原始提示词及服装细节，避免重复传入同人物原正面图和其派生特写。重复人物重试改换参考策略，不放宽人数、构图及姿态检查。新增可选 2048×864 宽分栏（四栏各 512×864），原默认尺寸不变。
+- 修正跨窗口共享分镜把外部叶任务误当本窗口任务的问题，明确标示其他窗口、保留共享批次及停止控制；未知状态不等于失败、不自动重投。活动批次结束时重新读锁内记录，取消等待清理再停止剩余任务。初次打开图片工作台不强行显示旧结果/失败，历史、恢复、日志入口保留。
+- Offline synthetic and mocked-packet tests only; no live paid inference.
+
 ## 2.39.3 · Build 68
 - Character-sheet full-body views now render on a wider 2× column-width working canvas, explicitly request generous head, foot and side margins, and adapt the framing prompt to previous quality failures. The native checker first verifies the complete raw silhouette, ankles and orientation; an aspect-preserving crop uses original pixels only and the actual cropped output must pass the existing full-body quality checks. Later rotations use the accepted wider reference. Cropped/missing anatomy is not padded, and incomplete sheets are never published. The final four-column dimensions and existing retry/cost confirmation limits are unchanged; wider inference may take longer. Offline synthetic and packet tests, no live paid GPU inference.
 - Storyboard import is always visible in the editor/status header, including compact windows and completed or failed batches. Reopening a storyboard with a terminal batch defaults to editing; its record is available via View last batch. Importing a new draft never changes a persisted batch; running/reviewing batches visibly lock editing. MAGI-2 and independent video models no longer hide the editor/import; unsupported batch workflows cannot queue until a compatible H3 model is selected.

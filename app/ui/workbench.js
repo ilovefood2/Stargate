@@ -1168,6 +1168,12 @@ async function pollVideoRound(){
       continue;
     }
     if (!state.activeJobs.includes(e)) continue;
+    if(t.owned===false||t.status==="unavailable"||(t.status==="error"&&t.error==="任务不存在")){
+      const message=document.documentElement.lang==="en"?"This window cannot read the job status. Check Tasks or the original window; no job was resubmitted.":"当前窗口无法读取该任务状态，请核对任务管理或原工作台；没有重新提交任务。";
+      forgetVideoJob(e,{status:"unavailable",error:message});
+      loadHistory();toast(message);
+      continue;
+    }
     globalThis.renderPollRecovered?.(e,t);
     if(state.stopping?.has(e)&&["queued","running"].includes(t.status))continue;
     if(t.status==="cancelling"){

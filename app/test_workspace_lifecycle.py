@@ -99,6 +99,15 @@ with work_hold.hold(Path(sys.argv[1]),exclusive=True):
         server.release_holds(server.tasks[job])
         self.assertEqual(server.job_status(job)["status"],"cancelled")
 
+    def test_unknown_job_status_is_not_an_owned_generation_failure(self):
+        missing=server.job_status("20261231-123456-f00dbabe")
+        self.assertEqual(missing["status"],"unavailable")
+        self.assertIs(missing["owned"],False)
+        self.assertFalse(server.tasks)
+        key=self.submit()
+        self.assertIs(server.job_status(key)["owned"],True)
+        self.assertEqual(server.job_status(key)["status"],"queued")
+
     def test_legacy_worker_guard_is_scoped_to_project(self):
         cmd=f"124 Python -ISBu {self.root}/old.app/Contents/Resources/jobs.py {self.history}/20261231-000002-00000002"
         with patch.object(work_hold.sys,"platform","darwin"),patch.object(work_hold.subprocess,"run",return_value=NS(stdout=cmd)):

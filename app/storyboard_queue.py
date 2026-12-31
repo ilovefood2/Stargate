@@ -92,25 +92,41 @@ def status(server):
                 # A crashed or closed service cannot prove the last submitted
                 # render was not billed. Preserve results; never auto-replay.
                 try:
-                    r["status"]="interrupted";r["message"]="工作台服务已结束；未自动重投剩余分镜，请核对作品后重新选择。"
-                    for shot in r["shots"]:
-                        if shot["status"] in ("queued","preparing","running"):shot.update(status="interrupted")
-                    save(server,r)
+                    # The prior owner may have completed after our first
+                    # read and before releasing its file lock. Re-read the
+                    # latest record under that lock; do not overwrite success.
+                    r=read(server)
+                    if not r:return {"batch":None}
+                    if r["status"] in LIVE:
+                        r["status"]="interrupted";r["message"]="工作台服务已结束；未自动重投剩余分镜，请核对作品后重新选择。"
+                        for shot in r["shots"]:
+                            if shot["status"] in ("queued","preparing","running"):shot.update(status="interrupted")
+                        save(server,r)
                 finally:os.close(fd)
         return {"batch":public(server,r)}
 
 def public(server,r):
     rows=[]
+    owner=r.get("owner_session")
+    session=getattr(server,"QUEUE_OWNER_ID",None)
+    owner_local=(owner==session) if owner and session else None
     for shot in r["shots"]:
         d={k:shot.get(k) for k in ("title","index","status","job","output","message","progress","continuation_info")}
+        # The shared record belongs to the project, not necessarily this
+        # server's in-memory job table. A foreign leaf is not a failed render.
+        d["job_local"]=False
         if shot["status"]=="running" and shot.get("job"):
             try:
                 state=server.job_status(shot["job"])
-                d.update(progress=state.get("progress",0),message=state.get("note",""))
+                d["job_local"]=state.get("owned") is True
+                if d["job_local"]:
+                    d.update(progress=state.get("progress",0),message=state.get("note",""))
             except (KeyError,ValueError,FileNotFoundError):pass
+            if owner_local is None:owner_local=d["job_local"] # legacy running records
+            if not d["job_local"]:d["progress"]=None
         rows.append(d)
     return dict(id=r["id"],status="stopping" if r["status"] in LIVE and stopped(server,r) else r["status"],shots=rows,message=r.get("message",""),output=r.get("output",""),
-                count=len(rows),provider=(r.get("cloud") or {}).get("provider","local"),merge=r["merge"],relay=r["relay"])
+                owner_local=owner_local,count=len(rows),provider=(r.get("cloud") or {}).get("provider","local"),merge=r["merge"],relay=r["relay"])
 
 def static_params(entry):
     p=copy.deepcopy(entry["params"])
@@ -374,9 +390,12 @@ def run(server,rec,fd):
             if body:
                 while True:
                     state=server.job_status(row["job"])
-                    if state["status"] not in ("queued","running"):break
-                    if stopped(server,rec)=="now":server.cancel(row["job"])
+                    if state["status"] not in ("queued","running","cancelling"):break
+                    if stopped(server,rec)=="now" and state["status"]!="cancelling":server.cancel(row["job"])
                     time.sleep(.5)
+                if stopped(server,rec)=="now" and state["status"]=="cancelled":
+                    row.update(status="stopped",message="当前镜头已取消，未提交后续分镜")
+                    break
                 require(state["status"]=="done",state.get("error") or "分镜生成未成功")
                 name=row["job"]+".mp4"
                 jobs.video_file(name)
@@ -425,7 +444,10 @@ def command(server,body):
             fd=acquire(server);require(fd is not None,"已有其他分镜批量正在运行")
             try:
                 for entry in record["plans"]:check_assets(entry)
-                record["receipt"]=digest;save(server,record)
+                record["receipt"]=digest
+                owner=getattr(server,"QUEUE_OWNER_ID",None)
+                if owner:record["owner_session"]=owner
+                save(server,record)
                 threading.Thread(target=run,args=(server,record,fd),daemon=True,name="storyboard-batch").start()
             except BaseException:os.close(fd);raise
             return {"batch":public(server,record)}

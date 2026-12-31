@@ -93,12 +93,14 @@ class CloudSheet(unittest.TestCase):
                 self.assertNotIn(str(self.root),str(job))
                 self.assertTrue(all(name in z.namelist() for name in part["images"]))
                 self.assertTrue(all(name.startswith("input") for name in part["images"]))
-                self.assertEqual((part["width"],part["height"]),(512,864))
+                view=int(tmp.parent.name.split("-")[0])
+                size=self.params["width"],self.params["height"]
+                self.assertEqual((part["width"],part["height"]),(sheet.working_width(*size,view),size[1]))
                 # The next rotation receives the accepted wider working
                 # portrait, not the narrow assembled sheet column.
                 if tmp.parent.name.startswith(("2-","3-")):
                     import struct
-                    self.assertEqual(struct.unpack(">II",z.read(part["images"][0])[16:24]),(512,864))
+                    self.assertEqual(struct.unpack(">II",z.read(part["images"][0])[16:24]),(sheet.working_width(*size,1),size[1]))
             opts=json.loads((tmp/"options.json").read_text())
             self.assertEqual(opts["provider"],"hyperstack")
             self.assertEqual(opts["node_id"],"fixture")
@@ -116,7 +118,8 @@ class CloudSheet(unittest.TestCase):
         def inspect(path):
             view,attempt=map(int,path.parent.name.split("-"))
             fixture=test_character_sheet.Sheets()
-            result=fixture.raw_metrics(view) if path.name=="image.png" and view else fixture.metrics(view)
+            raw=path.name=="image.png" and view
+            result=fixture.raw_metrics(view) if raw or view and self.params["width"]==2048 else fixture.metrics(view)
             if view==reject_at and (attempt==0 or reject_always):result["faces"]=[{},{}]
             return result
         clock=[10000000]
@@ -127,7 +130,7 @@ class CloudSheet(unittest.TestCase):
                 self.assertFalse((dest/"image.png").exists())
             else:
                 wb.render(spec,wb.stamp(spec),dest)
-                self.assertEqual((g.probe(dest/"image.png")[0]["width"],g.probe(dest/"image.png")[0]["height"]),(1152,864))
+                self.assertEqual((g.probe(dest/"image.png")[0]["width"],g.probe(dest/"image.png")[0]["height"]),(self.params["width"],self.params["height"]))
         report=json.loads((dest/"cloud-usage.json").read_text())
         self.assertEqual(report["sheet_attempts"],len(calls))
         self.assertEqual(report["remote_cleanup"],"unknown" if network_fail_at or cancel_at else "confirmed")
@@ -137,8 +140,14 @@ class CloudSheet(unittest.TestCase):
     def test_four_real_packets_with_quality_retry(self):
         calls=self.render_fixture(reject_at=2)
         self.assertEqual([c[:2] for c in calls],[("0-0",42),("1-0",43),("2-0",44),("2-1",48),("3-0",45)])
-        self.assertEqual([c[2] for c in calls],[1,2,1,1,1])
+        self.assertEqual([c[2] for c in calls],[1,1,1,1,1])
         self.assertEqual({c[3] for c in calls},{"edit"})
+
+    def test_wide_sheet_uses_exact_packet_dimensions_and_one_scope(self):
+        self.params.update(width=2048,height=864)
+        calls=self.render_fixture()
+        self.assertEqual(len(calls),4)
+        self.assertEqual([c[2] for c in calls],[1,1,1,1])
 
     def test_three_quality_attempts_then_stop(self):
         self.assertEqual(len(self.render_fixture(reject_at=2,reject_always=True)),5)

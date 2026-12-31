@@ -6,6 +6,11 @@ Object.assign(studioEnglish,{
   "裁切人物参考图":"Crop character reference","拖选单个视角，或输入百分比。确认后仅替换当前参考项，原图保留。可添加多个分栏。":"Drag around one view or enter percentages. Add multiple crops; applying replaces only this reference, not the original file.",
   "左 %":"Left %","上 %":"Top %","宽 %":"Width %","高 %":"Height %","预览与添加分栏":"Preview and add crop","应用分栏":"Use crops","选择有效裁切区域":"Select a valid crop area.",
   "人物设定图参考视角设置无效":"Invalid character-sheet reference roles.",
+  "只描述人物与服装；各栏角度由程序控制。常见多视图排版指令会从单栏提示词移除，原任务文字保留。":"Describe the character and outfit. The app controls each view. Recognized multi-view layout instructions are removed from individual renders; your original prompt stays unchanged.",
+  "宽分栏 · 2048 × 864":"Wide panels · 2048 × 864",
+  "宽翅膀、宽裙摆或长道具角色，建议选择宽分栏尺寸。原比例无法完整容纳时不会强行裁掉人体。":"For broad wings, skirts or long props, choose Wide panels. The app will not crop through the person to force a narrow layout.",
+  "上次图片任务未完成，可手动恢复参数或查看日志。":"An earlier image task was unfinished. Restore its settings or open its log manually.",
+  "查看上次未完成图片任务日志":"View previous unfinished image task log",
   "脸部、正面、左侧和背面各只能指定一张参考图":"Assign at most one face, front, left and back reference each.",
   "将这张已生成的设定图按实际版式分成四张参考图，并替换当前参考项？原作品与提示词保留。":"Split this generated sheet into its four exact views and replace the current references? The original work and prompt are kept.",
   "用作设定图参考 · 四栏":"Use as sheet reference · 4 views",
@@ -156,6 +161,7 @@ imageStudio.innerHTML = `
           <ol class="sheetLayout" role="list" aria-label="自动生成顺序"><li><span>1</span>脸部特写</li><li><span>2</span>正面</li><li><span>3</span>左侧</li><li><span>4</span>背面</li></ol>
           <p class="im-help">四个视角依次生成，无需逐项选择。完成后可分别预览。</p>
           <p class="im-help">可只写人物描述，或用首图定脸、其余图补充服装。逐栏检查构图、朝向和脚部，不合格的视角最多重试两次。</p>
+          <p class="im-help">只描述人物与服装；各栏角度由程序控制。常见多视图排版指令会从单栏提示词移除，原任务文字保留。</p>
           <div class="im-row"><label for="imSheetSize">设定图尺寸</label><select id="imSheetSize">
             <option value="1152x864">1152 × 864</option><option selected value="1440x1088">1440 × 1088</option><option value="1728x1280">1728 × 1280</option>
           </select></div>
@@ -302,7 +308,7 @@ function imNote(text, bad = false) {
   $("imStatus").classList.toggle("im-error", bad);
 }
 window.imageLogID = () => imageStudio.open
-  ? imState.job || imState.lastJob || imState.selected?.name.replace(/\.png$/, "") || null
+  ? imState.job || imState.lastJob || imState.selected?.name.replace(/\.png$/, "") || imState.unfinished?.job_id || null
   : null;
 function imTime(seconds) {
   const n = Math.max(0, Math.floor(seconds || 0));
@@ -355,7 +361,7 @@ function imComputeMessage(){
 }
 function imBlockReason(submission=true){
   if($("imSheet").checked&&$("imBackend").value==="ideogram")return "Ideogram 不支持人物设定图，请选择 Qwen-Image 2.1 或 MiniMax H3 Image。";
-  if($("imSheet").checked&&!["1152x864","1440x1088","1728x1280"].includes($("imSheetSize").value))return "请选择有效的设定图尺寸。";
+  if($("imSheet").checked&&!["1152x864","1440x1088","1728x1280","2048x864"].includes($("imSheetSize").value))return "请选择有效的设定图尺寸。";
   if(imState.refs.some(r=>r.missing))return "参考图已不可用，请移除后重新添加。";
   if(!$("imSheet").checked&&imState.mask?.missing)return "手动蒙版已不可用，请移除后重新添加。";
   if($("imBackend").value==="ideogram"&&imState.refs.length)return "请先移除 Ideogram 的参考图（仅支持文生图）。";
@@ -409,6 +415,7 @@ function imControls() {
   const enough = $("imSteps").valueAsNumber >= 10;
   const kv = $("imKV").checked;
   $("imRecovery").hidden = busy || imState.loading || !imState.unfinished;
+  $("imageTaskLog").title=!busy&&!imState.lastJob&&!imState.selected&&imState.unfinished?"查看上次未完成图片任务日志":"查看当前图片的任务日志";
   $("imReuse").disabled=busy||imState.loading;
   $("imUseSheetSource").disabled=busy||imState.loading;
   $("imRun").hidden = busy;
@@ -853,12 +860,13 @@ function imReadOptions() {
 }
 const imageUrl = (name) => API + "/api/still/" + encodeURIComponent(name);
 // Character sheets are saved as one PNG. The native assembler stacks a portrait
-// occupying 1/3 of the width, and three equal columns of 2/9 each.
+// occupying 1/3 of the width in the legacy layouts, with body columns of 2/9.
+// The explicit wide layout is four equal columns.
 // Crop only the preview, never replace the source image or invoke a render.
 function imSheetBounds(width,height,view) {
-  if (!["1152x864","1440x1088","1728x1280"].includes(width+"x"+height) ||
+  if (!["1152x864","1440x1088","1728x1280","2048x864"].includes(width+"x"+height) ||
       !Number.isInteger(view) || view<1 || view>4) return null;
-  const column=width*2/9, portrait=width-3*column;
+  const column=width===2048&&height===864?512:width*2/9, portrait=width-3*column;
   return view===1 ? [0,0,portrait,height] : [portrait+(view-2)*column,0,column,height];
 }
 const imViewNames=["整张","脸部特写","正面","左侧","背面"];
@@ -981,14 +989,13 @@ async function refreshImages(prefer = null) {
   $("imCount").textContent = "图片库 · " + data.items.length;
   if(imageStudio.open)mediaViews.sync($("imStrip"),data.items,p=>p.name+"@"+(p.cover_version||""),imCard);
   selectPicture(
-    data.items.find((x) => x.name === (prefer || imState.selected?.name)) || data.items[0] || null,
+    data.items.find((x) => x.name === (prefer || imState.selected?.name)) || null,
   );
   imState.unfinished = data.unfinished || null;
   if (!imState.job && !imState.batch) {
-    if (imState.unfinished) imState.lastJob = imState.unfinished.job_id;
     if (imRemote()) imNote(imComputeMessage());
     else if (!imState.ready && $("imBackend").value === "qwen") imNote(m.error || "请设置图片模型目录", true);
-    else if (imState.unfinished) imNote(imState.unfinished.reason, true);
+    else if (imState.unfinished && !imState.lastJob && !imState.selected) imNote("上次图片任务未完成，可手动恢复参数或查看日志。");
     else imNote("本机运行 · 不上传图片和提示词");
   }
   if (data.active && !imState.job && !imState.batch) {
@@ -1004,6 +1011,13 @@ async function pollImage() {
   try {
     const job = await api("/api/job/" + id);
     if (id !== imState.job) return;
+    if(job.owned===false||job.status==="unavailable"||(job.status==="error"&&job.error==="任务不存在")){
+      imState.job=null;
+      const message=document.documentElement.lang==="en"?"This window cannot confirm the image task. Check Tasks or the original window; remaining jobs were not submitted.":"当前窗口无法确认图片任务状态，请核对任务管理或原工作台；未提交剩余任务。";
+      if(imState.batch)imFinishBatch(imState.batch,message,true);
+      else {imControls();imNote(message);}
+      return;
+    }
     if (["done", "error", "cancelled"].includes(job.status)) {
       reportCleanup(id,job);
       imState.lastJob = id;

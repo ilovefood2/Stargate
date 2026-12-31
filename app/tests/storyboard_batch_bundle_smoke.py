@@ -1,6 +1,6 @@
 """Actual bundle API, local synthetic passthrough clips, no inference or external service."""
 from pathlib import Path
-import json,os,select,subprocess,sys,tempfile,time,urllib.request,urllib.parse,uuid
+import fcntl,json,os,select,subprocess,sys,tempfile,time,urllib.request,urllib.parse,uuid
 bundle=Path(sys.argv[1]).resolve();script=bundle/"Contents/Resources/studio_server.py"
 with tempfile.TemporaryDirectory(prefix="sg-board-fixture-") as tmp:
     root=Path(tmp)/"project";home=Path(tmp)/"home";root.mkdir();home.mkdir()
@@ -39,5 +39,31 @@ with tempfile.TemporaryDirectory(prefix="sg-board-fixture-") as tmp:
         assert api({"op":"confirm","ticket":ticket})["batch"]["id"]==state["id"]
         assert len(list((root/"outputs/Stargate").glob("*/video.mp4")))==3
         print("PASS · actual bundle: two local frozen excerpts queued once, persisted status, merged output, idempotent confirmation")
+        # Simulate the original queue owner's shared file lock in this
+        # isolated project. The running leaf belongs to another service,
+        # so this actual HTTP API must not claim or report it as failed.
+        runtime=root/"StargateRuntime";record=runtime/"storyboard-batch.json"
+        fake="20261231-000100-aabbccdd"
+        foreign=dict(schema=1,id=uuid.uuid4().hex,status="running",owner_session="fixture-foreign",
+                     cloud={"provider":"hyperstack"},merge=False,relay=False,shots=[
+                         {"title":"Foreign fixture","index":0,"status":"running","job":fake,"progress":0}])
+        with (runtime/".storyboard-batch.lock").open("rb+") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            record.write_text(json.dumps(foreign))
+            before=record.read_bytes()
+            for _ in range(2):
+                observed=api({"op":"status"})["batch"]
+                assert observed["status"]=="running" and observed["owner_local"] is False
+                assert observed["shots"][0]["job_local"] is False and observed["shots"][0]["progress"] is None
+                with urllib.request.urlopen(base+"api/job/"+fake,timeout=10) as response:
+                    unknown=json.loads(response.read())
+                assert unknown["status"]=="unavailable" and unknown["owned"] is False
+                assert record.read_bytes()==before
+            assert len(list((root/"outputs/Stargate").glob("*/video.mp4")))==3
+            foreign["status"]="done";foreign["shots"][0]["status"]="done"
+            record.write_text(json.dumps(foreign))
+            fcntl.flock(lock,fcntl.LOCK_UN)
+        assert api({"op":"status"})["batch"]["status"]=="done"
+        print("PASS · foreign batch remained live without local leaf, no duplicate jobs, terminal history preserved")
     finally:
         if proc.poll() is None:proc.terminate();proc.wait(timeout=10)

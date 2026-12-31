@@ -1188,6 +1188,11 @@ const stargateBoard = (() => {
     header.textContent=(live(item)?tr("当前批次 · 已一次提交 ","Current batch · Submitted together: "):tr("上次批次 · ","Last batch · "))+item.count+
       (live(item)?tr(" 镜 · 后端独立排队，可关闭分镜窗口。"," shots. The backend queue runs with this window closed."):tr(" 镜 · 仅查看记录，不会自动重投。"," shots. Record only; nothing is resubmitted."))+" · "+item.provider;
     $("sbTools").append(header);
+    if(live(item)&&item.owner_local===false){
+      const note=document.createElement("p");
+      note.textContent=tr("此批次由另一工作台窗口执行。任务仍按原队列运行，实时采样请查看原窗口；本窗口仍可查看批量状态。","This batch is running in another Stargate window. The original queue continues; view live sampling in that window. Batch status remains available here.");
+      $("sbTools").append(note);
+    }
     const scroll=$("sbList").scrollTop;
     const focused=document.activeElement?.id;
     $("sbList").replaceChildren();
@@ -1197,7 +1202,11 @@ const stargateBoard = (() => {
       const title=document.createElement("strong"),status=document.createElement("span"),bar=document.createElement("progress");
       title.textContent=(shot.index+1)+". "+shot.title;
       status.textContent=tr(...(labels[shot.status]||[shot.status,shot.status]))+(shot.message?" · "+shot.message:"")+(shot.continuation_info?(" · "+tr("实际末帧","Actual last frame")+(shot.continuation_info.frame_index!=null?" #"+shot.continuation_info.frame_index+tr("（从0计）"," (0-based)")+(shot.continuation_info.count_basis==="container"?tr(" · 容器帧数"," · container count"):""):"")+(shot.continuation_info.fps?" · "+shot.continuation_info.fps+" fps":"")):"");
-      bar.max=100;bar.value=shot.progress||0;bar.setAttribute("aria-label",status.textContent);
+      if(shot.status==="running"&&shot.job_local!==true)status.textContent+=" · "+tr("其他工作台 · 实时采样未连接","Other window · live sampling not connected");
+      bar.max=100;
+      if(shot.status==="running"&&shot.job_local!==true)bar.removeAttribute("value");
+      else bar.value=shot.progress||0;
+      bar.setAttribute("aria-label",status.textContent);
       card.append(title,status,bar);
       if(shot.output){const view=document.createElement("button");view.textContent=tr("预览","Preview");view.onclick=()=>preview(shot.output);card.append(view)}
       $("sbList").append(card);
@@ -1229,7 +1238,7 @@ const stargateBoard = (() => {
     board.dataset.count=batch?String(item.shots.filter(s=>s.status!=="done").length):"";
     window.dispatchEvent(new Event("storyboardbatchchange"));
     for(const shot of item.shots){
-      if(shot.job&&["running","preparing"].includes(shot.status)&&!state.activeJobs.includes(shot.job)){
+      if(shot.job&&shot.job_local===true&&["running","preparing"].includes(shot.status)&&!state.activeJobs.includes(shot.job)){
         state.activeJobs.push(shot.job);addGenPlaceholder(shot.job,shot.title);startJobPolling();syncGenerateButton();
       }
     }
@@ -1237,12 +1246,15 @@ const stargateBoard = (() => {
     clearTimeout(batchTimer);
     if(batch){batchTimer=setTimeout(recoverBatch,1800)}
     else if(old||boardRows?.id===item.id){
+      const own=old?.owner_local===true||boardRows?.id===item.id;
       if(boardRows?.id===item.id){
         for(const shot of item.shots)if(shot.status==="done"&&boardRows.chosen.includes(rows[shot.index]))rows[shot.index].checked=false;
         boardRows=null;
       }
       const outcome=tr("完成 ","Completed ")+item.shots.filter(s=>s.status==="done").length+" / "+item.count;
-      if(item.output)preview(item.output);
+      // A foreign batch may finish while this user is editing another
+      // movie. Refresh the gallery without forcing a historical preview.
+      if(item.output&&own)preview(item.output);
       loadHistory();toast(outcome,item.status==="error"?"error":"success");
     }
   }

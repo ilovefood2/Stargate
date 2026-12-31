@@ -22,12 +22,12 @@ const cloudState={installed:{hyperstack:true,deepinfra_ssh:true,deepinfra:true,c
   hyperstack:{key:true,rates:{},node:{id:"fixture-node",target:{address:"ubuntu@fixture.invalid",port:22,fingerprint:"SHA256:fixture"},
     python:"3.12.1",venv:true,disk:100*1024**3,cards:[{gpu:"A100",index:0,total:81920,free:81000}]}},
   ssh:{key:true,rates:{},node:null},tela_gpus:{},gpus:{colab:["A100"],hyperstack:["A100"]},colab_high_ram:["A100"]};
-let modelReady=true,unfinished=sheet;
+let modelReady=true,unfinished={...sheet,reason:"Old unrelated fixture failure"},items=[{...sheet,name:"20261231-001111-aabbccdd.png"}];
 w.fetch=async(url,r)=>{
   const route=new URL(url).pathname.replace("/mock",""),body=JSON.parse(r?.body||"{}");calls.push({route,body});
   let response={};
   if(route==="/api/cloud")response=cloudState;
-  else if(route==="/api/images")response={model:{bytes:modelReady?1:0,label:"Qwen",path:"mock-Qwen"},h3:{bytes:1,label:"H3",path:"mock-H3"},ideogram:{bytes:1,label:"Ideogram"},items:[],unfinished};
+  else if(route==="/api/images")response={model:{bytes:modelReady?1:0,label:"Qwen",path:"mock-Qwen"},h3:{bytes:1,label:"H3",path:"mock-H3"},ideogram:{bytes:1,label:"Ideogram"},items,unfinished};
   else if(route==="/api/generate")response={job_id:"local-job"};
   else if(route==="/api/cloud/prepare"){assert.equal(body.params.mode,"image");response={ticket:"cloud-ticket",cloud:body.cloud,workbench:true,photos:[],model:"Synthetic image",width:body.params.width,height:body.params.height,seed:body.params.seed,prompt:body.params.prompt,weights:{base:"fixture"},sheet_views:body.params.character_sheet?4:null}}
   else if(route==="/api/cloud/confirm")response={job_id:"cloud-job"};
@@ -48,6 +48,14 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   $("computeMinutes").value="47";$("computeRate").value="1.25";
   $("computeApply").click();assert.equal(ex.videoCloud.provider(),"hyperstack");
   await w.showImageStudio();
+  assert.equal(im.selected,null,"fresh image workspace does not select an old result");
+  assert.ok(!$("imOutput").hasAttribute("src"));
+  assert.doesNotMatch($("imStatus").textContent,/Old unrelated fixture failure/);
+  assert.equal(w.imageLogID(),unfinished.job_id,"old log only accessed via explicit log action");
+  $("imStrip").querySelector("button").click();
+  assert.equal(im.selected.name,items[0].name);
+  assert.equal(w.imageLogID(),items[0].name.replace(/\.png$/,""));
+  ex.selectPicture(null);
   $("imRecovery").click();
   assert.equal($("imCompute").value,"local");
   assert.equal($("imCompute").querySelector('[value="hyperstack"]').disabled,false);

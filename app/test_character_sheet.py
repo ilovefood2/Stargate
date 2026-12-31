@@ -72,17 +72,18 @@ class Sheets(unittest.TestCase):
         for size,column in sheet.SIZES.items():
             for view in (1,2,3):
                 raw=self.raw_metrics(view)
-                reason,rect=sheet.body_crop_plan(raw,view,(2*column,size[1]),(column,size[1]))
+                source=sheet.working_width(*size,view)
+                reason,rect=sheet.body_crop_plan(raw,view,(source,size[1]),(column,size[1]))
                 self.assertEqual(reason,"",(size,view,raw))
                 w,h,x,y=rect
                 self.assertEqual(w*size[1],h*column)
                 self.assertGreaterEqual(x,0)
                 self.assertGreaterEqual(y,0)
-                self.assertLessEqual(x+w,column*2)
+                self.assertLessEqual(x+w,source)
                 self.assertLessEqual(y+h,size[1])
-                self.assertGreater(raw["mask"]["bodyLeft"]*2*column-x,0)
+                self.assertGreater(raw["mask"]["bodyLeft"]*source-x,0)
                 self.assertGreater(raw["mask"]["bodyTop"]*size[1]-y,0)
-                self.assertGreater(x+w-raw["mask"]["bodyRight"]*2*column,0)
+                self.assertGreater(x+w-raw["mask"]["bodyRight"]*source,0)
                 self.assertGreater(y+h-raw["mask"]["bodyBottom"]*size[1],0)
         for field,value in (("top",0),("bottom",1),("footLeft",0),("footRight",1),
                             ("bodyLeft",0),("bodyRight",1),("bodyTop",0),("bodyBottom",1)):
@@ -170,12 +171,71 @@ class Sheets(unittest.TestCase):
         self.assertIn("新服装",left["prompt"])
         self.assertNotIn("sheet_reference_roles",front)
         reason="画面有多个人物"
-        self.assertEqual(sheet.panel(spec,1,["portrait"],1,previous_reason=reason)["sources"],["front"])
+        self.assertEqual(sheet.panel(spec,1,["portrait"],1,previous_reason=reason)["sources"],["portrait"])
         self.assertEqual(sheet.panel(spec,2,["portrait","new-front"],1,previous_reason=reason)["sources"],["new-front"])
         wardrobe=dict(spec,sources=["face","front","coat"],sheet_reference_roles=["identity","front","wardrobe"])
         self.assertIn("coat",sheet.panel(wardrobe,1,["portrait"],1,previous_reason=reason)["sources"])
         for invalid in (["identity"],["identity","front","front","back"],["identity","front","left","unknown"],"front"):
             with self.assertRaises(ValueError):sheet.reference_roles(invalid,4)
+
+    def test_layout_prompt_conflict_removed_without_mutating_appearance(self):
+        original=("Keep exact same three-view character turnaround sheet layout: front view, left side view, and back view, gray background. "
+                  "A single adult with silver hair and broad wings. Blue coat with gold buttons and silver boots. "
+                  "Keep the same outfit across front, side, and back views.")
+        clean=sheet.single_view_description(original)
+        self.assertNotRegex(clean,r"(?i)turnaround|front view|side view|back view|three-view|layout")
+        for appearance in ("silver hair","broad wings","Blue coat","gold buttons","silver boots","gray background"):
+            self.assertIn(appearance,clean)
+        mixed=sheet.single_view_description("Create a three-view character turnaround sheet of an adult with emerald eyes. Front and back pockets.")
+        self.assertIn("adult with emerald eyes",mixed);self.assertIn("Front and back pockets",mixed)
+        self.assertNotIn("turnaround",mixed)
+        mixed=sheet.single_view_description("人物设定图：正面、左侧、背面三视图；银发蓝色外套；背面绣有一棵树。")
+        for detail in ("银发","蓝色外套","背面绣有一棵树"):self.assertIn(detail,mixed)
+        self.assertNotRegex(mixed,"设定图|三视图")
+        normal="A silver coat; front and back pockets. Preserve the 3.5 cm button."
+        self.assertEqual(sheet.single_view_description(normal),normal)
+        spec=dict(self.base(),prompt=original,sources=["front","left","back"],
+                  sheet_reference_roles=["front","left","back"],image_engine="edit")
+        head=sheet.panel(spec,0,[]);first=sheet.panel(spec,1,["portrait"])
+        second=sheet.panel(spec,1,["portrait"],1,previous_reason="画面有多个人物")
+        third=sheet.panel(spec,1,["portrait"],2,previous_reason="画面有多个人物",duplicate_retry=True)
+        self.assertEqual([x["sources"] for x in (head,first,second,third)],[["front"],["front"],["portrait"],["front"]])
+        self.assertNotEqual(first["prompt"],third["prompt"])
+        for p in (first,second,third,sheet.panel(spec,2,["portrait","body"]),sheet.panel(spec,3,["portrait","body","side"])):
+            self.assertNotIn("turnaround sheet",p["prompt"])
+            self.assertIn("Blue coat",p["prompt"])
+        self.assertEqual(spec["prompt"],original)
+        legacy=dict(self.base(),sources=["original"],image_engine="edit")
+        self.assertEqual(sheet.panel(legacy,1,["portrait"])["sources"],["original"])
+        self.assertEqual(sheet.panel(legacy,1,["portrait"],1,previous_reason="画面有多个人物")["sources"],["portrait"])
+        dedicated=dict(spec,sources=["face","front","coat"],sheet_reference_roles=["identity","front","wardrobe"])
+        self.assertEqual(sheet.panel(dedicated,1,["portrait"],1,previous_reason="画面有多个人物")["sources"],["portrait","coat"])
+
+    def test_wide_layout_accepts_complete_wide_person_without_lowering_pose_gate(self):
+        raw=self.raw_metrics(1)
+        # Same physical silhouette: fits wide column but exceeds legacy
+        # narrow one; both raw/final clipping checks remain unchanged.
+        raw["mask"].update(bodyLeft=.20,bodyRight=.80)
+        self.assertIn("无法安全",sheet.body_crop_plan(raw,1,(768,864),(256,864))[0])
+        self.assertEqual(sheet.body_crop_plan(raw,1,(768,864),(512,864))[0],"")
+        wide=self.metrics(1)
+        for p in wide["poses"][0].values():p[0]=.5+(p[0]-.5)/2
+        self.assertEqual(sheet.reject(wide,1,orientation_scale=2.),"")
+        self.assertTrue(sheet.reject(wide,2,orientation_scale=2.))
+        wide["mask"]["bodyRight"]=1
+        self.assertIn("贴边",sheet.reject(wide,1,orientation_scale=2.))
+        base=dict(self.base(),width=2048,height=864)
+        calls=[]
+        def render(piece,work):
+            calls.append((piece["width"],piece["height"]))
+            g.ff("-f","lavfi","-i",f"color=gray:s={piece['width']}x{piece['height']}","-frames:v","1",work/"image.png")
+        def inspect(path):
+            v=int(path.parent.name[0])
+            return self.raw_metrics(v) if path.name=="image.png" and v else self.metrics(v) if not v else self.raw_metrics(v)
+        with tempfile.TemporaryDirectory() as tmp,patch.object(sheet,"inspect",inspect):
+            root=Path(tmp);sheet.render(base,root,render)
+            self.assertEqual(calls,[(640,864),(768,864),(768,864),(768,864)])
+            self.assertEqual((g.probe(root/"image.png")[0]["width"],g.probe(root/"image.png")[0]["height"]),(2048,864))
 
     def test_multi_subject_references_rejected_before_admission(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -278,11 +338,11 @@ class Sheets(unittest.TestCase):
         for size,column in sheet.SIZES.items():
             s=dict(base,width=size[0],height=size[1],sources=["face.png","outfit.png"],image_engine="edit")
             self.assertEqual(sheet.panel(s,0,[])["sources"],["face.png"])
-            self.assertEqual(sheet.panel(s,1,["p"])["sources"],["p",*s["sources"]])
+            self.assertEqual(sheet.panel(s,1,["p"])["sources"],["p","outfit.png"])
             h3=dict(s,backend="h3_image",images=s["sources"])
             back=sheet.panel(h3,3,["p","f","s"])
             self.assertEqual(back["images"],["f"])
-            self.assertEqual(back["width"],2*column)
+            self.assertEqual(back["width"],sheet.working_width(*size,3))
         with tempfile.TemporaryDirectory() as tmp,patch.object(g,"check_stop",side_effect=ValueError("stop")):
             with self.assertRaises(ValueError):sheet.render(base,Path(tmp),None)
             self.assertEqual(list(Path(tmp).iterdir()),[])

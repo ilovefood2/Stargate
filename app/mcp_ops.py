@@ -11,7 +11,7 @@ IDS={"type":"array","items":STRING,"minItems":1,"maxItems":100}
 MODE={"enum":["t2v","i2v","flf2v","ref2v","viggle","image"]}
 HISTORY={"id":STRING}
 SLOT={"slot":{"enum":["images","videos","audios","first","last","source","portraits"]}}
-FORM={"character_sheet":BOOL,"sheet_size":{"enum":["1152x864","1440x1088","1728x1280"]},
+FORM={"character_sheet":BOOL,"sheet_size":{"enum":["1152x864","1440x1088","1728x1280","2048x864"]},
       "prompt":{"type":"string","maxLength":100000},"width":INT,"height":INT,"seed":INT,
       "seconds":{"type":"number"},"steps":INT,"model":STRING,"sampler_name":STRING,
       "lora_name":{"type":"string"},"lora_strength":{"type":"number"},

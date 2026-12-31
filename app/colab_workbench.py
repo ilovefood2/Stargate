@@ -274,7 +274,8 @@ def review(s):
         if s.get("sheet_reference_roles"):
             roles={"identity":"脸部身份 / Identity","front":"正面 / Front","left":"左侧 / Left","back":"背面 / Back","wardrobe":"服装 / Wardrobe"}
             uploads.append("参考角色 / Reference roles · "+", ".join(f"{i+1}: {roles[r]}" for i,r in enumerate(s["sheet_reference_roles"])))
-        notes.append("全身图使用两倍分栏宽度的竖幅工作画布，保留原始人体轮廓并安全裁切，原图和裁切图分别检查。像素增加可能延长单次生成；不填补已裁掉的人体。 / Full-body views render at twice the column width, then use an aspect-preserving crop. Raw and cropped pixels are checked. More pixels may increase time; no missing anatomy is padded.")
+        notes.append("全身图使用更宽的竖幅工作画布，保留原始人体轮廓并安全裁切，原图和裁切图分别检查。像素增加可能延长单次生成；不填补已裁掉的人体。 / Full-body views render on a wider portrait canvas, then use an aspect-preserving crop. Raw and cropped pixels are checked. More pixels may increase time; no missing anatomy is padded.")
+        notes.append("只保留人物与服装描述中的单视角信息；已识别多视图排版指令移除，原提示词保留。 / Recognized multi-view layout directions are removed from individual render prompts; original text stays intact.")
         notes.append("每栏最多重试 2 次，最多 12 次生成；若多参考造成重复人物，可在已确认的重试次数内改用单个指定参考。Mac 逐栏检查并合成，失败或超时停止，不发布不完整设定图。 / Up to 2 quality retries per view, 12 renders total. A duplicate-person retry may use one designated reference. The Mac checks and assembles the views; stop on failure or timeout, no incomplete sheet.")
         notes.append(f"总时限 {s['cloud']['minutes']} 分钟，涵盖上传、下载、检查及重试；超时不发起后续生成，清理可能额外用时；同一已租用节点，不申请新 GPU，整机租费仍按租期计算。 / {s['cloud']['minutes']} min budget for transfer, checks and retries; cleanup may take extra time. Same rented node; no new GPU allocation; node rental continues independently.")
     labels=s["weight_names"]

@@ -44,6 +44,9 @@ post=r"""
   $("toast").style.display="none";
   if(SHOW_SHEET){
     await showImageStudio();
+    // The fixture explicitly opens its synthetic gallery item; user startup
+    // should not silently select historical output.
+    $("imStrip").querySelector("button")?.click();
     $("imSheet").click();
     $("imPrompt").value="界面演示（不是模型生成的图片）";
     $("imPrompt").dispatchEvent(new Event("input",{bubbles:true}));
