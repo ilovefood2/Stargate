@@ -991,17 +991,17 @@ function videoDraft(forBoard=false) {
   requireMediaReady();
   if(state.catalogLoading)throw Error("正在同步模型，请稍候");
   if(window.magiStudio?.active?.()){
-    if(forBoard)throw Error("分镜功能需要 H3 模型");
+    if(forBoard)throw Error(document.documentElement.lang==="en"?"MAGI-2 is single-shot only. Choose a supported H3 model to queue a storyboard.":"MAGI-2 仅支持单镜生成；请选择支持分镜的 H3 模型后排队。");
     return window.magiStudio.draft();
   }
   if(window.precisionStudio?.active() && !window.precisionStudio.available())
     throw Error("BF16 高清需要 Hyperstack 标准 CUDA，请复核计算资源");
   currentModeModel();
   if(window.videoModelStudio?.active?.()){
-    if(forBoard)throw Error("当前分镜使用 H3 模型");
+    if(forBoard)throw Error(document.documentElement.lang==="en"?"This model is single-shot only. Choose a supported H3 model to queue a storyboard.":"该模型仅支持单镜生成；请选择支持分镜的 H3 模型后排队。");
     return window.videoModelStudio.draft();
   }
-  if(state.currentModel?.sulphur&&forBoard)throw Error("Sulphur-3 分镜需单独确认许可，请先选择普通 H3");
+  if(state.currentModel?.sulphur&&forBoard)throw Error(document.documentElement.lang==="en"?"Sulphur-3 requires per-shot licence confirmation. Choose a standard H3 model for a storyboard.":"Sulphur-3 分镜需单独确认许可，请先选择普通 H3");
   const a = 32 * Math.round((parseInt($("width").value) || 1344) / 32),
     s = 32 * Math.round((parseInt($("height").value) || 768) / 32),
     n =

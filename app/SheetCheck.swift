@@ -15,6 +15,9 @@ func silhouette(_ mask: CVPixelBuffer) throws -> [String: Any] {
     let w = CVPixelBufferGetWidth(mask), h = CVPixelBufferGetHeight(mask)
     let stride = CVPixelBufferGetBytesPerRow(mask)
     var top = h, bottom = -1, footLeft = w, footRight = -1
+    // All foreground pixels, including small extremities ignored by the
+    // row-density test. A crop must never conceal an original edge contact.
+    var bodyLeft = w, bodyRight = -1, bodyTop = h, bodyBottom = -1
     var soles = [Double](repeating:0, count:32)
     for y in 0..<h {
         let bytes = base.advanced(by:y*stride).assumingMemoryBound(to:UInt8.self)
@@ -23,6 +26,10 @@ func silhouette(_ mask: CVPixelBuffer) throws -> [String: Any] {
             left = min(left,x)
             right = x
             count += 1
+        }
+        if count > 0 {
+            bodyLeft = min(bodyLeft,left); bodyRight = max(bodyRight,right)
+            bodyTop = min(bodyTop,y); bodyBottom = y
         }
         guard count >= max(2,w/80) else { continue }
         top = min(top,y)
@@ -37,6 +44,8 @@ func silhouette(_ mask: CVPixelBuffer) throws -> [String: Any] {
     }
     return ["top": Double(top)/Double(h), "bottom": Double(bottom+1)/Double(h),
             "footLeft": Double(footLeft)/Double(w), "footRight": Double(footRight+1)/Double(w),
+            "bodyLeft": Double(bodyLeft)/Double(w), "bodyRight": Double(bodyRight+1)/Double(w),
+            "bodyTop": Double(bodyTop)/Double(h), "bodyBottom": Double(bodyBottom+1)/Double(h),
             "soles": soles]
 }
 

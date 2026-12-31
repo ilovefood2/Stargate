@@ -33,7 +33,7 @@
 
 /* Keep the H3 controls mounted so a visit to MAGI never changes their inputs. */
 body.magi-active :is(#secParams,#activeModelPath,#modelMeta,#advBody,#btnAdvToggle,#remixPreset,
- #h3Precision,#checkupBanner,#macExport,#rmBox,#woFaceRow,#woRefHelp,#sgBoardOpen,#refVideos + div,
+ #h3Precision,#checkupBanner,#macExport,#rmBox,#woFaceRow,#woRefHelp,#refVideos + div,
  .ref-group-sub,.ref-audio-slot:not(.has-audio)){display:none!important}
 body.magi-active #refImages + div:not(:has(input:checked)){display:none!important}
 #mgInline[hidden],#miSummary[hidden],#miStatus[hidden],#miTools[hidden]{display:none!important}

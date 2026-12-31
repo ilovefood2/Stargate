@@ -8,7 +8,7 @@
 
 <p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.39.2">v2.39.2 · Build 66</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.39.3">v2.39.3 · Build 68</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 
 <p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
 
@@ -20,7 +20,7 @@
 
 | Direct video | Design images and characters |
 | --- | --- |
-| Guide MiniMax H3 with text, first and last frames, reference images or video. Continue a take, refine a shot or replace a character. | Generate and edit images with supported local models such as Qwen-Image 2.1 and H3 Image. Build a linked four-view character sheet on this Mac or a verified Hyperstack CUDA node with stock Qwen-Image 2.1. |
+| Guide MiniMax H3 with text, first and last frames, reference images or video. Continue a take, refine a shot or replace a character. | Generate and edit images with supported local models such as Qwen-Image 2.1 and H3 Image. Build a linked four-view character sheet on this Mac or a verified Hyperstack CUDA node with stock Qwen-Image 2.1. Full-body views are framed on a wider working canvas and checked before and after cropping. |
 | **Build a short film** | **Keep control of the workflow** |
 | Plan shots and presets, bulk-fill selected shots, confirm the frozen batch once on fixed SSH compute, continue from the actual previous frame and join/export clips. | Configure model paths, watch the queue, track actual sampling progress and inspect memory, disk and task logs. |
 
@@ -47,7 +47,7 @@ The app is ad hoc signed and **not notarized**. The download does not contain mo
 
 This earlier demonstration was rendered on a Mac with H3 FL2VA, pi-H3 1.5, four Euler steps and seed 42. The two 3-second clips use a 1344 × 768 canvas and a 1080p export at 24 fps. It remains hosted with the v2.38 release; it is not a new release speed or quality benchmark.
 
-1. **Render both shots.** In **Text to Video**, open **Shots & presets → Import shots**. Import the storyboard, select both shots, enable **Auto-join** and click **Queue shots**.
+1. **Render both shots.** In **Text to Video**, open **Shots & presets → Import shots**. Import the storyboard, select both shots, enable **Auto-join** and click **Queue shots**. Import is always visible in the storyboard header. Reopening after a completed or failed batch starts in the editor; select **View last batch** to review the record. Import is disabled with an explanation while a batch runs. Batch generation uses supported H3 workflows; other expert models can still import/edit a shot list but require their own single-shot submission.
 2. **Change the ending.** Edit just the second prompt. Try *A silver fish breaks the surface beside the leaf and disappears.* Select only that shot to render a new take.
 3. **Continue the journey.** Open the train clip in **Gallery** and click **Continue from Last Frame**. Try *The camera holds as the last carriage leaves the bridge. Steam drifts across the empty tracks.*
 

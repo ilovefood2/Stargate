@@ -14,7 +14,16 @@
 #sgBoard header { border-bottom:1px solid var(--border) }
 #sgBoard h2 { font-size:17px; font-weight:650 }
 #sgBoard footer { border-top:1px solid var(--border); min-height:66px }
+#sbImportTools { display:flex; align-items:center; gap:8px; min-width:0; flex-wrap:wrap; margin-left:auto }
+#sbImportHint { color:var(--muted); font-size:11px; overflow-wrap:anywhere }
 #sbClose { margin-left:auto }
+@media(max-width:680px) {
+ #sgBoard header { padding:10px 12px; gap:9px }
+ #sgBoard header nav { order:3; flex-basis:100%; gap:6px }
+ #sbImportTools { order:4; flex-basis:100%; margin-left:0 }
+ #sbClose { order:2 }
+ #sgBoard #sbTools { padding:9px 12px }
+}
 #sgBoard :is(button,input:not([type=checkbox]),textarea,select) {
  min-width:0; font:inherit; font-size:12px; background:var(--bg-2);
  color:var(--text); padding:7px 10px; border:1px solid var(--border-light); border-radius:8px

@@ -93,6 +93,12 @@ class CloudSheet(unittest.TestCase):
                 self.assertNotIn(str(self.root),str(job))
                 self.assertTrue(all(name in z.namelist() for name in part["images"]))
                 self.assertTrue(all(name.startswith("input") for name in part["images"]))
+                self.assertEqual((part["width"],part["height"]),(512,864))
+                # The next rotation receives the accepted wider working
+                # portrait, not the narrow assembled sheet column.
+                if tmp.parent.name.startswith(("2-","3-")):
+                    import struct
+                    self.assertEqual(struct.unpack(">II",z.read(part["images"][0])[16:24]),(512,864))
             opts=json.loads((tmp/"options.json").read_text())
             self.assertEqual(opts["provider"],"hyperstack")
             self.assertEqual(opts["node_id"],"fixture")
@@ -109,7 +115,8 @@ class CloudSheet(unittest.TestCase):
             if expire_after==len(calls):clock[0]=999999999
         def inspect(path):
             view,attempt=map(int,path.parent.name.split("-"))
-            result=test_character_sheet.Sheets().metrics(view)
+            fixture=test_character_sheet.Sheets()
+            result=fixture.raw_metrics(view) if path.name=="image.png" and view else fixture.metrics(view)
             if view==reject_at and (attempt==0 or reject_always):result["faces"]=[{},{}]
             return result
         clock=[10000000]

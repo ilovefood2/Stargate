@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.3 · Build 68
+- Character-sheet full-body views now render on a wider 2× column-width working canvas, explicitly request generous head, foot and side margins, and adapt the framing prompt to previous quality failures. The native checker first verifies the complete raw silhouette, ankles and orientation; an aspect-preserving crop uses original pixels only and the actual cropped output must pass the existing full-body quality checks. Later rotations use the accepted wider reference. Cropped/missing anatomy is not padded, and incomplete sheets are never published. The final four-column dimensions and existing retry/cost confirmation limits are unchanged; wider inference may take longer. Offline synthetic and packet tests, no live paid GPU inference.
+- Storyboard import is always visible in the editor/status header, including compact windows and completed or failed batches. Reopening a storyboard with a terminal batch defaults to editing; its record is available via View last batch. Importing a new draft never changes a persisted batch; running/reviewing batches visibly lock editing. MAGI-2 and independent video models no longer hide the editor/import; unsupported batch workflows cannot queue until a compatible H3 model is selected.
+- 人物设定图：全身使用双倍分栏工作画布、明确留白及针对失败原因重新取景。原图通过头脚、完整轮廓与方向检查后等比裁切，对实际分栏再次检查；后续旋转沿用已通过的宽幅参考。不会补边掩盖裁切或发布不完整成品。原最终尺寸、重试次数和费用确认不变，单次生成可能更久。本次未进行真实付费推理。
+- 分镜：编辑和批量状态页顶部常驻导入入口；完成/失败后重新打开默认编辑，通过「查看上次批次」看记录；活动批次显示进度和锁定原因。独立模型仍可导入、编辑，未适配批量的模型须选择兼容 H3 才能排队。
+
 ## 2.39.2 · Build 66
 - Release preflight: identify exact LTX 2B v0.9 RAIL-M research-only snapshot; include model-source/license notices; enforce explicit permitted-country and use confirmations for Sulphur-3/HunyuanVideo, and academic/research confirmation for LTX. No weight files shipped.
 - Storyboard bulk settings: fill only selected generation shots, choose duration/seed/continuation separately, keep explicit overrides by default or opt into replacement. Fixed/increment/random/follow seeds and explicit/follow duration remain editable before a batch is reviewed.

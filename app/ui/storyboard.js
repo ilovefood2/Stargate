@@ -456,7 +456,7 @@ const stargateBoard = (() => {
   let timings = {}, draft, rows = [], selected = [], tab, stars = new Set(), presets = [], warning = "", query = "", filter = "", starred = false;
   let folders={}, folder="", checking=false;
   let merge = true, relay = false, vary = false, batch = null, working = false, result = "";
-  let lastBatch=null,dismissedBatch="",batchTimer=0,pollingBatch=false,boardRows=null;
+  let lastBatch=null,viewingBatch=false,batchTimer=0,pollingBatch=false,boardRows=null;
   const live=b=>b&&["queued","running","stopping"].includes(b.status);
   const message = (text,bad=false) => {
     const status = $("sbNote");
@@ -501,13 +501,28 @@ const stargateBoard = (() => {
     cameraStop();
     mediaViews.release(dialog);
     tab = view;
+    // Every normal reopen starts in the editor unless a batch is live.
+    // Terminal status is only shown on explicit history navigation.
+    viewingBatch=view==="shots"&&!!batch;
     dialog.innerHTML = '<header><h2 id="sbTitle">'+tr("分镜工作台","Storyboard studio")+'</h2><nav>'+
       Object.entries(views).map(([k,t])=>'<button data-tab="'+k+'" aria-pressed="'+(k===tab)+'">'+tr(...t)+'</button>').join("")+
-      '</nav>'+button("sbClose","关闭","Close")+'</header><div id="sbTools"></div><div id="sbList"></div>'+
+      '</nav>'+(view==="shots"?'<div id="sbImportTools"><input hidden type="file" id="sbFile" accept=".md,.markdown,.txt">'+
+        button("sbRead","导入分镜…","Import shots…",true)+'<small id="sbImportHint"></small>'+
+        button("sbBatchHistory","查看上次批次","View last batch")+'</div>':"")+
+      button("sbClose","关闭","Close")+'</header><div id="sbTools"></div><div id="sbList"></div>'+
       '<footer><span id="sbNote" role="status"></span><div id="sbActions"></div></footer>';
     $("sbClose").onclick = ()=>dialog.close();
     for (const b of dialog.querySelectorAll("[data-tab]")) b.onclick = ()=>show(b.dataset.tab);
-    if (view === "shots") {if(batch||lastBatch&&lastBatch.id!==dismissedBatch)drawBatch();else edit();}
+    if(view==="shots"){
+      $("sbRead").onclick=()=>$("sbFile").click();
+      $("sbFile").onchange=safe(async e=>{
+        const file=e.target.files[0];e.target.value="";
+        if(file)await readFile(file);
+      });
+      $("sbBatchHistory").onclick=()=>{if(lastBatch&&!batch&&!checking)drawBatch()};
+      syncImport();
+    }
+    if (view === "shots") {if(batch)drawBatch();else edit();}
     if (view === "gallery") browse();
     if (view === "presets") saved();
   }
@@ -526,7 +541,7 @@ const stargateBoard = (() => {
       await loadHistory();
       if (dialog.open && tab==="gallery") {fillFolders();drawGallery();}
     } else if (tab==="presets") drawPresets();
-    else if (!batch&&(!lastBatch||lastBatch.id===dismissedBatch)) updateCount();
+    else if (!batch&&!viewingBatch) updateCount();
   }
   board.onclick = safe(()=>open());
   gallery.onclick = safe(()=>open("gallery"));
@@ -844,14 +859,26 @@ const stargateBoard = (() => {
     player.pause();player.onloadedmetadata=player.ontimeupdate=null;
     player.removeAttribute("src");player.hidden=true;
   }
+  function syncImport(){
+    const read=$("sbRead"),hint=$("sbImportHint");
+    if(!read||!hint)return;
+    const busy=!!batch||checking;
+    read.disabled=busy;
+    read.setAttribute("aria-describedby","sbImportHint");
+    hint.textContent=busy?tr("当前批次已锁定，结束后可导入。","Batch locked. Import after it ends."):tr("MD / TXT","MD / TXT");
+    const history=$("sbBatchHistory");
+    if(history)history.hidden=!lastBatch||busy||viewingBatch;
+  }
   function edit() {
+    if(batch){drawBatch();return;}
+    viewingBatch=false;
+    syncImport();
     let summary; draft=null;
     try {
       const base=draft=videoDraft(true);
       summary=[itemName(base.params),base.model].filter(Boolean).join(" · ");
-    } catch(e) { summary=e.message; }
-    $("sbTools").innerHTML='<input hidden type="file" id="sbFile" accept=".md,.markdown,.txt">'+
-      button("sbRead","导入分镜…","Import shots…") + button("sbCopy","复制 MD","Copy MD")+ button("sbAdd","＋ 新分镜","＋ New")+
+    } catch(e) { summary=tr("可编辑或导入分镜；排队前请选择支持批量的模型。","You can edit or import shots; select a batch-compatible model before queueing.")+" "+e.message; }
+    $("sbTools").innerHTML=button("sbCopy","复制 MD","Copy MD")+ button("sbAdd","＋ 新分镜","＋ New")+
       button("sbCapture","＋ 当前提示词","＋ Current prompt")+button("sbParts","拆提示词","Split prompt")+
       button("sbAll","全选","All")+button("sbInvert","反选","Invert")+button("sbBulk","批量设置","Bulk settings")+
       '<details><summary>'+tr("格式与用法","Format & tips")+'</summary><p>'+
@@ -875,8 +902,11 @@ const stargateBoard = (() => {
     $("sbJoin").onchange=e=>merge=e.target.checked;
     $("sbSubmit").onclick=safe(async()=>{
       if (batch || checking) return;
-      checking=true;
-      try { await run(); } finally {checking=false;}
+      checking=true;syncImport();$("sbSubmit").disabled=true;
+      try { await run(); } finally {
+        checking=false;syncImport();
+        if(tab==="shots"&&$("sbSubmit"))$("sbSubmit").disabled=!draft||!rows.some(r=>r.checked)||!!batch;
+      }
     });
     $("sbCopy").onclick=safe(async()=>{
       const chosen=rows.filter(r=>r.checked);
@@ -891,12 +921,6 @@ const stargateBoard = (() => {
         field.remove();
       }
       message(tr("已复制分镜 MD","Shot list copied"));
-    });
-    $("sbRead").onclick=()=>$("sbFile").click();
-    $("sbFile").onchange=safe(async e=>{
-      const file=e.target.files[0];
-      e.target.value="";
-      if (file) await readFile(file);
     });
     $("sbAdd").onclick=()=>append(shot());
     $("sbParts").onclick=safe(()=>{
@@ -962,16 +986,21 @@ const stargateBoard = (() => {
     if (!/\.(md|markdown|txt)$/i.test(file.name) || file.size>1024*1024)
       fail("请选择不超过 1 MiB 的 MD 或 TXT","Choose a .md or .txt up to 1 MiB");
     const data=parse(await file.text());
-    if (batch || tab!=="shots" || !dialog.open) return;
-    if ((rows.length>1 || rows[0]?.prompt.trim()) && !confirm(tr("替换当前分镜列表？工作台草稿会保留。","Replace the shot list? Your workbench draft will be kept."))) return;
-    rows=data.rows;result="";
+    if (tab!=="shots" || !dialog.open) return;
+    if(batch||checking)fail("当前批次已锁定，结束后可导入。","Batch locked. Import after it ends.");
+    const completed=viewingBatch&&lastBatch;
+    if ((completed||rows.length>1||rows[0]?.prompt.trim()) &&
+        !confirm(tr("导入并替换当前分镜草稿？原工作台、已生成作品和批量任务记录会保留。","Import and replace the current storyboard draft? Workbench, rendered media and batch record stay intact."))) return;
+    rows=data.rows;result="";relay=false;vary=false;
+    // Return to the new draft and preserve the persisted last batch.
+    viewingBatch=false;
     warning=[data.sharedContext?tr("公共说明已加入每个生成分镜，不另作为镜头排队。","Shared context is included in each generated shot, not queued separately."):"",data.warnings.length?tr("将忽略未支持的指令 · ","Unsupported directives ignored · ")+data.warnings.join(", "):""].filter(Boolean).join(" ");
     edit(); $("sbList").scrollTop=0;
   }
   dialog.ondragover=e=>e.preventDefault();
   dialog.ondrop=safe(async e=>{
     e.preventDefault();
-    if (tab==="shots" && !batch && e.dataTransfer.files.length) await readFile(e.dataTransfer.files[0]);
+    if (tab==="shots" && e.dataTransfer.files.length) await readFile(e.dataTransfer.files[0]);
   });
   function updateCount() {
     const picked=rows.filter(r=>r.checked);
@@ -980,8 +1009,8 @@ const stargateBoard = (() => {
     message(tr("已选 ","Selected ")+picked.length+" / "+rows.length+total+
       (eta?tr(" · 按历史估算约 "+eta+" 分钟"," · Est. "+eta+" min based on history"):"")+
       (result?" · "+result:" · "+tr("留空沿用工作台设置","Leave fields blank to inherit current settings")));
-    $("sbSubmit").disabled=!picked.length || !!batch;
-    if($("sbBulk"))$("sbBulk").disabled=!picked.length||!!batch||checking;
+    $("sbSubmit").disabled=!draft||!picked.length||!!batch||checking;
+    if($("sbBulk"))$("sbBulk").disabled=!draft||!picked.length||!!batch||checking;
   }
   function drawRows() {
     const list=$("sbList");
@@ -1094,14 +1123,17 @@ const stargateBoard = (() => {
     const entries=jobs.map((j,i)=>({...j,index:rows.indexOf(chosen[i]),title:chosen[i].title||tr("分镜 ","Shot ")+(rows.indexOf(chosen[i])+1),carry:j.carry||0}));
     message(tr("核对全部分镜、素材及计算资源…","Reviewing all shots, references and compute…"));
     const report=await videoCloud.prepareStoryboard({op:"prepare",request,shots:entries,merge,relay});
-    if(report.batch){applyBatch(report.batch);return;}
+    if(report.batch){viewingBatch=true;applyBatch(report.batch);if(tab==="shots"&&dialog.open)drawBatch();return;}
     if(!await approveBatch(report)){
       await batchPost({op:"discard",ticket:report.ticket});message(tr("已取消，未提交任务","Cancelled. Nothing submitted."));return;
     }
-    boardRows=chosen;
+    // A failed review/transport must not uncheck unrelated later drafts.
+    boardRows={id:request,chosen};
     const {batch:submitted}=await batchPost({op:"confirm",ticket:report.ticket});
     if(!submitted?.id)throw Error(tr("未返回批量编号，请重新打开分镜核对，勿重复提交","No batch ID returned. Reopen storyboard to verify before retrying."));
+    viewingBatch=true;
     applyBatch(submitted);
+    if(tab==="shots"&&dialog.open)drawBatch();
   }
   function approveBatch(plan){
     const review=document.createElement("dialog");review.id="sbBatchReview";review.setAttribute("aria-labelledby","sbBatchReviewTitle");
@@ -1148,10 +1180,13 @@ const stargateBoard = (() => {
   function drawBatch(){
     if(tab!=="shots"||!$("sbList"))return;
     const item=batch||lastBatch;if(!item)return;
+    viewingBatch=true;
+    syncImport();
     $("sbTools").inert=false;$("sbList").inert=false;
     $("sbTools").replaceChildren();
     const header=document.createElement("p");
-    header.textContent=tr("已一次提交 ","Submitted together: ")+item.count+tr(" 镜 · 后端独立排队，可关闭分镜窗口。"," shots. The backend queue runs with this window closed.")+" · "+item.provider;
+    header.textContent=(live(item)?tr("当前批次 · 已一次提交 ","Current batch · Submitted together: "):tr("上次批次 · ","Last batch · "))+item.count+
+      (live(item)?tr(" 镜 · 后端独立排队，可关闭分镜窗口。"," shots. The backend queue runs with this window closed."):tr(" 镜 · 仅查看记录，不会自动重投。"," shots. Record only; nothing is resubmitted."))+" · "+item.provider;
     $("sbTools").append(header);
     const scroll=$("sbList").scrollTop;
     const focused=document.activeElement?.id;
@@ -1175,7 +1210,7 @@ const stargateBoard = (() => {
         await batchPost({op:"stop",id:item.id,mode:"now"});message(tr("取消中…","Cancelling…"))});
     }else{
       $("sbActions").innerHTML=button("sbBatchBack","返回分镜编辑","Back to editing",true);
-      $("sbBatchBack").onclick=()=>{dismissedBatch=item.id;lastBatch=null;edit()};
+      $("sbBatchBack").onclick=()=>edit();
     }
     $("sbList").scrollTop=scroll;
     if(focused&&["sbPause","sbCancelBatch","sbBatchBack"].includes(focused)&&$(focused)&&!$(focused).disabled)$(focused).focus({preventScroll:true});
@@ -1183,7 +1218,12 @@ const stargateBoard = (() => {
   }
   function applyBatch(item){
     const old=batch;
-    if(!item){batch=null;board.dataset.count="";return}
+    if(!item){
+      const hadView=viewingBatch;
+      batch=null;lastBatch=null;viewingBatch=false;board.dataset.count="";clearTimeout(batchTimer);
+      if(hadView&&tab==="shots"&&dialog.open)edit();else syncImport();
+      return;
+    }
     const changed=JSON.stringify(lastBatch)!==JSON.stringify(item);
     batch=live(item)?item:null;lastBatch=item;
     board.dataset.count=batch?String(item.shots.filter(s=>s.status!=="done").length):"";
@@ -1193,13 +1233,17 @@ const stargateBoard = (() => {
         state.activeJobs.push(shot.job);addGenPlaceholder(shot.job,shot.title);startJobPolling();syncGenerateButton();
       }
     }
-    if(changed&&tab==="shots"&&dialog.open&&!(!batch&&item.id===dismissedBatch))drawBatch();
-    if(batch){clearTimeout(batchTimer);batchTimer=setTimeout(recoverBatch,1800)}
-    else if(old){
-      if(boardRows)for(const shot of item.shots)if(shot.status==="done"&&rows[shot.index])rows[shot.index].checked=false;
-      boardRows=null;result=tr("完成 ","Completed ")+item.shots.filter(s=>s.status==="done").length+" / "+item.count;
+    if(changed&&tab==="shots"&&dialog.open&&(batch||viewingBatch))drawBatch();else syncImport();
+    clearTimeout(batchTimer);
+    if(batch){batchTimer=setTimeout(recoverBatch,1800)}
+    else if(old||boardRows?.id===item.id){
+      if(boardRows?.id===item.id){
+        for(const shot of item.shots)if(shot.status==="done"&&boardRows.chosen.includes(rows[shot.index]))rows[shot.index].checked=false;
+        boardRows=null;
+      }
+      const outcome=tr("完成 ","Completed ")+item.shots.filter(s=>s.status==="done").length+" / "+item.count;
       if(item.output)preview(item.output);
-      loadHistory();toast(result,item.status==="error"?"error":"success");
+      loadHistory();toast(outcome,item.status==="error"?"error":"success");
     }
   }
   async function recoverBatch(){
@@ -1214,7 +1258,7 @@ const stargateBoard = (() => {
     if(rows.some(r=>r.prompt.trim()) && !confirm(tr("替换当前分镜列表？","Replace current shots?"))) return false;
     rows=data.rows; result=""; relay=false; vary=false;
     warning=[data.sharedContext?tr("公共说明已加入每个生成分镜，不另作为镜头排队。","Shared context is included in each generated shot, not queued separately."):"",data.warnings.length?tr("未支持的指令 · ","Unsupported · ")+data.warnings.join(", "):""].filter(Boolean).join(" ");
-    dismissedBatch=lastBatch?.id||dismissedBatch;
+    viewingBatch=false;
     await open("shots");
     return true;
   }

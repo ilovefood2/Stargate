@@ -26,7 +26,24 @@ class Sheets(unittest.TestCase):
                   lh=[.5+.11*sign,.44,.7],rh=[.5-.11*sign,.44,.7],
                   la=[.61,.84,.7],ra=[.39,.85,.7])
         return dict(faces=[] if view==3 else [face], poses=[] if view==0 else [pose],split=False,
-                    mask=dict(top=.04,bottom=.95,footLeft=.27,footRight=.72,soles=[.95]*32))
+                    mask=dict(top=.04,bottom=.95,footLeft=.27,footRight=.72,soles=[.95]*32,
+                              bodyTop=.04,bodyBottom=.95,bodyLeft=.14,bodyRight=.86))
+
+    def raw_metrics(self,view):
+        # 2x panel width, people retain the same pixel proportions, with
+        # 12% head and foot room. Raw shoulders/hips are half the width.
+        info=self.metrics(view)
+        if view==0:return info
+        for face in info["faces"]:
+            face["width"]/=2
+        for pose in info["poses"]:
+            for point in pose.values():
+                point[0]=.5+(point[0]-.5)/2
+                point[1]=.12+(point[1]-.04)*.76/.91
+        info["mask"].update(top=.12,bottom=.88,footLeft=.38,footRight=.64,
+                            bodyTop=.12,bodyBottom=.88,bodyLeft=.32,bodyRight=.68,
+                            soles=[.88]*32)
+        return info
 
     def test_geometry(self):
         for i in range(4):
@@ -51,6 +68,76 @@ class Sheets(unittest.TestCase):
             clipped["mask"]["soles"][:16]=[.85]*16
             self.assertTrue(sheet.reject(clipped,i))
 
+    def test_raw_full_body_crop_complete_and_exact_aspect(self):
+        for size,column in sheet.SIZES.items():
+            for view in (1,2,3):
+                raw=self.raw_metrics(view)
+                reason,rect=sheet.body_crop_plan(raw,view,(2*column,size[1]),(column,size[1]))
+                self.assertEqual(reason,"",(size,view,raw))
+                w,h,x,y=rect
+                self.assertEqual(w*size[1],h*column)
+                self.assertGreaterEqual(x,0)
+                self.assertGreaterEqual(y,0)
+                self.assertLessEqual(x+w,column*2)
+                self.assertLessEqual(y+h,size[1])
+                self.assertGreater(raw["mask"]["bodyLeft"]*2*column-x,0)
+                self.assertGreater(raw["mask"]["bodyTop"]*size[1]-y,0)
+                self.assertGreater(x+w-raw["mask"]["bodyRight"]*2*column,0)
+                self.assertGreater(y+h-raw["mask"]["bodyBottom"]*size[1],0)
+        for field,value in (("top",0),("bottom",1),("footLeft",0),("footRight",1),
+                            ("bodyLeft",0),("bodyRight",1),("bodyTop",0),("bodyBottom",1)):
+            raw=self.raw_metrics(1);raw["mask"][field]=value
+            reason,rect=sheet.body_crop_plan(raw,1,(512,864),(256,864))
+            self.assertIn("贴边",reason,field)
+            self.assertIsNone(rect)
+        raw=self.raw_metrics(1);raw["mask"]["bodyLeft"]=.11;raw["mask"]["bodyRight"]=.89
+        self.assertIn("无法安全",sheet.body_crop_plan(raw,1,(512,864),(256,864))[0])
+        raw=self.raw_metrics(1);del raw["mask"]["bodyTop"]
+        self.assertIn("无法确认",sheet.body_crop_plan(raw,1,(512,864),(256,864))[0])
+        raw=self.raw_metrics(1);raw["poses"][0].pop("la")
+        self.assertIn("脚踝",sheet.body_crop_plan(raw,1,(512,864),(256,864))[0])
+        raw=self.raw_metrics(1);raw["mask"]["soles"]=[0]*32
+        self.assertIn("脚部轮廓",sheet.body_crop_plan(raw,1,(512,864),(256,864))[0])
+        raw=self.raw_metrics(1);raw["faces"]=[{},{}]
+        self.assertIn("多个人物",sheet.body_crop_plan(raw,1,(512,864),(256,864))[0])
+        # An intact but less generously framed body is still checked against
+        # original image edges, not automatically padded or cropped through.
+        raw=self.raw_metrics(1)
+        raw["mask"].update(top=.035,bottom=.965,bodyTop=.035,bodyBottom=.965,soles=[.965]*32)
+        for ankle in ("la","ra"):raw["poses"][0][ankle][1]=.88
+        reason,rect=sheet.body_crop_plan(raw,1,(512,864),(256,864))
+        self.assertEqual(reason,"")
+        self.assertEqual(rect[1],864)
+
+    def test_body_crop_preserves_original_extremities_in_real_pixels(self):
+        # Synthetic landmarks at the four limits of the detected person.
+        # Use a real ffmpeg crop and decode PNG rather than approving a
+        # geometry table alone; adding borders or stretching is not allowed.
+        raw=self.raw_metrics(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);src=root/"raw.png";dest=root/"body.png"
+            boxes=",".join(f"drawbox=x={x}:y={y}:w=14:h=14:color={c}:t=fill"
+                           for x,y,c in ((164,425,"red"),(334,425,"blue"),(249,105,"green"),(249,744,"yellow")))
+            g.ff("-f","lavfi","-i","color=gray:s=512x864","-vf",boxes,"-frames:v","1",src)
+            self.assertEqual(sheet.body_crop(src,dest,1152,864,1,raw),"")
+            reason,(cw,ch,x,y)=sheet.body_crop_plan(raw,1,(512,864),(256,864))
+            self.assertEqual(reason,"")
+            self.assertEqual(cw*864,ch*256)
+            pixels=subprocess.check_output(["ffmpeg","-v","error","-i",str(dest),"-pix_fmt","rgb24",
+                                            "-f","rawvideo","-"],env=g.CLEAN)
+            self.assertEqual(len(pixels),256*864*3)
+            for sx,sy,color in ((171,432,"red"),(341,432,"blue"),(256,112,"green"),(256,751,"yellow")):
+                fx,fy=round((sx-x)*256/cw),round((sy-y)*864/ch)
+                self.assertTrue(0<=fx<256 and 0<=fy<864)
+                r,gc,b=pixels[(fy*256+fx)*3:(fy*256+fx)*3+3]
+                self.assertTrue({"red":r>200 and gc<50 and b<50,
+                                 "blue":b>200 and r<50 and gc<50,
+                                 "green":gc>95 and r<50 and b<50,
+                                 "yellow":r>200 and gc>200 and b<50}[color], (color,r,gc,b))
+            raw["mask"]["bodyBottom"]=1.
+            self.assertIn("贴边",sheet.body_crop(src,root/"must-not-exist.png",1152,864,1,raw))
+            self.assertFalse((root/"must-not-exist.png").exists())
+
     def test_view_text_and_reproducible_seeds(self):
         spec=dict(self.base(),prompt="黑色长发，珍珠耳环，裙摆及膝，露出修长双腿，脚穿高跟鞋", seed=2**31-1)
         prompts=[sheet.panel(spec,i,["face","body"][:i]) for i in range(4)]
@@ -74,6 +161,12 @@ class Sheets(unittest.TestCase):
         self.assertEqual(left["sources"],["new-front","left"])
         self.assertEqual(back["sources"],["new-front","back"])
         self.assertIn("New blue jacket",front["prompt"])
+        retry=sheet.panel(spec,1,["portrait"],1,previous_reason="头顶或脚部贴边")
+        self.assertIn("Camera farther back",retry["prompt"])
+        self.assertIn("Zoom out",retry["prompt"])
+        self.assertNotEqual(front["prompt"],retry["prompt"])
+        self.assertEqual(front["width"],512)
+        self.assertEqual(front["height"],864)
         self.assertIn("新服装",left["prompt"])
         self.assertNotIn("sheet_reference_roles",front)
         reason="画面有多个人物"
@@ -115,7 +208,8 @@ class Sheets(unittest.TestCase):
             g.ff("-f","lavfi","-i","color="+["red","green","blue","white"][i]+":s="+size,
                  "-frames:v","1",work/"image.png")
         def inspect(path):
-            return self.metrics(int(path.parent.name[0]))
+            view=int(path.parent.name[0])
+            return self.raw_metrics(view) if path.name=="image.png" and view else self.metrics(view)
         with tempfile.TemporaryDirectory() as tmp, patch.object(sheet,"inspect",inspect):
             root=Path(tmp)
             sheet.render(self.base(),root,render)
@@ -138,8 +232,9 @@ class Sheets(unittest.TestCase):
                      "-frames:v","1",work/"image.png")
             def inspect(path):
                 view=int(path.parent.name[0])
-                if view==2 and (always_fail or path.parent.name=="2-0"):return self.metrics(1)
-                return self.metrics(view)
+                if view==2 and (always_fail or path.parent.name=="2-0"):
+                    return self.raw_metrics(1) if path.name=="image.png" else self.metrics(1)
+                return self.raw_metrics(view) if path.name=="image.png" and view else self.metrics(view)
             with tempfile.TemporaryDirectory() as tmp,patch.object(sheet,"inspect",inspect):
                 root=Path(tmp)
                 if always_fail:
@@ -152,6 +247,32 @@ class Sheets(unittest.TestCase):
                     self.assertEqual(calls,["0-0","1-0","2-0","2-1","3-0"])
                     self.assertTrue((root/"image.png").is_file())
 
+    def test_raw_then_final_pixel_check_before_using_body_reference(self):
+        calls=[];checked=[]
+        def render(piece,work):
+            calls.append(work.name)
+            if work.name.startswith(("2-","3-")):
+                self.assertEqual(Path(piece["sources"][0]).parent.name,"1-2")
+                self.assertEqual(Path(piece["sources"][0]).name,"image.png")
+                self.assertEqual(g.probe(piece["sources"][0])[0]["width"],512)
+            g.ff("-f","lavfi","-i",f"color=gray:s={piece['width']}x{piece['height']}",
+                 "-frames:v","1",work/"image.png")
+        def inspect(path):
+            view,attempt=map(int,path.parent.name.split("-"))
+            checked.append((view,attempt,path.name))
+            raw=path.name=="image.png" and view
+            info=self.raw_metrics(view) if raw else self.metrics(view)
+            if view==1 and attempt==0 and raw:info["mask"]["bodyBottom"]=1.
+            if view==1 and attempt==1 and not raw:info["mask"]["bottom"]=1.
+            return info
+        with tempfile.TemporaryDirectory() as tmp,patch.object(sheet,"inspect",inspect):
+            root=Path(tmp);sheet.render(self.base(),root,render)
+            self.assertEqual(calls,["0-0","1-0","1-1","1-2","2-0","3-0"])
+            self.assertNotIn((1,0,"body.png"),checked)
+            self.assertIn((1,1,"body.png"),checked)
+            self.assertIn((1,2,"body.png"),checked)
+            self.assertEqual(list(root.iterdir()),[root/"image.png"])
+
     def test_anchor_and_cancel(self):
         base=self.base()
         for size,column in sheet.SIZES.items():
@@ -161,7 +282,7 @@ class Sheets(unittest.TestCase):
             h3=dict(s,backend="h3_image",images=s["sources"])
             back=sheet.panel(h3,3,["p","f","s"])
             self.assertEqual(back["images"],["f"])
-            self.assertEqual(back["width"],column)
+            self.assertEqual(back["width"],2*column)
         with tempfile.TemporaryDirectory() as tmp,patch.object(g,"check_stop",side_effect=ValueError("stop")):
             with self.assertRaises(ValueError):sheet.render(base,Path(tmp),None)
             self.assertEqual(list(Path(tmp).iterdir()),[])

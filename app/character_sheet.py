@@ -1,6 +1,7 @@
 """Four linked still renders. Only publish a fully assembled sheet."""
 import functools
 import json
+import math
 import re
 import subprocess
 import tempfile
@@ -73,7 +74,7 @@ def portrait_text(text):
     return "，".join(p.strip() for p in parts if p.strip() and not re.search(lower, p, re.I))
 
 
-def panel(spec, index, outputs, attempt=0, *, previous_reason=""):
+def panel(spec, index, outputs, attempt=0, *, previous_reason="", duplicate_retry=False):
     width, height = spec["width"], spec["height"]
     column = SIZES[width, height]
     qwen = spec["backend"] == "mlx"
@@ -83,9 +84,26 @@ def panel(spec, index, outputs, attempt=0, *, previous_reason=""):
     roles=reference_roles(spec.get("sheet_reference_roles"),len(supplied))
     grouped={r:[p for p,v in zip(supplied,roles) if v==r] for r in ROLES}
     identity=(grouped["identity"] or grouped["front"] or supplied)[:1]
-    single_retry=attempt>0 and previous_reason=="画面有多个人物"
+    single_retry=attempt>0 and (duplicate_retry or previous_reason=="画面有多个人物")
     studio = "只生成一张单人写实棚拍照片，中性浅灰无缝背景，柔和均匀的光线，无文字、拼图、并列视角、重复人物或参考图布局。"
-    full = "竖构图，从头顶到两只鞋的鞋底完整入镜，头顶和脚下各留一小段灰色空白，人物居中自然站立，双臂自然垂落。"
+    # The exported sheet column is much narrower than a normal portrait.
+    # Generate on a 2x-width working canvas, then crop the complete person
+    # using detected silhouette geometry. Never ask the model to squeeze
+    # a full person into the final narrow strip.
+    full = ("单人竖幅全身棚拍，镜头后退，人物约占画面高度的 75–80%，"
+            "完整展示发顶、双臂、两只鞋和鞋底；头上和脚下各保留约 10–12% 浅灰留白，"
+            "身体左右也留空；人物居中自然站立，双臂自然垂落。"
+            "Full-length long shot, head and both shoes entirely inside the frame; generous empty studio space on all four sides. ")
+    feedback = ""
+    if index and attempt:
+        if previous_reason in ("头顶或脚部贴边","人体轮廓贴边","人体轮廓过宽，无法安全裁入分栏","裁切后人物过小或脚部不完整"):
+            feedback = ("上次构图未通过检查：必须进一步拉远相机，留足发顶、两只鞋和手臂外侧的空白，"
+                        "不要沿用参考图原来的取景边界。 Camera farther back; no cropped hair, arms, heels or toes. ")
+        elif previous_reason in ("人物过小或脚部不完整","无法确认脚踝位置","脚踝下方没有完整的脚部轮廓"):
+            feedback = "上次脚部检查未通过。鞋与地面清楚分离，双脚完整可辨，保持正常人体比例，不要裁掉脚。 "
+        elif previous_reason=="画面有多个人物":
+            feedback = "只允许一个人、一张照片，不能复制人物或把参考图拼进画面。 "
+
     if index == 0:
         refs = identity
         anchor = "保持参考图中人物的面貌和发型，重新取景。" if refs else ""
@@ -115,7 +133,9 @@ def panel(spec, index, outputs, attempt=0, *, previous_reason=""):
         frame = ("将半身肖像扩展成正面全身照。", "Zoom out to a complete head-to-toe front view. ",
                  "拉远镜头，完整展示人物从发顶到双脚的正面穿搭。")[attempt]
         if explicit and grouped["front"]:
-            frame="按正面参考图生成一张同一人物的正面全身照片，保持完整头脚和自然比例。"
+            # Keep each attempt's explicit re-framing instruction even
+            # for a supplied front view; previously it replaced all 3.
+            frame += "按正面参考图生成一张同一人物的正面全身照片，保持完整头脚和自然比例；不沿用原图的裁切边界。"
         prompt = (frame + role_hint + spec["prompt"] + "。" + studio + full + "脸、肩、胯和双脚正对镜头，双脚稍微分开。")
     else:
         # A single approved, clothed body is the sole rotation reference.
@@ -131,8 +151,8 @@ def panel(spec, index, outputs, attempt=0, *, previous_reason=""):
         hint="第一张已通过的正面照决定同一人物和新服装、鞋及配饰。"
         if view_refs:hint+="第二张只参考同一人物的对应朝向和姿势，不沿用第二张旧服饰或复制第二张中的构图。"
         prompt = (side if index == 2 else back)[attempt] + hint + "保持人物身份、背景和光线。" + studio + full
-    result = dict(spec, width=column if index else 2*column, height=height,
-                  seed=(spec["seed"] + index + 4*attempt) % 2**31, prompt=prompt, **{key:refs})
+    result = dict(spec, width=2*column, height=height,
+                  seed=(spec["seed"] + index + 4*attempt) % 2**31, prompt=feedback+prompt, **{key:refs})
     result.pop("character_sheet", None)
     result.pop("sheet_reference_roles",None)
     if qwen and refs:
@@ -174,28 +194,61 @@ def reject(info, index):
         return ""
     if not info["poses"]:
         return "无法确认全身姿势"
-    pose = info["poses"][0]
+    edges = body_edges(info)
+    if edges:
+        return edges
+    bottom = mask["bottom"]
+    if bottom - mask["top"] < .68 or bottom < .83:
+        return "人物过小或脚部不完整"
+    return body_pose_reject(info,index)
+
+
+def body_edges(info):
+    """Fail closed on raw or final clipping, including arms/hair."""
+    mask=info["mask"]
+    if mask["top"] < .006 or mask["bottom"] > .994 or mask["footLeft"] < .01 or mask["footRight"] > .99:
+        return "头顶或脚部贴边"
+    # These four values come from the native segmentation's complete
+    # foreground extent, not only the lowest fifth containing the shoes.
+    # A missing/invalid geometry report must not permit a destructive crop.
+    box=[mask.get(k) for k in ("bodyLeft","bodyTop","bodyRight","bodyBottom")]
+    if any(not isinstance(v,(float,int)) or not math.isfinite(v) for v in box):
+        return "无法确认完整人体轮廓"
+    left,top,right,bottom=box
+    if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+        return "无法确认完整人体轮廓"
+    if left < .01 or right > .99 or top < .006 or bottom > .994:
+        return "人体轮廓贴边"
+    return ""
+
+
+def body_pose_reject(info,index,*,x_scale=1.,y_scale=1.,y_offset=0.):
+    """Exact existing pose tests, with raw joints projected into the planned crop.
+
+    Raw feet still have to exist in their actual pixels. The second inspection
+    checks the real cropped pixels independently, before the next GPU request.
+    """
+    mask=info["mask"]
+    face=info["faces"][0] if info["faces"] else None
+    yaw=face.get("yaw") if face else None
+    pose=info["poses"][0]
     def point(k):
         p = pose.get(k)
         return p if p and p[2] >= .16 else None
 
-    bottom = mask["bottom"]
-    if mask["top"] < .006 or bottom > .994 or mask["footLeft"] < .01 or mask["footRight"] > .99:
-        return "头顶或脚部贴边"
-    if bottom - mask["top"] < .68 or bottom < .83:
-        return "人物过小或脚部不完整"
     # In a true profile the far ankle can be completely occluded.
     ankles = [point(k) for k in ("la", "ra") if point(k)]
     if len(ankles) < (1 if index == 2 else 2):
         return "无法确认脚踝位置"
     for x, y, _ in ankles:
         band = int(x*32)
-        floor = max(mask["soles"][max(0,band-3):band+4], default=0)
-        if not (.66 < y < .97 and .015 < floor-y < .17):
+        radius=max(1,int(3/x_scale))
+        floor = max(mask["soles"][max(0,band-radius):band+radius+1], default=0)
+        if not (.66 < y*y_scale-y_offset < .97 and .015 < (floor-y)*y_scale < .17):
             return "脚踝下方没有完整的脚部轮廓"
     # Joint order flips between front and back. Profiles compress both spans.
     def span(a, b):
-        return point(a)[0]-point(b)[0] if point(a) and point(b) else None
+        return (point(a)[0]-point(b)[0])*x_scale if point(a) and point(b) else None
     shoulders, hips = span("ls","rs"), span("lh","rh")
     if index == 1:
         if yaw is None or abs(yaw) > .38 or shoulders is None or shoulders < .24 or hips is None or hips < .09:
@@ -211,11 +264,63 @@ def reject(info, index):
         if yaw is not None:
             if yaw > -.95:
                 return "未朝画面左侧"
-        elif not nose or not ears or max(p[0] for p in ears)-nose[0] < .115:
+        elif not nose or not ears or (max(p[0] for p in ears)-nose[0])*x_scale < .115:
             return "无法确认左侧脸"
     else:
         if face or shoulders is None or shoulders > -.24 or hips is None or hips > -.09:
             return "未完全背对镜头"
+    return ""
+
+
+def body_crop_plan(info,index,raw_size,target_size):
+    """Return an aspect-preserving crop wholly inside the original canvas.
+
+    Only original pixels are used; never invent borders, outpaint missing
+    anatomy, stretch a body or compensate for actual clipped raw content.
+    """
+    if len(info["faces"])>1 or len(info["poses"])>1:
+        return "画面有多个人物",None
+    if not info["poses"]:
+        return "无法确认全身姿势",None
+    reason=body_edges(info)
+    if reason:return reason,None
+    rw,rh=raw_size
+    tw,th=target_size
+    mask=info["mask"]
+    left,top,right,bottom=(mask["bodyLeft"]*rw,mask["bodyTop"]*rh,
+                           mask["bodyRight"]*rw,mask["bodyBottom"]*rh)
+    # Aim for a body occupying 86% of the final height and leave room on
+    # each side. The gcd ratio ensures exact, non-distorting scaling.
+    d=math.gcd(tw,th)
+    ux,uy=tw//d,th//d
+    n=math.ceil(max((bottom-top)/(.86*uy),(right-left)/(.92*ux)))
+    max_n=min(rw//ux,rh//uy)
+    n=min(n,max_n)
+    # Avoid artificially enlarging a very distant or ambiguous subject.
+    # At most 1.5x resize, and actual output still needs >=68% body height.
+    n=max(n,math.ceil(d/1.5))
+    if n>max_n:return "人物过小或脚部不完整",None
+    cw,ch=n*ux,n*uy
+    x=max(0,min(rw-cw,round((left+right-cw)/2)))
+    y=max(0,min(rh-ch,round((top+bottom-ch)/2)))
+    # Strictly retain the raw silhouette, including hair and hands, and
+    # verify that the *uncropped* geometry meets the projected framing.
+    if left-x<.01*cw or x+cw-right<.01*cw or top-y<.006*ch or y+ch-bottom<.006*ch:
+        return "人体轮廓过宽，无法安全裁入分栏",None
+    if (mask["bottom"]-mask["top"])*rh/ch<.68 or (mask["bottom"]*rh-y)/ch<.83:
+        return "裁切后人物过小或脚部不完整",None
+    reason=body_pose_reject(info,index,x_scale=rw/cw,y_scale=rh/ch,y_offset=y/ch)
+    if reason:return reason,None
+    return "",(cw,ch,x,y)
+
+
+def body_crop(raw,path,width,height,index,geometry):
+    target=SIZES[width,height]
+    reason,rect=body_crop_plan(geometry,index,(2*target,height),(target,height))
+    if reason:return reason
+    w,h,x,y=rect
+    g.ff("-i",raw,"-vf",f"crop={w}:{h}:{x}:{y}:exact=1,scale={target}:{height}:flags=lanczos,setsar=1",
+         "-frames:v","1",path)
     return ""
 
 
@@ -246,6 +351,7 @@ def render(spec, dest, render_one, *, check=None):
         if check:check()
     with tempfile.TemporaryDirectory(prefix=".sheet-", dir=dest) as d:
         root, outputs = Path(d), []
+        references=[]
         for i, view in enumerate(VIEWS):
             duplicate_failure=False
             for attempt in range(3):
@@ -254,7 +360,7 @@ def render(spec, dest, render_one, *, check=None):
                 work.mkdir()
                 suffix = f" · 重试 {attempt}/2 · {reason}" if attempt else ""
                 g.say(f"STAGE 人物设定图 {i+1}/4 · {view}{suffix}")
-                piece = panel(spec, i, outputs, attempt,previous_reason="画面有多个人物" if duplicate_failure else reason if attempt else "")
+                piece = panel(spec, i, references, attempt,previous_reason=reason if attempt else "",duplicate_retry=duplicate_failure)
                 g.say(f"SHEET {i+1}/4 · seed {piece['seed']}")
                 render_one(piece, work)
                 guard()
@@ -263,15 +369,30 @@ def render(spec, dest, render_one, *, check=None):
                 require((info.get("width"), info.get("height")) == (piece["width"], piece["height"]),
                         "设定图分栏尺寸不符 · "+view)
                 g.say("STAGE 检查人物视角 · "+view)
-                path = raw if i else work/"portrait.png"
-                reason = "" if i else portrait_crop(raw,path,width,height)
+                path = work/("body.png" if i else "portrait.png")
+                if i:
+                    geometry=inspect(raw)
+                    reason=body_crop(raw,path,width,height,i,geometry)
+                    # Safe diagnostic only: no paths, private pixels or prompt.
+                    mask=geometry.get("mask",{})
+                    margins=" ".join(f"{k}={v:.3f}" for k,v in
+                        ((k,mask.get(k)) for k in ("bodyLeft","bodyTop","bodyRight","bodyBottom"))
+                        if isinstance(v,(float,int)))
+                    g.say(f"CHECK 原始全身 {i+1}/4 · {piece['width']}x{piece['height']} · faces={len(geometry['faces'])} poses={len(geometry['poses'])} · {margins}")
+                else:
+                    reason=portrait_crop(raw,path,width,height)
                 if not reason:
                     geometry=inspect(path)
                     reason=reject(geometry,i)
+                    image=g.probe(path)[0]
+                    require((image.get("width"),image.get("height"))==(SIZES[width,height] if i else width-3*SIZES[width,height],height),"设定图裁切尺寸不符")
                     g.say(f"CHECK 人物视角 {i+1}/4 · faces={len(geometry['faces'])} poses={len(geometry['poses'])}")
                 guard()
                 if not reason:
                     outputs.append(path)
+                    # Preserve the accepted working aspect for image-to-image rotation.
+                    # Both raw and final body pixels have independently passed.
+                    references.append(raw if i else path)
                     g.say("SHEET 通过 · "+view)
                     break
                 duplicate_failure=duplicate_failure or reason=="画面有多个人物"

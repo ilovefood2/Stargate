@@ -1,6 +1,6 @@
 #videoFamilyPanel[hidden],#videoLicense[hidden]{display:none!important}
 body.video-family-active #secParams > :not(.section-head):not(#videoFamilyPanel),
-body.video-family-active :is(#btnAdvToggle,#advBody,#remixPreset,#h3Precision,#macExport,.output-setting,#rmBox,#woFaceRow,#sgBoardOpen){display:none!important}
+body.video-family-active :is(#btnAdvToggle,#advBody,#remixPreset,#h3Precision,#macExport,.output-setting,#rmBox,#woFaceRow){display:none!important}
 #videoFamilyPanel .vm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 #videoFamilyPanel .vm-grid label{display:grid;gap:5px;color:var(--muted);font-size:12px}
 #videoFamilyPanel :is(input,select){min-width:0;width:100%}
