@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import secrets
 import tempfile
+import subprocess
+from fractions import Fraction
 import threading
 import time
 from contextlib import ExitStack
@@ -22,6 +24,8 @@ ID=re.compile(r"[a-f0-9]{32}")
 EXTS=work_hold.NAME
 LIMIT=4*1024**2
 FIXED={"hyperstack","deepinfra_ssh"}
+TAILS=(22,39,56)
+AUTO_MODES=("t2v","ref2v","i2v","flf2v")
 
 def path(server):return server.RT/"storyboard-batch.json"
 def lockfile(server):return server.RT/".storyboard-batch.lock"
@@ -98,7 +102,7 @@ def status(server):
 def public(server,r):
     rows=[]
     for shot in r["shots"]:
-        d={k:shot.get(k) for k in ("title","index","status","job","output","message","progress")}
+        d={k:shot.get(k) for k in ("title","index","status","job","output","message","progress","continuation_info")}
         if shot["status"]=="running" and shot.get("job"):
             try:
                 state=server.job_status(shot["job"])
@@ -138,8 +142,15 @@ def normalize_entry(raw,i):
     p=e.get("params")
     require(isinstance(p,dict) and p.get("mode") in ("t2v","i2v","flf2v","ref2v","viggle") and isinstance(e.get("model"),str) and len(e["model"])<=256,
             "分镜只支持原有 H3 工作流")
-    require(type(e.get("pass")) is bool and type(e.get("slice")) is bool and e.get("carry",0) in (None,0,22,39,56),"分镜指令无效")
-    require(not e.get("carry") or i>0 and not e["pass"] and p["mode"] in ("t2v","ref2v"),"衔接需要已选上一镜")
+    carry=e.get("carry",0)
+    require(type(e.get("pass")) is bool and type(e.get("slice")) is bool and
+            (carry is None or type(carry) is int and carry in (0,*TAILS) or type(carry) is str and carry in ("auto","off")),"分镜指令无效")
+    if carry=="auto":
+        require(i>0 and not e["pass"] and p["mode"] in AUTO_MODES,"自动末帧需要已选的上一镜和支持首帧的生成模式")
+        require(not any(x.get("frame")==0 for x in p.get("guides",[])),"自动末帧不能覆盖指定的第 0 帧")
+    elif carry in TAILS:
+        require(i>0 and not e["pass"] and p["mode"] in ("t2v","ref2v"),"固定尾段需要已选上一镜")
+    e["carry"]=carry or 0
     require(not any(p.get(x) for x in ("finish_op","finish_source","auto_face","take_edit","magi_refine_source","license_region_confirmed")),"分镜续写只能由已选上一镜生成")
     if not e["pass"]:
         if p.get("seed",-1)==-1:p["seed"]=secrets.randbelow(2**31)
@@ -170,7 +181,13 @@ def preflight(server,body):
     config_stamp=list(config_stamp) if config_stamp else None
     for i,raw_entry in enumerate(body["shots"]):
         e=normalize_entry(raw_entry,i);p=e["params"]
-        require(not body["relay"] or e["pass"] or p["mode"] in ("ref2v","i2v","flf2v"),"此模式不支持尾帧衔接")
+        require(not entries or e["index"]>entries[-1]["index"],"分镜编号重复或顺序无效，请重新选择镜头")
+        require(not body["relay"] or e["pass"] or p["mode"] in ("ref2v","i2v","flf2v") or e["carry"] in ("auto","off"),"此模式不支持全局尾帧衔接")
+        dep=("auto_frame" if e["carry"]=="auto" else "tail" if e["carry"] in TAILS else
+             "frame" if body["relay"] and i and not e["pass"] and e["carry"]!="off" else "")
+        e["continuation"]=dep
+        e["predecessor_index"]=entries[-1]["index"] if dep else None
+        result_mode="i2v" if dep=="auto_frame" and p["mode"]=="t2v" else p["mode"]
         e["assets"]=asset_stamps(e)
         if e.get("pass"):
             seconds=e["range"]["end"]-e["range"]["start"]
@@ -189,10 +206,10 @@ def preflight(server,body):
             spec=cloud.resolve(b,jobs.media) if cfg else jobs.resolve(b)
             seconds=float(spec["seconds"]) if spec.get("seconds") is not None else p0.get("seconds")
             require(isinstance(seconds,(int,float)) and 0<seconds<=600,"请先指定每镜时长")
-            require(not e.get("carry") or total_seconds>0 and float(entries[-1]["seconds"])*24>e["carry"],"上一镜太短，无法衔接")
-            if body["relay"] and i and not e.get("carry") and p["mode"]=="ref2v":
+            require(dep!="tail" or total_seconds>0 and float(entries[-1]["seconds"])*24>e["carry"],"上一镜太短，无法固定尾段衔接")
+            if dep in ("auto_frame","frame") and p["mode"]=="ref2v":
                 require(len(p.get("refs",{}).get("images",[]))<9,"下一镜需要留出上一镜尾帧位置")
-            expect=dict(backend=spec["backend"],weights=weight_signature(spec),mode=p["mode"],seconds=seconds,windows=spec.get("windows",1))
+            expect=dict(backend=spec["backend"],weights=weight_signature(spec),mode=p["mode"],result_mode=result_mode,seconds=seconds,windows=spec.get("windows",1))
             e["expected"]=expect
             if cfg:
                 require(spec.get("workbench") and spec["cloud"]==cfg,"批量不能改变已核对的节点或执行方式")
@@ -213,8 +230,8 @@ def preflight(server,body):
                          sampler=item.get("sampler",p.get("sampler_name")),windows=item.get("windows",1),
                          download=item.get("download",0),uploads=item.get("uploads",[]),quality=p.get("quality"),
                          source_range=e["range"] if e.get("slice") else None,assets=list(e["assets"]),
-                         continuation=("tail" if e.get("carry") else "frame" if body["relay"] and i and not e["pass"] else ""),
-                         carry=e.get("carry") or 0,pass_through=e["pass"],notes=item.get("notes",[])))
+                         continuation=dep,predecessor_index=e["predecessor_index"],result_mode=result_mode,
+                         carry=e["carry"],pass_through=e["pass"],notes=item.get("notes",[])))
         entries.append(e)
     require(not body["merge"] or total_seconds<=600,"自动合并最长 600 秒")
     require(config_stamp==(list(work_hold.stamp(model_paths.CONFIG)) if work_hold.stamp(model_paths.CONFIG) else None),"模型路径已变化，请重新核对")
@@ -226,13 +243,45 @@ def preflight(server,body):
     review=dict(ticket=ticket,request=record["id"],shots=rows,count=len(rows),cloud=cfg,paid_count=count,
                 timeout_minutes=cfg["minutes"]*count if cfg else 0,estimate=round(estimated,2) if cfg and cfg["rate"]>0 else None,
                 download_gb=round(sum(models_seen.values())/1e9,2),max_download_gb=round(max_download/1e9,2),target=(target["address"]+":"+str(target["port"])) if target else "",
-                continuation=bool(body["relay"] or any(e.get("carry") for e in entries)),merge=body["merge"])
+                continuation=any(bool(e["continuation"]) for e in entries),merge=body["merge"])
     with LOCK:
         require(len(PENDING)<4,"请先完成或取消当前分镜核对")
         PENDING[ticket]=(time.monotonic()+300,record,review)
     return review
 
-def transform(server,entry,previous,relay):
+def last_usable_frame(server,previous):
+    """Decode the final usable frame; do not choose a guessed timestamp or index.
+    The saved frame is the actual decoder result. Frame counts are informational.
+    For a short clip with unknown container frame count, count decoded frames;
+    if it cannot be established, report no index rather than invent one.
+    """
+    require(previous,"上一镜未成功，不能自动承接")
+    with work_hold.editing(server.HISTORY,{"name":previous}):
+        video=jobs.video_file(previous)
+        info,seconds,_=g.probe(video)
+        require(info and seconds>0,"上一镜没有可用视频画面")
+        try:
+            fps=Fraction(info.get("avg_frame_rate") or "0/1")
+            require(fps>0,"上一镜帧率无效")
+        except (ValueError,ZeroDivisionError,TypeError):raise ValueError("无法读取上一镜的实际帧率") from None
+        try:count=int(info.get("nb_frames",0));count=count if count>0 else None
+        except (ValueError,TypeError):count=None
+        basis="container" if count else None
+        if seconds<=30:
+            try:
+                probe=subprocess.run(["ffprobe","-v","error","-threads","2","-select_streams","v:0","-count_frames",
+                    "-show_entries","stream=nb_read_frames","-of","json",str(video)],
+                    env=g.CLEAN,capture_output=True,text=True,timeout=20)
+                if probe.returncode==0:
+                    actual=int(json.loads(probe.stdout)["streams"][0]["nb_read_frames"])
+                    if actual>0:count=actual;basis="decoded"
+            except (OSError,ValueError,KeyError,IndexError,subprocess.TimeoutExpired):pass
+        frame=server.assets.last_frame(video,previous[:-4]+" · 尾帧.png")["path"]
+        require(isinstance(frame,str) and frame.endswith(".png") and Path(jobs.media(frame)).is_file(),"上一镜末帧提取失败")
+    return frame,dict(source=previous,frame_index=count-1 if count else None,frames=count,fps=str(fps),
+                      method="last_decoded_frame",count_basis=basis)
+
+def transform(server,entry,previous,relay,row=None):
     p,mask=static_params(entry)
     def op(payload):
         with work_hold.editing(server.HISTORY,payload):return storyboard.handle(payload,server.assets)
@@ -244,16 +293,21 @@ def transform(server,entry,previous,relay):
         if p.get("soundtrack")==source:p["soundtrack"]=v["video"]
         if v.get("audio"):v["audio"]=op(dict(op="slice",path=v["audio"],**entry["range"]))["path"]
     if mask:p["mask_file"]=op(dict(op="slice",path=p["mask_file"],**mask))["path"]
-    if entry.get("carry"):
-        require(previous,"上一镜未成功，不能衔接")
+    dep=entry.get("continuation","")
+    if dep=="tail":
+        require(previous,"上一镜未成功，不能固定尾段衔接")
         p.update(finish_op="extend",finish_source=previous,overlap=entry["carry"],extend_only=True)
-    elif previous and relay:
-        with work_hold.editing(server.HISTORY,{"name":previous}):
-            frame=server.assets.last_frame(jobs.video_file(previous),previous[:-4]+" · 尾帧.png")["path"]
+    elif dep in ("frame","auto_frame"):
+        require(previous,"上一镜未成功，不能自动承接")
+        frame,detail=last_usable_frame(server,previous)
+        if row is not None:row["continuation_info"]=detail
         if p["mode"]=="ref2v":
+            require(len(p["refs"]["images"])<9,"自动末帧需要一个参考图位置")
             p["refs"]["images"].append(frame)
             p["prompt"]="承接 <Picture "+str(len(p["refs"]["images"]))+"> 画面，以它作为起始构图。"+p["prompt"]
-        else:p["image_path"]=frame
+        else:
+            if dep=="auto_frame" and p["mode"]=="t2v":p["mode"]="i2v"
+            p["image_path"]=frame
     return dict(model=entry["model"],params=p),None
 
 def check_scope(server,rec,entry,body):
@@ -263,13 +317,14 @@ def check_scope(server,rec,entry,body):
     if cfg:body["cloud"]=dict(cfg)
     spec=cloud.resolve(copy.deepcopy(body),jobs.media) if cfg else jobs.resolve(copy.deepcopy(body))
     exp=entry["expected"]
+    require(body["params"]["mode"]==exp.get("result_mode",exp["mode"]),"分镜生成模式超出确认范围")
     require(spec["backend"]==exp["backend"] and weight_signature(spec)==exp["weights"] and spec.get("windows",1)<=exp["windows"],"分镜模型、权重或后端已改变，停止剩余任务")
     if cfg:
         require(spec["cloud"]==cfg and spec.get("workbench"),"云端节点或费用范围改变，停止剩余任务")
     seconds=float(spec["seconds"]) if spec.get("seconds") is not None else entry["seconds"]
     # An approved tail continuation may condition on a bounded overlap,
     # never increase the requested output length beyond frame rounding.
-    require(seconds<=entry["seconds"]+.1+(entry.get("carry") or 0)/24,"分镜时长超出已确认范围")
+    require(seconds<=entry["seconds"]+.1+(entry["carry"]/24 if entry["carry"] in TAILS else 0),"分镜时长超出已确认范围")
     return spec
 
 def stopped(server,rec):
@@ -288,7 +343,11 @@ def run(server,rec,fd):
             if stopped(server,rec):break
             with asset_trash.access(server.RT):
                 check_assets(entry)
-                body,name=transform(server,entry,outputs[-1] if outputs else None,rec["relay"])
+                if entry.get("continuation"):
+                    require(i>0 and rec["shots"][i-1]["status"]=="done" and
+                            rec["shots"][i-1].get("output")==outputs[-1] and
+                            rec["shots"][i-1]["index"]==entry["predecessor_index"],"实际上一镜未成功，停止衔接")
+                body,name=transform(server,entry,outputs[-1] if outputs else None,rec["relay"],row)
                 if stopped(server,rec) and body:break
                 if body:
                     check_scope(server,rec,entry,body)

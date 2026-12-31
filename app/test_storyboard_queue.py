@@ -3,6 +3,8 @@ import copy
 import hashlib
 import json
 import sqlite3
+import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -28,6 +30,8 @@ class QueueTests(unittest.TestCase):
         self.stack=ExitStack();self.addCleanup(self.stack.close)
         for obj,name,replacement in [
             (jobs,"media",lambda name:str(self.files[name])),(jobs,"video_file",self.movie),
+            (q.g,"probe",lambda path:({"width":960,"height":544,"avg_frame_rate":"25/1","nb_frames":"75"},3,False)),
+            (q.subprocess,"run",lambda *a,**kw:SimpleNamespace(returncode=0,stdout='{"streams":[{"nb_read_frames":"75"}]}')),
             (jobs,"resolve",lambda b:self.resolve(b,None)),
             (model_paths,"CONFIG",rt/"model-paths.json"),(ssh_node,"options",lambda x:dict(x)),
             (ssh_node,"lookup",lambda c:{"target":{"address":"127.0.0.1","port":22}}),
@@ -48,7 +52,7 @@ class QueueTests(unittest.TestCase):
         if cfg:
             cfg=dict(cfg)
             if self.change_after and self.jobs:cfg["node_id"]="other-node"
-        return dict(backend="cloud" if cfg else "metal",workbench=bool(cfg),cloud=cfg,
+        return dict(mode=p["mode"],backend="cloud" if cfg else "metal",workbench=bool(cfg),cloud=cfg,
                     weights=self.weights,seconds=p["seconds"],width=p["width"],height=p["height"],windows=1,
                     prompt=p["prompt"],seed=p["seed"],steps=p["steps"])
     def review(self,s):
@@ -158,3 +162,126 @@ class QueueTests(unittest.TestCase):
         req=self.req();req["cloud"]={"provider":"colab","gpu":"auto"}
         with self.assertRaises(ValueError):q.command(self.server,req)
         self.assertEqual(self.jobs,[])
+
+
+    def test_explicit_auto_uses_selected_previous_at_reported_fps(self):
+        req=self.req(relay=False,n=3)
+        req["shots"][0]["index"]=1
+        req["shots"][1]["index"]=4
+        req["shots"][2]["index"]=7
+        req["shots"][1]["carry"]="auto"
+        req["shots"][2]["carry"]="off"
+        review=q.command(self.server,req)
+        self.assertEqual(review["shots"][1]["predecessor_index"],1)
+        self.assertEqual(review["shots"][1]["continuation"],"auto_frame")
+        self.assertEqual(review["shots"][2]["continuation"],"")
+        self.confirm(review)
+        final=self.wait_for(lambda r:r["status"]=="done")
+        self.assertEqual(len(self.jobs),3)
+        self.assertEqual(self.jobs[1]["params"]["refs"]["images"],[self.asset,self.frame])
+        self.assertEqual(self.jobs[2]["params"]["refs"]["images"],[self.asset])
+        info=final["shots"][1]["continuation_info"]
+        self.assertEqual((info["frame_index"],info["fps"],info["frames"]),(74,"25",75))
+        self.assertEqual(info["source"],final["shots"][0]["output"])
+
+    def test_auto_t2v_converts_to_i2v_with_one_review(self):
+        req=self.req(relay=False)
+        for shot in req["shots"]:
+            shot["params"]["mode"]="t2v"
+            shot["params"].pop("refs")
+        req["shots"][1]["carry"]="auto"
+        review=q.command(self.server,req)
+        self.assertEqual(review["shots"][1]["result_mode"],"i2v")
+        self.assertFalse(self.jobs)
+        self.confirm(review)
+        final=self.wait_for(lambda r:r["status"]=="done")
+        self.assertEqual([j["params"]["mode"] for j in self.jobs],["t2v","i2v"])
+        self.assertEqual(self.jobs[1]["params"]["image_path"],self.frame)
+        self.assertEqual(final["shots"][1]["continuation_info"]["frame_index"],74)
+
+    def test_off_overrides_global_relay(self):
+        req=self.req(relay=True)
+        req["shots"][1]["carry"]="off"
+        review=q.command(self.server,req)
+        self.assertFalse(review["continuation"])
+        self.confirm(review)
+        self.wait_for(lambda r:r["status"]=="done")
+        self.assertEqual(self.jobs[1]["params"]["refs"]["images"],[self.asset])
+
+    def test_duplicate_indices_and_first_auto_rejected(self):
+        req=self.req(relay=False)
+        req["shots"][0]["carry"]="auto"
+        with self.assertRaises(ValueError):q.command(self.server,req)
+        req["shots"][0]["carry"]=0
+        req["shots"][1]["index"]=0
+        with self.assertRaises(ValueError):q.command(self.server,req)
+        self.assertFalse(self.jobs)
+
+    def test_failed_previous_prevents_auto_and_no_reference_processing(self):
+        req=self.req(relay=False)
+        req["shots"][1]["carry"]="auto"
+        self.fail_first=True
+        review=q.command(self.server,req)
+        self.confirm(review)
+        final=self.wait_for(lambda r:r["status"]=="error")
+        self.assertEqual(len(self.jobs),1)
+        self.assertEqual(final["shots"][1]["status"],"blocked")
+        self.assertIsNone(final["shots"][1]["continuation_info"])
+
+    def test_cancel_current_prevents_auto_successor(self):
+        req=self.req(relay=False);req["shots"][1]["carry"]="auto"
+        self.running=True
+        review=q.command(self.server,req)
+        self.confirm(review)
+        active=self.wait_for(lambda r:r["shots"][0]["status"]=="running")
+        q.command(self.server,{"op":"stop","id":active["id"],"mode":"now"})
+        final=self.wait_for(lambda r:r["status"]=="error")
+        self.assertTrue(self.cancelled)
+        self.assertEqual(len(self.jobs),1)
+        self.assertEqual(final["shots"][1]["status"],"blocked")
+
+    def test_restart_auto_batch_never_replays(self):
+        req=self.req(relay=False);req["shots"][1]["carry"]="auto"
+        review=q.command(self.server,req)
+        _,record,_=q.PENDING[review["ticket"]]
+        q.save(self.server,record)
+        self.assertEqual(q.status(self.server)["batch"]["status"],"interrupted")
+        self.assertFalse(self.jobs)
+
+    def test_auto_conflicts_with_explicit_frame_zero(self):
+        req=self.req(relay=False)
+        req["shots"][1]["carry"]="auto"
+        req["shots"][1]["params"]["guides"]=[{"frame":0,"path":self.asset}]
+        with self.assertRaises(ValueError):q.command(self.server,req)
+        self.assertFalse(self.jobs)
+
+    def test_random_seed_frozen_before_confirmation(self):
+        req=self.req(relay=False)
+        review=q.command(self.server,req)
+        seeds=[s["seed"] for s in review["shots"]]
+        self.assertTrue(all(0<=s<2**31 for s in seeds))
+        self.confirm(review)
+        self.wait_for(lambda r:r["status"]=="done")
+        self.assertEqual([j["params"]["seed"] for j in self.jobs],seeds)
+
+
+class ActualLastFrameTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"needs ffmpeg and ffprobe")
+    def test_actual_tail_frame_uses_real_25fps_clip(self):
+        import materials
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);hist=root/"history";hist.mkdir()
+            name="20261231-120000-00000000.mp4";folder=hist/name[:-4];folder.mkdir()
+            movie=folder/"video.mp4"
+            subprocess.run(["ffmpeg","-v","error","-nostdin","-f","lavfi","-i","color=red:s=64x64:r=25:d=0.6",
+                            "-f","lavfi","-i","color=blue:s=64x64:r=25:d=0.4","-filter_complex","[0:v][1:v]concat=n=2:v=1:a=0",
+                            "-c:v","libx264","-pix_fmt","yuv420p",str(movie)],check=True)
+            uploads=root/"uploads";uploads.mkdir()
+            server=SimpleNamespace(HISTORY=hist,assets=materials.Library(uploads))
+            with patch.object(jobs,"video_file",return_value=str(movie)),patch.object(jobs,"media",side_effect=lambda x:str(uploads/x)):
+                frame,detail=q.last_usable_frame(server,name)
+            self.assertEqual((detail["frames"],detail["frame_index"],detail["fps"]),(25,24,"25"))
+            self.assertEqual(detail["count_basis"],"decoded")
+            rgb=subprocess.check_output(["ffmpeg","-v","error","-i",str(uploads/frame),"-vf","scale=1:1","-pix_fmt","rgb24","-frames:v","1","-f","rawvideo","-"])
+            r,g,b=rgb[:3]
+            self.assertGreater(b,r+120)

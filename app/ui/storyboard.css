@@ -97,3 +97,19 @@
 .sbBatchRow span{grid-column:1/-1;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .sbBatchRow progress{width:100%;grid-column:1/-1;accent-color:var(--accent)}
 #sgBoardOpen[data-count]:not([data-count=""])::after{content:attr(data-count);margin-left:6px;border-radius:999px;padding:2px 6px;background:var(--accent-glow);color:var(--accent-text);font-size:11px;font-weight:600}
+#sbBulkDialog{margin:auto;padding:0;color:var(--text);background:var(--panel);border:1px solid var(--border-light);border-radius:16px;width:min(600px,93vw);max-height:90vh;overflow:auto}
+#sbBulkDialog::backdrop{background:var(--backdrop);backdrop-filter:blur(5px)}
+#sbBulkDialog header,#sbBulkDialog footer{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--border)}
+#sbBulkDialog h2{font-size:18px;flex:1}
+#sbBulkDialog p{margin:12px 20px;color:var(--muted);font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+#sbBulkDialog section{display:grid;grid-template-columns:minmax(86px,1fr) minmax(170px,2fr) minmax(72px,1fr);gap:9px;align-items:center;margin:12px 20px;padding:11px;border:1px solid var(--border-light);border-radius:10px}
+#sbBulkDialog section p{grid-column:1/-1;margin:4px 0 0;font-size:12px}
+#sbBulkDialog section:last-of-type select{grid-column:2/-1}
+#sbBulkDialog :is(button,input:not([type=checkbox]),select){color:var(--text);background:var(--panel-2);border:1px solid var(--border-light);border-radius:8px;padding:8px 10px;min-width:0;font:inherit}
+#sbBulkDialog :is(button,select):not(:disabled){cursor:pointer}
+#sbBulkDialog :is(button,input,select):disabled{opacity:.45}
+#sbBulkDialog .sbBulkReplace{display:flex;align-items:center;gap:8px;margin:16px 20px;font-size:13px}
+#sbBulkDialog .sbBulkReplace input{accent-color:var(--accent)}
+#sbBulkDialog footer{justify-content:flex-end;border-bottom:0;border-top:1px solid var(--border);position:sticky;bottom:0;background:var(--panel)}
+#sbBulkDialog button.sbPrimary{background:var(--accent);color:white}
+@media(max-width:480px){#sbBulkDialog section{grid-template-columns:1fr 1fr}#sbBulkDialog section label{grid-column:1/-1}#sbBulkDialog section:last-of-type select{grid-column:1/-1}}

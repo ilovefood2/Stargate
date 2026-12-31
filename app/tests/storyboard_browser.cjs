@@ -69,6 +69,44 @@ const path=require("node:path");
   assert.equal($("#sbList textarea").value,"Hold.");
   $("#sbCapture").click();
   const area=$("#sbList article:last-child textarea");area.value="Move right.";area.dispatchEvent(new w.Event("input"));
+  const change=(q,value)=>{$(q).value=value;$(q).dispatchEvent(new w.Event("change"))};
+  const beforeBulk=w.calls.length;
+  $("#sbBulk").click();await tick();
+  assert.ok($("#sbBulkDialog").open);
+  assert.equal($("#sbBulkApply").disabled,true,"each field is opt-in");
+  change("#sbBulkDuration","fixed");change("#sbBulkSeconds","10");
+  change("#sbBulkSeed","fixed");change("#sbBulkSeedValue","42");
+  change("#sbBulkCarry","auto");
+  assert.equal($("#sbBulkApply").disabled,false);
+  $("#sbBulkApply").click();await tick();
+  assert.deepEqual([...w.document.querySelectorAll(".sbDuration")].map(x=>x.value),["10","10"]);
+  assert.deepEqual([...w.document.querySelectorAll(".sbSeed")].map(x=>x.value),["42","42"]);
+  assert.deepEqual([...w.document.querySelectorAll(".sbCarry")].map(x=>x.value),["off","auto"]);
+  assert.match($("#sbNote").textContent,/First shot has no predecessor/);
+  assert.equal(w.calls.length,beforeBulk,"bulk edits never submit or contact cloud");
+  w.document.documentElement.lang="zh-CN";$("#sbBulk").click();await tick();
+  assert.match($("#sbBulkTitle").textContent,/批量设置/);$("#sbBulkCancel").click();
+  w.document.documentElement.lang="en";
+
+  // Restore fixture values for the existing increment/global-chain regression.
+  for(const x of w.document.querySelectorAll(".sbDuration,.sbSeed")){x.value="";x.dispatchEvent(new w.Event("input"))}
+  for(const x of w.document.querySelectorAll(".sbCarry")){x.value="";x.dispatchEvent(new w.Event("change"))}
+  const original=[{checked:false,duration:"7",seed:"8",carry:56},{checked:true,duration:"",seed:"",carry:0},
+    {checked:true,duration:"4",seed:"5",carry:56},{checked:true,pass:true,duration:"2",seed:"",carry:0},
+    {checked:true,seed:"",duration:"",carry:0}];
+  const opts={durationMode:"fixed",durationValue:10,seedMode:"increment",seedValue:42,carryMode:"auto",replace:false};
+  const mixed=w.boardTest.bulkSettings(original,opts,{params:{mode:"ref2v",refs:{images:["fixture"]}}});
+  assert.deepEqual(JSON.parse(JSON.stringify(mixed.rows[0])),original[0]);
+  assert.equal(mixed.rows[1].seed,"42");assert.equal(mixed.rows[1].carry,"off");
+  assert.equal(mixed.rows[2].duration,"4");assert.equal(mixed.rows[2].seed,"5");assert.equal(mixed.rows[2].carry,56);
+  assert.equal(mixed.rows[3].duration,"2");assert.equal(mixed.rows[4].seed,"44");assert.equal(mixed.rows[4].carry,"auto");
+  assert.equal(original[1].duration,"","original draft unchanged until apply");
+  const changed=w.boardTest.bulkSettings(original,{...opts,replace:true,seedMode:"random",durationMode:"follow",carryMode:"off"},{params:{mode:"ref2v",refs:{images:["fixture"]}}});
+  assert.equal(changed.rows[2].seed,"-1");assert.equal(changed.rows[2].duration,"");assert.equal(changed.rows[4].carry,"off");
+  assert.throws(()=>w.boardTest.bulkSettings([{checked:false}],opts,{params:{mode:"t2v"}}));
+  assert.throws(()=>w.boardTest.bulkSettings(original,{...opts,durationValue:99},{params:{mode:"t2v"}}));
+  const markdown=w.boardTest.parse("=== FEIHOU_SHOT 1 ===\n@range 0-1\n@carry off\nStart\n=== FEIHOU_SHOT 2 ===\n@range 1-2\n@carry auto\nContinue");
+  assert.equal(markdown.rows[0].carry,"off");assert.equal(markdown.rows[1].carry,"auto");
   $("#sbVary").click();$("#sbRelay").click();
   $("#sbSubmit").click();
   await tick();
