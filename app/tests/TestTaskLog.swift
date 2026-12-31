@@ -10,6 +10,8 @@ struct TestTaskLog {
         precondition(LogSnapshot.parse("PROGRESS audio VAE 1/1\nERROR disk",result:false).stage=="生成失败")
         precondition(LogSnapshot.parse("old",result:false,cancelled:true).stage=="已停止")
         precondition(LogSnapshot.parse("old",result:true).stage=="已完成")
+        precondition(LogSnapshot.parse("STAGE 导出\nERROR disk full",result:true).stage=="生成失败")
+        precondition(LogSnapshot.parse("ERROR old\nRESULT video",result:true).stage=="已完成")
         precondition(LogSnapshot.parse("",result:false).fraction==nil)
         let q=LogSnapshot.parse("STAGE 排队中 · 前方 1 项 · 视频 · 采样已提交 9/20",result:false)
         precondition(q.stage.contains("前方 1 项") && q.stage.contains("9/20") && q.fraction==nil && !q.ended)

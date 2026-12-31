@@ -82,6 +82,7 @@ let checks = """
    ensure($("woTheme").value===theme,"preference");
    $("modelSelect").value="magi2_qtip_2bit";$("modelSelect").dispatchEvent(new Event("change"));await tick();
    ensure(css("#secParams").display==="none"&&$("miPlan").offsetHeight>50,"MAGI switch");
+   ensure(!$("magiButton") && $("miTools").offsetHeight>0,"single MAGI entry, contextual tools");
    ensure($("btnGenerate").disabled&&$("miStatus").offsetHeight>0,"Mac status");
    ensure($("mgInline").scrollWidth<=$("mgInline").clientWidth+1,"MAGI panel overflow");
    readable("#miSeed");readable("#miStatus","aside.controls");readable("#miSummary","aside.controls");

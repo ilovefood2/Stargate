@@ -1,10 +1,11 @@
 // The settings service owns the paths. Generation sends only catalog IDs.
-async function loadModels() {
+async function loadModels(snapshot) {
   try {
-    const data = await api("/api/models");
+    const data = snapshot || await api("/api/models");
     state.models = data.models;
     state.paths = data.paths;
     state.encoderPaths = data.encoder_paths || {};
+    state.catalogError = null;
     const select = $("modelSelect");
     select.replaceChildren();
     for (const family of ["minimax-h3", "hyperflow"]) {
@@ -28,7 +29,38 @@ async function loadModels() {
     window.magiStudio?.addOption?.(select);
     selectModelForMode(false);
   } catch (e) {
+    state.catalogError = e.message;
     toast("加载模型失败 · " + e.message, "error");
+  }
+}
+let catalogRevision=0;
+async function loadCatalog() {
+  const revision=++catalogRevision;
+  const provider=window.stargateCompute?.provider?.()||"local";
+  const current=()=>revision===catalogRevision&&provider===(window.stargateCompute?.provider?.()||"local");
+  try {
+    let data;
+    try{data=await api("/api/catalog")}catch(err){
+      if(err.status!==404)throw err;
+    }
+    if(!current())return false;
+    // Compatibility with an older service, or a fixture that supplies the
+    // four original endpoints. Do not fall back on genuine network errors.
+    if(!data||!["models","loras","text_encoders","vae"].every(k=>Array.isArray(data[k]))) {
+      const model=await api("/api/models");
+      const lora=await api("/api/loras");
+      const encoders=await api("/api/text_encoders");
+      const vae=await api("/api/vae");
+      data={...model,...lora,...encoders,...vae};
+    }
+    if(!current())return false;
+    await loadLoras(data);
+    await loadSelects(data);
+    await loadModels(data);
+    return current();
+  }catch(err){
+    if(current()){state.catalogError=err.message;toast("加载模型失败 · "+err.message,"error");modelCheckup()}
+    return false;
   }
 }
 function updatePathLabel(model) {
@@ -121,33 +153,46 @@ function showConfiguredNames() {
 }
 async function refreshConfiguredModels() {
   const previous = state.currentModel;
-  const magi=window.magiStudio?.active?.()?$("modelSelect").value:"";
+  const requested = $("modelSelect").value;
+  const magi=window.magiStudio?.active?.()?requested:"";
   const old = {};
-  for (const k of ["sampler", "steps", "loraSelect", "clipSelect"]) old[k] = $(k).value;
-  await loadModels();
-  await loadLoras();
-  await loadSelects();
-  showConfiguredNames();
-  selectModelForMode(false,magi);
-  updateModelMeta();
-  if (
-    state.expertMode &&
-    previous &&
-    state.currentModel &&
-    previous.variant === state.currentModel.variant &&
-    previous.family === state.currentModel.family
-  ) {
-    for (const k in old) {
-      const el = $(k);
-      if (k === "clipSelect" && state.paths?.clip?.custom) continue;
-      if (!el.disabled && (!el.options || [...el.options].some((o) => o.value === old[k]))) el.value = old[k];
-    }
-    $("stepsVal").textContent = $("steps").value;
-  } else if (!state.expertMode) pickLoraSteps(readActiveMP() <= 0.35 ? 4 : 8);
-  updateAdapters();
-  updatePathLabel(state.currentModel);
-  await modelCheckup();
-  await loadHistory();
+  for (const k of ["sampler", "steps", "loraSelect", "loraStrength", "clipSelect"]) old[k] = $(k).value;
+  state.catalogLoading=(state.catalogLoading||0)+1;syncGenerateButton();
+  try {
+    if(!await loadCatalog())return;
+    showConfiguredNames();
+    selectModelForMode(false,magi || (state.expertMode && state.models.some(m=>m.name===requested && acceptsModel(m)) ? requested : ""));
+    updateModelMeta();
+    if (
+      state.expertMode &&
+      previous &&
+      state.currentModel &&
+      previous.name === state.currentModel.name &&
+      !magi
+    ) {
+      // Keep the user's explicit model and its parameters after a catalog reload.
+      // Do not carry sampling settings across to a different model silently.
+      const lora=$("loraSelect");
+      if (!lora.disabled && [...lora.options].some(o=>o.value===old.loraSelect && !o.disabled))
+        lora.value=old.loraSelect;
+      const sameAdapter=old.loraSelect===lora.value;
+      // Sampling settings belong to the selected adapter, not just its base.
+      // If an adapter went offline, keep the new valid defaults (native 20).
+      for (const k of ["sampler","steps","loraStrength","clipSelect"]) {
+        const el = $(k);
+        if (k === "clipSelect" && state.paths?.clip?.custom) continue;
+        if (k !== "clipSelect" && !sameAdapter)continue;
+        if (!el.disabled && (!el.options || [...el.options].some((o) => o.value === old[k] && !o.disabled))) el.value = old[k];
+      }
+      if(!sameAdapter)toast("原加速 LoRA 不可用，已采用当前模型的默认采样，请核对参数","error");
+      $("stepsVal").textContent = $("steps").value;
+      $("loraStrengthVal").textContent = Number($("loraStrength").value).toFixed(2);
+    } else if (!state.expertMode) pickLoraSteps(readActiveMP() <= 0.35 ? 4 : 8);
+    updateAdapters();
+    updatePathLabel(state.currentModel);
+    await modelCheckup();
+    await loadHistory();
+  } finally {state.catalogLoading--;syncGenerateButton()}
 }
 const modelSections = [
   [
@@ -205,23 +250,34 @@ const modelSections = [
     ],
   ],
 ];
-async function modelCheckup() {
+// Only requirements for the selected workflow belong in the blocking banner.
+function workflowRequirements() {
+  if (window.stargateCompute?.active?.() || window.magiStudio?.active?.()) return {missing:[],remote:true};
+  if (!state.paths || state.catalogError) return {missing:[],unknown:true};
   const missing = [];
-  for (const [, rows] of modelSections) {
-    for (const [slot, label] of rows) {
-      if (slot === "image") continue;
-      const entry = state.paths?.[slot];
-      if (!entry || entry.bytes) continue;
-      if (!entry.custom && (slot.startsWith("turbo") ||
-          ["ref4","ref8","remix","pika","h3image","depth","latent2x","control","seedvr2","swiftvr"].includes(slot))) continue;
-      if (!entry.custom && state.models.some((m) => m.variant === slot && m.available)) continue;
-      missing.push(label);
+  const m=state.currentModel;
+  if (!m || m.available===false) missing.push(variantForMode(state.mode)==="ref2va"?"Ref2VA":"FL2VA");
+  for (const [slot,label] of [["clip","视频文本编码器"],["video","视频 VAE"],["audio","音频 VAE"]]) {
+    const entry=state.paths[slot];
+    if (!entry || entry.bytes) continue;
+    // A different selected encoder may be in the catalog even if the default is offline.
+    if (slot==="clip") {
+      const selected=state.encoderPaths?.[$("clipSelect").value];
+      if (selected && selected!==entry.path) continue;
     }
+    missing.push(label);
   }
-  $("ckText").textContent = state.paths
-    ? "文件不可用 · " + missing.join("、") + "。请检查模型路径或连接外置盘。"
-    : "无法读取模型配置，请检查模型路径。";
-  $("checkupBanner").style.display = missing.length || !state.paths ? "flex" : "none";
+  if (state.mode==="viggle" && !swapStudio.native() && state.paths.viggle && !state.paths.viggle.bytes)
+    missing.push("角色替换");
+  return {missing};
+}
+function modelCheckup() {
+  const info=workflowRequirements(), missing=info.missing;
+  $("ckText").textContent = info.unknown
+    ? "暂时无法读取模型配置，请检查模型路径或刷新。"
+    : "当前模式缺少模型 · " + missing.join("、") + "。请检查模型路径或连接外置盘。";
+  $("checkupBanner").style.display = missing.length || info.unknown ? "flex" : "none";
+  window.updateWorkflowSummary?.();
 }
 const pathDialog = document.createElement("dialog");
 pathDialog.id = "pathDialog";
@@ -565,9 +621,7 @@ async function refreshComputeCatalog(){
   state.catalogLoading=(state.catalogLoading||0)+1;
   button.disabled=true;
   try {
-    await loadLoras();
-    await loadSelects();
-    await loadModels();
+    if(!await loadCatalog())return;
     showConfiguredNames();
     for(const [id,value] of Object.entries(before)){
       const el=$(id);

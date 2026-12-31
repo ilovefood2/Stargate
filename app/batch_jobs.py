@@ -60,7 +60,7 @@ def read(s,key):
              prompt=str(meta.get("prompt",""))[:420],model=str(meta.get("model") or meta.get("image_label") or "")[:160],
              seed=meta.get("seed"),seconds=meta.get("seconds"),steps=meta.get("steps"),
              name=key+suffix if has and status not in LIVE else "",retry=retry,error=str(error)[:400])
-    for field in ("progress","note","step","total","elapsed","ahead","waiting_for","release_warning","released"):
+    for field in ("progress","note","step","total","elapsed","ahead","waiting_for","release_warning","released","progress_age","video_step_average","video_sampling_left"):
         if field in job:row[field]=job[field]
     return row,meta
 

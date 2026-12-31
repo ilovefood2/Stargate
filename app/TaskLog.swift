@@ -8,7 +8,15 @@ struct LogSnapshot {
 
     static func parse(_ text: String, result: Bool, cancelled: Bool = false) -> Self {
         if cancelled {return Self(stage:"已停止",ended:true)}
-        if result {return Self(stage:"已完成",fraction:1,ended:true)}
+        if result {
+            // An output can be partially written before an error. Prefer the
+            // latest explicit terminal log record over mere file existence.
+            for line in text.split(separator:"\n").reversed() {
+                if line.hasPrefix("ERROR ") {return Self(stage:line.contains("已停止") ? "已停止" : "生成失败",ended:true)}
+                if line.hasPrefix("RESULT ") {return Self(stage:"已完成",fraction:1,ended:true)}
+            }
+            return Self(stage:"已完成",fraction:1,ended:true)
+        }
         let names=["denoise enqueue":"采样 · 已提交","denoise":"采样","text encoder":"提示词编码",
                    "refine text":"优化文本特征","tokenizer":"提示词分词","precompute AdaLN":"预计算",
                    "load transformer core":"加载主模型","Qwen vision":"参考图编码",
@@ -79,6 +87,11 @@ final class TaskLog: NSObject, NSWindowDelegate {
     private var timer:Timer?
     private var current:URL?
     private var previous=""
+    private var historyScan:Date = .distantPast
+    private var sortedLogs:[URL]=[]
+    private var lastLogChange:Date?
+    private var lastLogSize:Int?
+
     private var scroll=NSScrollView()
     private var paths:[URL]=[]
     private var menu=NSPopUpButton(frame:.zero,pullsDown:false)
@@ -162,6 +175,7 @@ final class TaskLog: NSObject, NSWindowDelegate {
     func show(job:String?=nil) {
         cancelRequest()
         pinned=job
+        historyScan = .distantPast
         follow.state = job == nil ? .on:.off
         refreshLog(preferred:job)
         window.makeKeyAndOrderFront(nil)
@@ -240,19 +254,30 @@ final class TaskLog: NSObject, NSWindowDelegate {
     }
     private func refreshLog(preferred:String?) {
         if menu.isHighlighted {return}
-        let fm=FileManager.default
-        let folders=(try? fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey],options:.skipsHiddenFiles)) ?? []
-        var logs:[(URL,Date)]=[]
-        for d in folders {
-            guard d.lastPathComponent.range(of:#"^\d{8}-\d{6}-[a-f0-9]{8}$"#,options:.regularExpression) != nil,
-                  let dv=try? d.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),
-                  dv.isDirectory==true,dv.isSymbolicLink != true else {continue}
-            let p=d.appendingPathComponent("render.log")
-            guard let attr=try? p.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.creationDateKey]),
-                  attr.isRegularFile==true,attr.isSymbolicLink != true,let date=attr.creationDate else {continue}
-            logs.append((p,date))
+        let now=Date()
+        let preferredKnown=preferred.map { key in sortedLogs.contains { $0.deletingLastPathComponent().lastPathComponent==key } } ?? true
+        let preferredAppeared=preferred.map { key in
+            !preferredKnown && key.range(of:#"^\d{8}-\d{6}-[a-f0-9]{8}$"#,options:.regularExpression) != nil &&
+            valid(dir.appendingPathComponent(key).appendingPathComponent("render.log"))
+        } ?? false
+        if now.timeIntervalSince(historyScan)>=8 || preferredAppeared ||
+           (current != nil && !valid(current!)) {
+            historyScan=now
+            let fm=FileManager.default
+            let folders=(try? fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey],options:.skipsHiddenFiles)) ?? []
+            var logs:[(URL,Date)]=[]
+            for d in folders {
+                guard d.lastPathComponent.range(of:#"^\d{8}-\d{6}-[a-f0-9]{8}$"#,options:.regularExpression) != nil,
+                      let dv=try? d.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),
+                      dv.isDirectory==true,dv.isSymbolicLink != true else {continue}
+                let p=d.appendingPathComponent("render.log")
+                guard let attr=try? p.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.creationDateKey]),
+                      attr.isRegularFile==true,attr.isSymbolicLink != true,let date=attr.creationDate else {continue}
+                logs.append((p,date))
+            }
+            sortedLogs=logs.sorted{$0.1>$1.1}.map{$0.0}
         }
-        let sorted=logs.sorted{$0.1>$1.1}.map{$0.0}
+        let sorted=sortedLogs
         let selection=LogHistorySelection(sorted:sorted,job:preferred)
         if selection.paths != paths {
             while menu.numberOfItems>1 {menu.removeItem(at:menu.numberOfItems-1)}
@@ -267,16 +292,19 @@ final class TaskLog: NSObject, NSWindowDelegate {
             stage.toolTip=stage.stringValue
             info.stringValue=uiText(paths.isEmpty ? "开始生成后会在这里显示进度" : "可从上方列表选择其他任务")
             menu.selectItem(at:0)
-            text.string="";previous="";current=nil;bar.doubleValue=0
+            text.string="";previous="";current=nil;lastLogChange=nil;lastLogSize=nil;bar.doubleValue=0
             reveal.isEnabled=false;copyButton.isEnabled=false
             return
         }
         menu.selectItem(at:index+1)
         let file=paths[index],folder=file.deletingLastPathComponent()
-        guard let meta=try? file.resourceValues(forKeys:[.creationDateKey,.contentModificationDateKey]),
-              let start=meta.creationDate,let last=meta.contentModificationDate else {return}
-        let content=tail(file)
-        let result=valid(folder.appendingPathComponent("image.png")) || valid(folder.appendingPathComponent("video.mp4"))
+        guard valid(file),let meta=try? file.resourceValues(forKeys:[.creationDateKey,.contentModificationDateKey,.fileSizeKey]),
+              let start=meta.creationDate,let last=meta.contentModificationDate else {historyScan = .distantPast;return}
+        let content=file==current && lastLogChange==last && lastLogSize==meta.fileSize ? previous : tail(file)
+        lastLogChange=last;lastLogSize=meta.fileSize
+        let active=focus.job==folder.lastPathComponent && ["queued","running","cancelling"].contains(focus.status)
+        // A file may already exist while the renderer is still writing/encoding it.
+        let result = !active && (valid(folder.appendingPathComponent("image.png")) || valid(folder.appendingPathComponent("video.mp4")))
         let stopping=focus.status=="cancelling" && focus.job==folder.lastPathComponent
         let snap=stopping ? LogSnapshot(stage:InterfaceLanguage.current == .english ? "Stopping · Checking cleanup…" : "正在停止 · 核对清理状态") :
             LogSnapshot.parse(content,result:result,cancelled:valid(folder.appendingPathComponent(".cancelled")))
@@ -286,7 +314,7 @@ final class TaskLog: NSObject, NSWindowDelegate {
         stage.stringValue=InterfaceLanguage.current.stage(snap.stage)+pct
         stage.toolTip=stage.stringValue
         bar.doubleValue=snap.fraction ?? 0
-        let stale = !snap.ended && Date().timeIntervalSince(last)>300 ? "    ·    "+uiText("已超过 5 分钟无新日志") : ""
+        let stale = !snap.ended && Date().timeIntervalSince(last)>300 ? "    ·    "+uiText("超过 5 分钟无新日志（不代表任务已停止）") : ""
         info.stringValue="\(uiText("总用时")) \(time)    ·    \(uiText("最后更新")) \(Self.date.string(from:last))\(stale)"
         reveal.isEnabled=true;copyButton.isEnabled = !content.isEmpty
         if file != current || previous != content {

@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="finishing.css" />
 <link rel="stylesheet" href="magi.css" />
 <link rel="stylesheet" href="task_manager.css" />
+<link rel="stylesheet" href="workbench_ux.css" />
 </head>
 <body>
 <div class="app">
@@ -22,42 +23,47 @@
     <div class="brand">
       <div class="brand-mark"><img src="logo.svg" alt="Stargate" /></div>
       <div class="brand-text">
-        <h1>Stargate</h1>
-        <span>MiniMax-H3 · HyperFlow 视频工作台 <em class="ver-badge">Mac</em></span>
+        <div class="brand-title"><h1>Stargate</h1><em class="ver-badge" translate="no">Mac</em></div>
+        <span>MiniMax-H3 · HyperFlow 视频工作台</span>
       </div>
     </div>
     <div class="topbar-right">
-        <button type="button" id="taskLogButton" title="查看当前阶段、步数和任务日志（⌘L）">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 8 3 3-3 3m6 1h4"/></svg>任务日志</button>
-        <button type="button" id="mediaBrowse" title="管理照片、视频和音频（⌘⇧M）">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg>素材库</button>
-        <button type="button" id="magiButton" title="MAGI-2 视频生成与 H3 精修">MAGI-2</button>
+      <nav id="creationNav" aria-label="创作工作区">
+        <span class="nav-current" aria-current="page">视频工作台</span>
         <button type="button" id="imageStudioButton" title="用 Qwen-Image 2.1 在本机生成或编辑图片">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m4 18 4-4 3 3 5-6 5 6"/></svg>图片生成</button>
+        <button type="button" id="mediaBrowse" title="管理照片、视频和音频（⌘⇧M）">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg>素材库</button>
+      </nav>
+      <nav id="utilityNav" aria-label="工作台设置">
         <button type="button" id="modelPathsButton" title="设置本机或外置盘上的模型文件">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/></svg>模型路径</button>
-        <select aria-label="导出格式" title="60 fps 使用运动补偿插帧。原比例保留完整画面，常规高清和 4K 居中裁剪。" id="macExport" class="select sm" style="width:130px">
-        <option value="native">原始尺寸 · 24</option><option value="1080">1080p · 24</option>
-        <option value="60">1080p · 60</option><option value="4k">4K · 60</option>
-        <option value="fit24">1080p 原比例 · 24</option><option value="fit60">1080p 原比例 · 60</option></select>
-      <div class="status-chip" id="statusChip">
+        <button type="button" id="sgPreferences" title="界面、渲染与应用偏好设置">偏好设置</button>
+        <details id="moreStudioTools"><summary>更多工具</summary><div id="moreStudioMenu"></div></details>
+        <select id="interfaceLanguage" class="select sm" aria-label="界面语言" title="界面语言 / Language" translate="no">
+        <option value="zh-Hans" lang="zh-Hans">简体中文</option><option value="en" lang="en">English</option>
+      </select>
+        <label class="mode-switch" title="简单模式只保留核心步骤，专家模式显示全部参数">
+        <span class="ms-label">专家模式</span>
+        <span class="ms-toggle"><input type="checkbox" id="expertToggle" aria-label="专家模式"><i></i></span></label>
+      </nav>
+    </div>
+  </header>
+  <div class="studio-statusbar" aria-label="服务和任务状态">
+    <div class="status-chip" id="statusChip" role="status">
         <span class="dot"></span><span id="statusText">正在检查本地服务…</span>
       </div>
-      <div class="res-bar">
+    <div class="res-bar">
         <div class="res-chip gpu-chip" id="gpuChip" title="显卡">GPU --</div>
         <div class="res-chip" id="vramChip" title="Apple Silicon">Metal + MPS</div>
         <div class="res-chip" id="ramChip" title="内存 已用/总量">内存 --</div>
+        <div class="res-chip" id="swapChip" title="已用交换空间" hidden></div>
+        <div class="res-chip" id="diskChip" title="项目磁盘剩余空间" hidden></div>
         <button class="res-clear" id="btnClearVram" title="回收本地服务的空闲内存，MPS 任务将在推理间隙清理未使用的缓存">释放内存</button>
       </div>
-      <select id="interfaceLanguage" class="select sm" aria-label="界面语言" title="界面语言 / Language" translate="no">
-        <option value="zh-Hans" lang="zh-Hans">简体中文</option><option value="en" lang="en">English</option>
-      </select>
-      <label class="mode-switch" title="简单模式只保留核心步骤，专家模式显示全部参数">
-        <span class="ms-label">专家模式</span>
-        <span class="ms-toggle"><input type="checkbox" id="expertToggle"><i></i></span>
-      </label>
-    </div>
-  </header>
+    <div id="statusActions"><button type="button" id="taskLogButton" title="查看当前阶段、步数和任务日志（⌘L）">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 8 3 3-3 3m6 1h4"/></svg>任务日志</button></div>
+  </div>
 
   <div class="workspace">
     <!-- Left: controls -->
@@ -70,8 +76,8 @@
       <div class="panel-scroll">
 
         <!-- Mode -->
-        <section class="section">
-          <div class="section-head"><span class="sec-num">01</span><h2>生成模式</h2><button class="text-btn" id="sgPreferences" type="button">偏好设置</button><button class="text-btn" id="mediaPick">从素材库选</button></div>
+        <section class="section" id="modeSection">
+          <div class="section-head"><span class="sec-num">01</span><h2>生成模式</h2><button class="text-btn" id="mediaPick">从素材库选</button></div>
           <div class="segmented" id="modeGroup">
             <button class="seg active" data-mode="t2v" title="直接用文字描述生成视频">
               <svg viewBox="0 0 16 16"><path d="M2 3h12M2 6h8M2 9h10" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M10 10.5l4 2-4 2z" fill="currentColor"/></svg>
@@ -94,6 +100,7 @@
               <span>人物替换</span>
             </button>
           </div>
+          <p id="workflowHint" class="workflow-hint"></p>
           <div id="h3Precision" hidden>
             <div class="bf-line">
               <strong>H3 Ref2VA · BF16</strong>
@@ -104,13 +111,13 @@
             <small id="bfHint" aria-live="polite"></small>
           </div>
           <div class="upload-row" id="uploadRow" style="display:none">
-            <label class="upload-box" id="uploadFirst" title="点击选择，或直接把图片拖到这里">
+            <label class="upload-box" id="uploadFirst" tabindex="0" role="button" aria-label="选择首帧图" title="点击选择，或直接把图片拖到这里">
               <input type="file" id="fileFirst" accept="image/*" hidden />
               <div class="upload-thumb" id="thumbFirst">+</div>
               <span id="labelFirst">首帧图</span>
               <span class="drop-hint">拖入图片</span>
             </label>
-            <label class="upload-box" id="uploadLast" style="display:none" title="点击选择，或直接把图片拖到这里">
+            <label class="upload-box" id="uploadLast" tabindex="0" role="button" aria-label="选择尾帧图" style="display:none" title="点击选择，或直接把图片拖到这里">
               <input type="file" id="fileLast" accept="image/*" hidden />
               <div class="upload-thumb" id="thumbLast">+</div>
               <span>尾帧图</span>
@@ -139,7 +146,7 @@
           <div class="viggle-panel" id="vigglePanel" style="display:none">
             <div class="vg-group">
               <div class="vg-head"><span class="vg-title">源视频</span><span class="vg-info" id="vgSrcInfo">未选择</span></div>
-              <label class="vg-source" id="vgSource" title="点击选择，或直接把视频拖到这里">
+              <label class="vg-source" id="vgSource" tabindex="0" role="button" aria-label="选择源视频" title="点击选择，或直接把视频拖到这里">
                 <input type="file" id="vgFileSource" accept="video/*" hidden />
                 <span class="vg-src-icon">🎬</span>
                 <span class="vg-src-text">点击或拖入视频（最短 4 秒，建议 5~40 秒，生成时保留原声音）</span>
@@ -164,7 +171,7 @@
 
         <!-- Model (expert only) -->
         <section class="section expert-only">
-          <div class="section-head"><span class="sec-num">02</span><h2>模型</h2></div>
+          <div class="section-head"><span class="expert-tag">专家</span><h2>模型与编码器</h2></div>
           <label class="field-label" for="modelSelect">视频模型 <span class="hint">随生成模式自动匹配</span></label>
           <select id="modelSelect" class="select"></select>
           <button type="button" class="text-btn" id="remixPreset" hidden>Remix Animate v2 + Pika · 6 步</button>
@@ -187,8 +194,8 @@
 
         <!-- Prompt -->
         <section class="section">
-          <div class="section-head"><span class="sec-num">03</span><h2>提示词</h2></div>
-          <textarea id="prompt" class="prompt" placeholder="描述你想生成的画面…&#10;例如：夕阳下，一位街头音乐人坐在石板路上弹奏吉他，镜头缓缓推进，电影感光影"></textarea>
+          <div class="section-head"><span class="sec-num">02</span><h2 id="promptTitle">提示词</h2></div>
+          <textarea id="prompt" class="prompt" aria-labelledby="promptTitle" placeholder="描述你想生成的画面…&#10;例如：夕阳下，一位街头音乐人坐在石板路上弹奏吉他，镜头缓缓推进，电影感光影"></textarea>
           <div class="vg-skel" id="vgSkeletons" style="display:none">
             <span class="vg-skel-label">骨架模板：</span>
             <button type="button" class="skel-btn" data-skel="single">单人物 · 中文</button>
@@ -205,10 +212,10 @@
 
         <!-- Params -->
         <section class="section" id="secParams">
-          <div class="section-head"><span class="sec-num">04</span><h2>参数</h2></div>
+          <div class="section-head"><span class="sec-num">03</span><h2>生成参数</h2></div>
           <div class="param-grid">
             <div class="param canvas-param">
-              <label>画布尺寸 <span class="val" id="mpVal">0.98 MP</span></label>
+              <label id="canvasTitle">采样画布 <span class="val" id="mpVal">0.98 MP</span></label>
               <div class="ratio-row" id="ratioGroup">
                 <button type="button" class="ratio" data-ratio="1:1">1:1</button>
                 <button type="button" class="ratio" data-ratio="3:4">3:4</button>
@@ -217,9 +224,9 @@
                 <button type="button" class="ratio active" data-ratio="16:9">16:9</button>
               </div>
               <div class="dim-row expert-only">
-                <input type="number" id="width" class="input sm" value="1344" min="256" max="2048" step="32" />
+                <input type="number" id="width" aria-label="采样宽度" class="input sm" value="1344" min="256" max="2048" step="32" />
                 <button type="button" class="swap-btn" id="btnSwapDim" title="交换宽高">⇄</button>
-                <input type="number" id="height" class="input sm" value="768" min="256" max="2048" step="32" />
+                <input type="number" id="height" aria-label="采样高度" class="input sm" value="768" min="256" max="2048" step="32" />
               </div>
               <div class="quality-row" id="qualityGroup">
                 <button type="button" class="quality active" data-mp="0.3">快速</button>
@@ -230,7 +237,7 @@
               </div>
             </div>
             <div class="param">
-              <label>时长</label>
+              <label for="duration">时长</label>
               <select id="duration" class="select sm">
                 <option value="auto">自动</option><option value="1">1 秒</option><option value="2">2 秒</option><option value="5.2" selected>5.2 秒</option>
                 <option value="8">8 秒</option>
@@ -239,11 +246,11 @@
               </select>
             </div>
             <div class="param expert-only">
-              <label>步数 <span class="val" id="stepsVal">6</span></label>
+              <label for="steps">步数 <span class="val" id="stepsVal">6</span></label>
               <input type="range" id="steps" min="2" max="20" step="1" value="6" />
             </div>
             <div class="param expert-only">
-              <label>采样器</label>
+              <label for="sampler">采样器</label>
               <select id="sampler" class="select sm">
                 <option value="euler">euler</option>
                 <option value="res_multistep">res_multistep</option>
@@ -258,7 +265,7 @@
               </select>
             </div>
             <div class="param expert-only">
-              <label>随机种子</label>
+              <label for="seed">随机种子</label>
               <div class="seed-row">
                 <input type="number" id="seed" class="input sm" value="-1" placeholder="-1 随机" />
                 <button class="mini-btn" id="btnRandomSeed" title="随机">🎲</button>
@@ -277,6 +284,12 @@
         </section>
       </div>
       <div class="panel-footer">
+        <div class="output-setting"><label for="macExport">导出规格</label><select aria-label="导出格式" title="60 fps 使用运动补偿插帧。原比例保留完整画面，常规高清和 4K 居中裁剪。" id="macExport" class="select sm" >
+        <option value="native">原始尺寸 · 24</option><option value="1080">1080p · 24</option>
+        <option value="60">1080p · 60</option><option value="4k">4K · 60</option>
+        <option value="fit24">1080p 原比例 · 24</option><option value="fit60">1080p 原比例 · 60</option></select></div>
+        <button type="button" id="workflowSummary" title="点击调整生成参数" aria-label="本次生成设置，点击调整参数"></button>
+        <p id="workflowReady" class="workflow-ready"></p>
         <button class="generate-btn" id="btnGenerate" disabled title="等待本地服务就绪…">
           <span class="gen-icon">▶</span><span id="genLabel">生成视频</span>
         </button>
@@ -300,7 +313,7 @@
         <div class="empty-state" id="emptyState">
           <div class="empty-icon">▷</div>
           <p>生成的视频将在这里显示</p>
-          <span>选择模型、填写提示词，点击「生成视频」开始</span>
+          <span>选择生成模式，添加素材或提示词，在左侧开始生成。</span>
         </div>
         <video id="resultVideo" class="result-video" controls style="display:none"></video>
         <div class="progress-overlay" id="progressOverlay" style="display:none">
@@ -316,7 +329,7 @@
   </div>
 
   <!-- Toast -->
-  <div class="toast" id="toast" style="display:none"></div>
+  <div class="toast" id="toast" role="status" style="display:none"></div>
 
 </div>
   <!-- 灵感库 -->

@@ -2,6 +2,26 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.37 · Build 56
+
+### English
+
+- Reorganized the video workbench, task and resource status, export settings and contextual model checks. Select MAGI-2 INT8, W4A8 or QTIP from the expert video-model selector; the redundant top-level MAGI-2 entry is removed. The selected MAGI-2 workspace offers **Standalone draft / H3 refine**.
+- Clarified the automatic four-view character-sheet generation order; completed sheets can be inspected one view at a time without rendering again. Output actions still use the full sheet.
+- Repaired project selection for side-by-side and relocated apps. An app in a source checkout finds the existing project rather than inventing a second model directory. New projects safely initialize the model-lock folder; the legacy project lock and per-user resource lock protect local generation. Keep the original installation lock even when opening another project, and hold the lease before loading a resident renderer until it exits.
+- Fixed native sampling fallback without a Turbo LoRA, offline adapter selection, model-setting resets, reference tag renumbering and task/log status.
+- Use one model catalog snapshot per refresh; reduce redundant task and log reads. Show reported progress age, sampling-only estimate, swap and free disk space.
+- Verified the Apple silicon build and offline regression checks with synthetic test data; no GPU sampling speed or output-quality claim.
+
+### 中文
+
+- 重构工作台、任务状态、资源监控、参数与导出设置；仅在专家模式的「视频模型」中选择 MAGI-2 的 INT8、W4A8 或 QTIP，移除顶部重复入口。选中 MAGI-2 后可打开「独立草稿 / H3 精修」。
+- 人物设定图的四个视角改为清晰的自动生成顺序，不再伪装成可选按钮；成品可切换单视角预览，无需重新生成，下方操作仍使用完整设定图。
+- 修复独立/移动 App 误用源码工作目录的问题，允许选择真实项目并保留模型、设置与作品。新项目安全初始化模型锁，同时保留原项目旧版互斥锁和新版跨项目资源锁。切换不同项目时仍遵守原安装项目的旧版锁；常驻渲染器从启动加载到退出始终持有互斥锁。
+- 修复缺少 Turbo LoRA 时的原生采样回退、离线 LoRA、模型设置复用、参考编号及任务/日志状态等缺陷。
+- 合并模型目录扫描，减少重复任务和日志读取；显示上次进度、当前轮采样估算、交换空间与磁盘余量。
+- 通过本机合成数据测试与 Apple Silicon 构建；未验证真实 GPU 采样速度或生成画质变化。
+
 ## [2.36](https://github.com/ilovefood2/Stargate/releases/tag/v2.36) · Build 52
 
 ### English

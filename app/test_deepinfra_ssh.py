@@ -303,7 +303,10 @@ class SSHTransport(unittest.TestCase):
 class MinimalUbuntu(unittest.TestCase):
     def test_h100_probe_without_ensurepip(self):
         row=f"0, NVIDIA H100 80GB HBM3, {UUID}, 81559, 81000, 580.82.07"
-        with patch.object(ssh_runner.sys,"platform","linux"),patch.object(ssh_runner.platform,"machine",return_value="x86_64"), \
+        # This is a simulated supported Linux node, not the macOS host's Python.
+        with patch.object(ssh_runner.sys,"platform","linux"),patch.object(ssh_runner.sys,"version_info",(3,12,0)), \
+             patch.object(ssh_runner.platform,"machine",return_value="x86_64"),patch.object(ssh_runner.platform,"python_version",return_value="3.12.0"), \
+             patch.object(ssh_runner.tarfile,"data_filter",create=True), \
              patch.dict(sys.modules,{"ensurepip":None}),patch.object(ssh_runner.sp,"check_output",return_value=row):
             inventory=ssh_runner.inventory()
         target=profile.endpoint({"address":"192.0.2.1","fingerprint":FP},"hyperstack")

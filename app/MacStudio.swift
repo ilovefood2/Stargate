@@ -4,14 +4,15 @@ import Metal
 import UniformTypeIdentifiers
 
 final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
-    let root = Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL
+    private let bundleContainer = Bundle.main.bundleURL.deletingLastPathComponent()
+    private(set) lazy var root = ProjectFolders.suggestedRoot(container:bundleContainer)
     let service = Process()
     var window: NSWindow!
     var web: WKWebView!
     var endpoint: URL?
     var quitting = false
-    private lazy var layout = ProjectFolders(root)
-    private lazy var taskLog = TaskLog(layout.history, endpoint:{ [weak self] in self?.endpoint })
+    private var layout: ProjectFolders {ProjectFolders(root)}
+    private var taskLog: TaskLog?
     var folderAccess: URL?
     var grantedModels = [String:URL]()
     var pendingModels = [String:URL]()
@@ -100,7 +101,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         InterfaceLanguage.current=language
         installMenus()
         installPreferences(in:web.configuration.userContentController)
-        taskLog.updateLanguage()
+        taskLog?.updateLanguage()
         web.evaluateJavaScript("window.setInterfaceLanguage?.('\(language.rawValue)');void 0")
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -127,13 +128,26 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
-        if let bookmark=UserDefaults.standard.data(forKey:"studioRoot") {
+        // A deliberately chosen project in this build is authoritative. Migrate
+        // old bookmarks only if they point at the inferred real project, not a
+        // misplaced app's source worktree.
+        for key in ["studioProjectRootV2","studioRoot"] {
+            guard let bookmark=UserDefaults.standard.data(forKey:key) else {continue}
             var stale=false
-            if let u=try? URL(resolvingBookmarkData:bookmark,options:[.withSecurityScope,.withoutUI],relativeTo:nil,bookmarkDataIsStale:&stale), !stale, u.standardizedFileURL.path==root.path, u.startAccessingSecurityScopedResource() {
+            guard let u=try? URL(resolvingBookmarkData:bookmark,options:[.withSecurityScope,.withoutUI,.withoutMounting],relativeTo:nil,bookmarkDataIsStale:&stale),!stale else {continue}
+            let selected=ProjectFolders.canonical(u)
+            if key=="studioProjectRootV2",ProjectFolders.selectable(selected) {
+                root=selected
+            } else {
+                root=ProjectFolders.suggestedRoot(container:bundleContainer,remembered:u)
+            }
+            if selected.path==root.path,ProjectFolders.selectable(root),u.startAccessingSecurityScopedResource() {
                 folderAccess=u
+                if key=="studioRoot" {UserDefaults.standard.set(bookmark,forKey:"studioProjectRootV2")}
                 start()
                 return
             }
+            if key=="studioProjectRootV2",ProjectFolders.selectable(selected) {break}
         }
         DispatchQueue.main.async {self.choose()}
     }
@@ -142,21 +156,32 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         panel.canChooseFiles=false
         panel.canChooseDirectories=true
         panel.allowsMultipleSelection=false
+        panel.canCreateDirectories=true
         panel.prompt=uiText("打开项目")
         panel.message=InterfaceLanguage.current == .english
-            ? "Choose the project folder \(root.lastPathComponent) containing Stargate to access local models and save your work."
-            : "请选择 Stargate 所在的项目文件夹 \(root.lastPathComponent)，以读取本地模型和保存作品。"
+            ? "Choose your existing project folder to keep models, settings and works together, or create a folder for a new project. The app may be stored elsewhere."
+            : "请选择已有项目文件夹（保留模型、设置和作品），或创建新项目文件夹。App 可以放在其他位置。"
         panel.directoryURL=root
         panel.beginSheetModal(for:window){ response in
             guard response == .OK, let u=panel.url else {NSApp.terminate(nil);return}
-            if u.standardizedFileURL.path != self.root.path {self.choose();return}
+            guard ProjectFolders.selectable(u) else {
+                self.alert("无法打开项目",InterfaceLanguage.current == .english
+                    ? "This is a source checkout, not a local model project. Choose your existing project folder instead."
+                    : "这是源码工作目录，不是模型项目。请选择原项目目录。")
+                self.choose();return
+            }
+            self.root=ProjectFolders.canonical(u)
+            if u.startAccessingSecurityScopedResource() {self.folderAccess=u}
             if let data=try? u.bookmarkData(options:.withSecurityScope,includingResourceValuesForKeys:nil,relativeTo:nil) {
-                UserDefaults.standard.set(data,forKey:"studioRoot")
+                UserDefaults.standard.set(data,forKey:"studioProjectRootV2")
             }
             self.start()
         }
     }
     func start(){
+        let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+        window.title="Stargate \(version) · \(root.lastPathComponent) · Apple Silicon"
+        taskLog=TaskLog(layout.history,endpoint:{[weak self] in self?.endpoint})
         syncModelAccess()
         let out=Pipe()
         let err=Pipe()
@@ -168,6 +193,12 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         service.standardInput=FileHandle.nullDevice
         service.currentDirectoryURL=root
         var env=ProcessInfo.processInfo.environment
+        // Keep an installed project's old-version lock in the resource domain,
+        // even if the user explicitly selects a separate project in this window.
+        env.removeValue(forKey:"STARGATE_LEGACY_MODELS")
+        if let legacy=ProjectFolders.legacyModelDirectory(container:bundleContainer) {
+            env["STARGATE_LEGACY_MODELS"]=legacy.path
+        }
         env["STARGATE_GPU"]=MTLCreateSystemDefaultDevice()?.name ?? "Metal unavailable"
         env["STARGATE_RAM"]=String(ProcessInfo.processInfo.physicalMemory)
         service.environment=env
@@ -194,8 +225,8 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         let summary=uiText("本机视频与图片工作台。常规生成使用 Metal。高级采样、Viggle 与 RelayVSR 使用实验性 MPS 路径。可从工作台打开作品目录。")
         alert("Stargate · Apple Silicon","\(version)\n\n\(summary)")
     }
-    @objc func showTaskLog(){taskLog.show()}
-    @objc func closeTaskLog(){taskLog.close()}
+    @objc func showTaskLog(){taskLog?.show()}
+    @objc func closeTaskLog(){taskLog?.close()}
     @objc func models(){ NSWorkspace.shared.open(layout.runtime.appendingPathComponent("weights")) }
     @objc func openSwap(){ web.evaluateJavaScript("window.focusCharacterSwap?.();void 0") }
     @objc func openShots(){ web.evaluateJavaScript("document.getElementById('sgBoardOpen')?.click();void 0") }
@@ -425,7 +456,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         if x.hasPrefix("imageLog:"),web.url==endpoint,endpoint != nil {
             let key=String(x.dropFirst("imageLog:".count))
             if key.range(of:#"^[0-9]{8}-[0-9]{6}-[a-f0-9]{8}$"#,options:.regularExpression) != nil {
-                taskLog.show(job:key)
+                taskLog?.show(job:key)
             }
             return
         }

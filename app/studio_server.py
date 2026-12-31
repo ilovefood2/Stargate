@@ -102,9 +102,33 @@ def image_progress(line):
     return clean
 
 def stage(t,line):
+    # Duplicate boundary reports are not new work. Only changed stage/count
+    # updates the clock, not an ordinary log line or health poll.
+    def mark(key):
+        if t.get("_progress_key") != key:
+            t.update(_progress_key=key, _progress_stamp=time.monotonic())
+
+    def clear_video_timing():
+        t.pop("_video_timing",None)
+
     if line.startswith("INPUT "):
+        clear_video_timing()
+        mark(("input",line[6:86]))
         t.update(input_stage=line[6:86],note=line[6:86],step=None,total=None,progress=0)
         return True
+    # Use measured renderer timings for a per-pass estimate. An enqueued
+    # denoise step is not a guarantee that the final output is ready.
+    timing=re.fullmatch(r"TIMING 采样 (\d+)/(\d+) · 本步 ([\d.]+) s · 累计 ([\d.]+) s · 平均 ([\d.]+) s/步",line)
+    if timing:
+        done,total=int(timing[1]),int(timing[2])
+        try:average=float(timing[5])
+        except ValueError:return False
+        if not t.get("image") and 0<done<=total and 0<average<86400:
+            previous=t.get("_video_timing")
+            if not previous or previous[:2]!=(done,total):
+                t["_video_timing"]=(done,total,average)
+                mark(("sample",done,total))
+        return False  # Keep the timing line in the normal task log.
     if not line.startswith(("PROGRESS video VAE encoder ","PROGRESS Qwen vision ")):
         if line.startswith(("PROGRESS ","STAGE ")):t.pop("input_stage",None)
     if line.startswith("STAGE 人物设定图 "):
@@ -114,14 +138,20 @@ def stage(t,line):
     elif line.startswith("STAGE 合成人物设定图"):
         t.pop("sheet_view",None)
     m=re.match(r'PROGRESS (.+) (\d+)/(\d+)',line)
-    if m and int(m[3])>0:
+    if m and 0<=int(m[2])<=int(m[3]) and int(m[3])>0:
         current,total=int(m[2]),int(m[3])
+        sampling=m[1] in ("denoise","denoise enqueue")
+        if not sampling or current==0:
+            clear_video_timing()
+        mark(("sample" if sampling else m[1],current,total))
         t.update(note=m[1],step=current,total=total,progress=min(99,(200*current+total)//(2*total)))
         if m[1]=="图片采样" and current<total:
             t.setdefault("sampling",time.monotonic())
             t.setdefault("first_step",current)
         return True
     if line.startswith(("STAGE ","Metal ·","PLAN ","Apple backend")):
+        clear_video_timing()
+        mark(("stage",line[:88]))
         t.update(note=line.removeprefix("STAGE ")[:88],step=None,total=None,progress=0)
     return False
 
@@ -175,7 +205,18 @@ def job_status(k):
         start=data.pop("started",None)
         sample=data.pop("sampling",None)
         first=data.pop("first_step",0)
+        data.pop("_progress_key",None)
+        updated=data.pop("_progress_stamp",None)
+        video_timing=data.pop("_video_timing",None)
         data["elapsed"]=max(0,int(end-(start if start is not None else queued)))
+        if data["status"]=="running":
+            if updated is not None or start is not None:
+                data["progress_age"]=max(0,int(end-(updated if updated is not None else start)))
+            if video_timing and data.get("note") in ("denoise","denoise enqueue"):
+                done,total,average=video_timing
+                if done==data.get("step") and total==data.get("total") and done>=2 and done<total:
+                    data["video_step_average"]=round(average,1)
+                    data["video_sampling_left"]=max(1,round((total-done)*average))
         if t["status"]=="queued":
             data["ahead"],data["waiting_for"]=waiting_detail(k)
         if t["status"]=="running" and t.get("note")=="图片采样" and sample is not None:
@@ -619,14 +660,29 @@ def latest_video():
     raise ValueError("没有可恢复的视频任务")
 
 def machine():
-    def call(*argv):return sp.check_output(argv,encoding="utf8").strip()
+    def call(*argv):return sp.check_output(argv,encoding="utf8",timeout=2).strip()
+    result=dict(ok=True,gpu=os.getenv("STARGATE_GPU","Apple Silicon"))
     total=int(os.environ.get("STARGATE_RAM",0))
-    try:raw=call("/usr/bin/vm_stat")
-    except Exception:return dict(ok=True,gpu=os.getenv("STARGATE_GPU","Apple Silicon"))
-    size=int(re.search(r'page size of (\d+)',raw)[1])
-    mem={k:int(n)*size for k,n in re.findall(r"^([^:]+):\s+(\d+)",raw,re.M)}
-    used=sum(mem.get(x,0) for x in ("Pages active","Pages wired down","Pages occupied by compressor"))
-    return dict(ok=True,gpu=os.getenv("STARGATE_GPU","Apple Silicon"),ram_total=total,ram_used=used)
+    try:
+        raw=call("/usr/bin/vm_stat")
+        size=int(re.search(r'page size of (\d+)',raw)[1])
+        mem={k:int(n)*size for k,n in re.findall(r"^([^:]+):\s+(\d+)",raw,re.M)}
+        used=sum(mem.get(x,0) for x in ("Pages active","Pages wired down","Pages occupied by compressor"))
+        if total>0:result.update(ram_total=total,ram_used=min(total,used))
+    except (OSError,ValueError,TypeError,sp.SubprocessError):pass
+    try:
+        raw=call("/usr/sbin/sysctl","-n","vm.swapusage")
+        match=re.search(r"used =\s*([\d.]+)([KMG])",raw)
+        if match:result["swap_used"]=round(float(match[1])*{"K":1024,"M":1024**2,"G":1024**3}[match[2]])
+    except (OSError,ValueError,sp.SubprocessError):pass
+    try:
+        from resource_guard import pressure_level
+        result["pressure"]={1:"normal",2:"warn",4:"critical"}.get(pressure_level(),"unknown")
+    except (OSError,ImportError):pass
+    try:result["disk_free"]=shutil.disk_usage(ROOT).free
+    except OSError:pass
+    return result
+
 def sample():
     key=time.strftime("%Y%m%d-%H%M%S-")+uuid.uuid4().hex[:8]
     d=HISTORY/key
@@ -856,10 +912,10 @@ class Handler(BaseHTTPRequestHandler):
                 return materials.image_cover(im.image_file(key[len("still-cover/"):]))
             if key.startswith("history/cover/"):
                 return materials.video_cover(j.video_file(key[len("history/cover/"):]))
-            if key in ("models","loras","text_encoders","vae"):
+            if key in ("models","loras","text_encoders","vae","catalog"):
                 catalog=j.catalog_ui(remote=True) if params.get("colab")==["1"] else j.catalog_ui()
-                result={key:catalog[key]}
-                if key=="models":result.update(paths=mp.describe(mp.read()),encoder_paths=catalog.get("encoder_paths",{}))
+                result=catalog.copy() if key=="catalog" else {key:catalog[key]}
+                if key in ("models","catalog"):result.update(paths=mp.describe(mp.read()),encoder_paths=catalog.get("encoder_paths",{}))
                 return result
             if key=="log-focus":return log_focus()
             if key=="logs":
@@ -921,4 +977,5 @@ def main():
         for k,p in list(running.items()):
             try:p.wait(timeout=195 if tasks.get(k,{}).get("cloud") else 5)
             except sp.TimeoutExpired:pass
+        with guard:queue_renderer.close()
 if __name__=="__main__":main()

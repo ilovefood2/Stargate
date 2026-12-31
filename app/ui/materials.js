@@ -300,6 +300,7 @@
       chooseMode("viggle");renderViggleRefs();return true;
     }
     const refs=state.refAssets;
+    let remap=null;
     const bound=refs.videos.filter(v=>v.audioPath).length;
     const magi=window.magiStudio?.active?.();
     if(magi&&target.startsWith("audio-"))fail("MAGI-2 不支持绑定音轨，请解绑并添加为独立音频。");
@@ -308,11 +309,13 @@
       if(!slot||items.length!==1||items[0].kind!=="audio")fail("请选择一条要绑定的音频");
       if(!slot.audioPath && bound+refs.audios.length>=3)fail("最多使用三条音频（含绑定音轨）");
       if(slot.audioPath&&!studioLocale.confirm("替换视频的已绑定音轨？"))return false;
+      const before=refIdentities();
       slot.audioFile={name:items[0].name};slot.audioPath=items[0].path;
+      remap=remapReferencePrompt(before,refIdentities());
     }else{
       for(const [key,limit] of Object.entries(REF_LIMITS)){
         const count=items.filter(i=>i.kind+"s"===key).length;
-        if(refs[key].length+count+(key==="audios"?bound:0)>limit)
+        if(refs[key].length+count>limit)
           fail(magi?"多素材参考 · 最多 9 张图片、3 段视频、3 段独立音频。":"参考生成最多 9 张图片、4 条视频、3 条音频（含绑定音轨）");
       }
       if(!magi&&Object.values(refs).flat().length+items.length+bound>12)
@@ -324,7 +327,7 @@
         refs[i.kind+"s"].push(entry);
       }
     }
-    chooseMode("ref2v");renderRefs();return true;
+    chooseMode("ref2v");renderRefs();applyRefRemap(remap);return true;
   }
   window.sgApplyMedia=applyMedia;
   window.browseMaterials=(pick)=>{

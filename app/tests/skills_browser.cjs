@@ -35,7 +35,7 @@ w.fetch=async(url,r)=>{
 (async()=>{
   const scripts=read("webui.py").split("SCRIPTS = (")[1].split(")")[0].match(/[a-z_]+\.js/g).filter(n=>n!=="start.js");
   w.eval("const studioEnglish="+read("ui/en.json")+";\n"+scripts.map(f=>read("ui/"+f)).join("\n;\n")+
-    ";\nwindow.ex={state,stargateBoard,bindEvents,extraVideo,imReadOptions,imApplyOptions,imReferences,imState,renderRefs,renderViggleRefs,swapStudio,videoDraft,imBatchPlan,imProgress};");
+    ";\nwindow.ex={state,stargateBoard,bindEvents,extraVideo,imReadOptions,imApplyOptions,imReferences,imState,renderRefs,renderViggleRefs,swapStudio,videoDraft,imBatchPlan,imProgress,selectPicture,imSheetBounds};");
   const {state,stargateBoard:board,extraVideo}=w.ex;
   state.models=[{name:"base",variant:"ref2va",family:"minimax-h3",format:"safetensors",available:true}];
   $("modelSelect").add(new w.Option("base","base"));
@@ -125,6 +125,41 @@ w.fetch=async(url,r)=>{
   $("imGenerate").click();imApplyOptions(sheet);assert.ok($("imSheet").checked);
   $("imBackend").value="h3";assert.equal(imReadOptions().character_sheet,true);
   imReferences([]);$("imPrompt").value="角色";imApplyOptions({image_engine:"generate"});assert.ok(!imReadOptions().character_sheet);
+  // Four auto-generated views are not selectors and must not submit a job.
+  $("imSheet").click();
+  assert.equal($("imSheetOptions").querySelectorAll(".sheetLayout li").length,4);
+  assert.equal($("imSheetOptions").querySelectorAll(".sheetLayout button, .sheetLayout [tabindex]").length,0);
+  $("imSheetOptions").querySelector("li:last-child").click();assert.ok($("imSheet").checked);
+  const buttons=Array.from($("imSheetPreview").querySelectorAll("button"));
+  const image=$("imOutput"),canvas=$("imSheetPanel"),draws=[];
+  let loaded=false,naturalWidth=1440,naturalHeight=1088;
+  Object.defineProperties(image,{complete:{get:()=>loaded},naturalWidth:{get:()=>loaded?naturalWidth:0},naturalHeight:{get:()=>loaded?naturalHeight:0}});
+  canvas.getContext=()=>({drawImage:(img,...args)=>{assert.equal(img,image);draws.push(args)}});
+  $("imageStudio").showModal();
+  const stored={name:"fixture-sheet.png",character_sheet:true,width:1440,height:1088,steps:40,seed:42};
+  const jobsBefore=writes.length;
+  const selected=()=>buttons.findIndex(b=>b.getAttribute("aria-pressed")==="true");
+  w.ex.selectPicture(stored);
+  assert.ok(!$("imSheetPreview").hidden);assert.ok(buttons.slice(1).every(b=>b.disabled));
+  loaded=true;image.dispatchEvent(new w.Event("load"));assert.ok(buttons.every(b=>!b.disabled));
+  for (const [i,x,width] of [[1,0,480],[2,480,320],[3,800,320],[4,1120,320]]){
+    buttons[i].click();assert.equal(selected(),i);
+    assert.deepEqual(draws.at(-1),[x,0,width,1088,0,0,width,1088]);
+    assert.equal(canvas.width,width);assert.equal(canvas.height,1088);
+    assert.ok(!canvas.hidden&&image.hidden);assert.equal(imState.selected,stored);
+  }
+  w.ex.selectPicture({...stored});assert.equal(selected(),4,"refreshing the same result preserves preview");
+  buttons[0].click();assert.ok(canvas.hidden&&!image.hidden);assert.equal(selected(),0);
+  for(const [w0,h0,c] of [[1152,864,256],[1728,1280,384]]){
+    assert.deepEqual(Array.from(w.ex.imSheetBounds(w0,h0,4)),[w0-c,0,c,h0]);
+  }
+  buttons[2].click();w.ex.selectPicture({...stored,name:"next-sheet.png"});assert.equal(selected(),0);
+  naturalWidth=1024;naturalHeight=1024;image.dispatchEvent(new w.Event("load"));
+  assert.ok(buttons.slice(1).every(b=>b.disabled),"unrecognized sheet dimensions cannot be cropped");
+  w.ex.selectPicture({name:"normal.png",width:1024,height:1024});assert.ok($("imSheetPreview").hidden);
+  w.ex.selectPicture(null);assert.ok(image.hidden&&canvas.hidden);
+  $("imageStudio").close();assert.equal(writes.length,jobsBefore);
+  imApplyOptions({image_engine:"generate"});
   state.refAssets.images=files.slice(0,3);renderRefs();
   $("prompt").value="<Picture 3> <Picture 1> <Picture 2> <Picture 10> <Subject 2>";
   drag("refImages",".filled",2,0);

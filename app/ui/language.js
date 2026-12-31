@@ -40,6 +40,10 @@ const studioLocale = (() => {
     [/^系统短时间内大量写入交换空间（(.+)），内存压力(.+)$/, (_,size,level) => "High swap writes ("+size+") · Pressure "+lookup(level)],
     [/^文件不可用 · (.+)。请检查模型路径或连接外置盘。$/, (_,names) =>
       "Unavailable: " + names.split("、").map(lookup).join(", ") + ". Check model paths or connect the external drive."],
+    [/^当前模式缺少模型 · (.+)。请检查模型路径或连接外置盘。$/, (_,names) =>
+      "Missing for this mode: " + names.split("、").map(lookup).join(", ") + ". Check Model Paths or connect the external drive."],
+    [/^磁盘剩余 ([\d.]+G)$/, "Disk free $1"],
+
     [/^请选择 (\.\w+(?: 或 \.\w+)*) 文件$/, (_,types) => "Select a " + types.replaceAll(" 或 "," or ") + " file."],
     [/^模型层数与 (.+) 不符$/, "Layer count does not match $1."],
     [/^路径标出了 (.+)，请检查所选模型类型$/, "The path identifies $1. Check the selected model type."],

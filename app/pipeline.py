@@ -1,5 +1,6 @@
 """Local worker for Stargate. One JSON request on stdin, line events on stdout."""
 import bisect
+import errno
 import fcntl
 import io
 import json
@@ -8,13 +9,15 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess as sp
 import sys
 import tempfile
+import threading
 import time
 import uuid
 import zipfile
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 
 GIB = 1024**3
 ROOT = Path(sys.argv[1]).resolve() if __name__=="__main__" and len(sys.argv)>1 else Path.cwd().resolve()
@@ -264,13 +267,80 @@ def export(source,dest,quality,duration=None,audio=None,mute=False,crf=14,keep_e
     part.rename(dest)
     say("RESULT " + str(dest))
 
-def model_lock():
-    # Match zsystem flock (POSIX F_SETLK). On macOS an additional BSD
-    # flock on the same file would reject our own POSIX lock.
-    lock = (MODELS/".pih3.lock").open("a+")
+def host_model_lock_path():
+    # Every new-version local project consumes the same unified memory/GPU.
+    # Keep the persistent inode in Application Support, not a purgeable cache.
+    return Path.home()/"Library/Application Support/Stargate/.model-resource.lock"
+
+
+def project_model_lock_path():
+    # A misplaced developer build must not silently create a second lock
+    # while an older app is using the real project's legacy Pi-H3 lock.
+    root = MODELS.parent
+    if not MODELS.is_dir() and (root/".git").exists() and (root/"app/pipeline.py").is_file():
+        raise ValueError("当前是源码工作目录，请重新打开并选择原模型项目。")
+    return MODELS/".pih3.lock"
+
+
+def legacy_model_lock_path(project):
+    # The installed app can be opened with another project. Its original
+    # project may still be used by an older release without the host lock.
+    value=os.environ.get("STARGATE_LEGACY_MODELS")
+    if not value:return None
+    path=Path(value)/".pih3.lock"
+    require(path.is_absolute(),"模型锁文件无效，请检查项目路径。")
     try:
+        if path.resolve()==project.resolve():return None
+        if path.samefile(project):return None
+    except FileNotFoundError:pass
+    except (OSError,RuntimeError) as exc:
+        raise ValueError("无法访问模型锁目录，请检查项目路径、磁盘连接与写入权限。") from exc
+    return path
+
+
+def _take_model_lock(path, stack, create=True):
+    try:
+        # An explicitly chosen new project may not have a models directory yet.
+        # Existing directories, links to external models and lock inodes stay put.
+        flags=os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK
+        if create:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            flags|=os.O_CREAT
+        fd=os.open(path,flags,0o600)
+    except OSError as exc:
+        raise ValueError("无法访问模型锁目录，请检查项目路径、磁盘连接与写入权限。") from exc
+    try:
+        lock=stack.enter_context(os.fdopen(fd,"r+"))
+    except BaseException:
+        os.close(fd)
+        raise
+    require(stat.S_ISREG(os.fstat(lock.fileno()).st_mode),"模型锁文件无效，请检查项目路径。")
+    try:
+        # Match zsystem flock (POSIX F_SETLK). BSD flock would not interoperate.
         fcntl.lockf(lock,fcntl.LOCK_EX|fcntl.LOCK_NB,0,0,os.SEEK_SET)
-    except BlockingIOError:
-        lock.close()
-        raise ValueError("另一个 Pi-H3 任务正在运行，请稍后重试。")
-    return lock
+    except OSError as exc:
+        if exc.errno in (errno.EACCES,errno.EAGAIN):
+            raise ValueError("另一个 Pi-H3 任务正在运行，请稍后重试。") from exc
+        raise ValueError("无法取得模型锁，请检查项目路径、磁盘连接与写入权限。") from exc
+
+
+# POSIX record locks are process-owned. A second thread in the same process
+# must not reacquire and close a descriptor that releases the first lock.
+_model_thread_lock=threading.Lock()
+
+
+@contextmanager
+def model_lock():
+    # Acquire the very same project inode older versions and Pi-H3 scripts
+    # use, then the per-user resource lock shared across new-version projects.
+    # If either is busy, ExitStack releases every acquired descriptor.
+    require(_model_thread_lock.acquire(blocking=False),"另一个 Pi-H3 任务正在运行，请稍后重试。")
+    try:
+        with ExitStack() as stack:
+            project=project_model_lock_path()
+            legacy=legacy_model_lock_path(project)
+            if legacy:_take_model_lock(legacy,stack,create=False)
+            _take_model_lock(project,stack)
+            _take_model_lock(host_model_lock_path(),stack)
+            yield
+    finally:_model_thread_lock.release()

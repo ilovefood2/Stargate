@@ -1,6 +1,7 @@
 """Resolve only local catalog entries and private media IDs into worker inputs."""
 from pathlib import Path
-import sys, re, os, json, secrets, math, tempfile, signal, subprocess
+import sys, re, os, json, secrets, math, tempfile, signal, subprocess, stat, threading
+from contextlib import nullcontext
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import pipeline as g
 import swap
@@ -571,38 +572,71 @@ def pool_key(s):
     return hashlib.sha256(repr((models,s["mode"]=="ref2v",s.get("strength"),s.get("metal_mode"),s.get("spark"),s.get("spectral"),s.get("dna"))).encode()).hexdigest()
 
 
+def borrowed_pool(s):
+    """Only a compatible worker borrowing the server's actual resident pipes."""
+    raw=os.environ.get("STARGATE_POOL")
+    if not raw:return None
+    try:
+        key,pid,writer,reader,model,owner=json.loads(raw)
+        require(s.get("resident") and s["backend"]=="metal" and key==pool_key(s) and owner==os.getppid(),"常驻模型已改变，请重试")
+        require(pid>0 and writer!=reader and min(writer,reader)>2 and
+                all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in (writer,reader)),"常驻模型连接无效，请重试")
+        return pid,writer,reader,model
+    except (TypeError,ValueError,KeyError,OSError) as exc:
+        raise ValueError("常驻模型连接无效，请重试") from exc
+
+
+def local_resource_context(s):
+    # The queue server owns the model lease from before renderer initialization
+    # until renderer exit; POSIX locks cannot be transferred to the worker.
+    return nullcontext() if borrowed_pool(s) else g.model_lock()
+
+
 class QueueRenderer:
-    """Single consumer. The server retains both pipe ends between matching jobs."""
+    """Single consumer. Retain pipes and the resource lease across compatible jobs."""
     def __init__(self):
-        self.session=self.folder=self.key=None
+        self.session=self.folder=self.key=self.lease=None
+        self._guard=threading.RLock()
 
     def close(self):
-        if self.session:
-            self.session.__exit__()
-            self.session=None
-        if self.folder:
-            self.folder.cleanup()
-            self.folder=None
-        self.key=None
+        with self._guard:
+            try:
+                if self.session:self.session.__exit__()
+            finally:
+                self.session=None
+                try:
+                    if self.folder:self.folder.cleanup()
+                finally:
+                    self.folder=self.key=None
+                    if self.lease:
+                        lease,self.lease=self.lease,None
+                        lease.__exit__(None,None,None)
 
     def prepare(self,body):
-        if body.get("params",{}).get("resident") and not body.get("cloud"):
-            s=resolve(body)
-            if s.get("resident") and s["backend"]=="metal":
-                key=pool_key(s)
-                if not self.session or self.key!=key or self.session.proc.poll() is not None:
-                    self.close()
-                    self.folder=tempfile.TemporaryDirectory(dir=RT,prefix=".metal-pool-")
-                    self.session=MetalSession(s,Path(self.folder.name))
-                    self.session.start()
-                    self.key=key
-                proc=self.session.proc
-                fds=(proc.stdin.fileno(),proc.stdout.fileno())
-                info=[key,proc.pid,*fds,str(self.session.model)]
-                return dict(env=dict(g.CLEAN,STARGATE_POOL=json.dumps(info)),pass_fds=fds)
-        self.close()
-        return dict(env=g.CLEAN)
-
+        with self._guard:
+            if body.get("params",{}).get("resident") and not body.get("cloud"):
+                s=resolve(body)
+                if s.get("resident") and s["backend"]=="metal":
+                    key=pool_key(s)
+                    if not self.session or self.key!=key or self.session.proc.poll() is not None:
+                        self.close()
+                        lease=g.model_lock()
+                        lease.__enter__()  # Before directory/model initialization or child launch.
+                        self.lease=lease
+                        try:
+                            self.folder=tempfile.TemporaryDirectory(dir=RT,prefix=".metal-pool-")
+                            self.session=MetalSession(s,Path(self.folder.name))
+                            self.session.start()
+                            self.key=key
+                        except BaseException:
+                            self.close()
+                            raise
+                    proc=self.session.proc
+                    fds=(proc.stdin.fileno(),proc.stdout.fileno())
+                    info=[key,proc.pid,*fds,str(self.session.model),os.getpid()]
+                    return dict(env=dict(g.CLEAN,STARGATE_POOL=json.dumps(info)),pass_fds=fds)
+            self.close()
+            return dict(env=g.CLEAN)
 
 class BorrowedRenderer:
     def __init__(self,pid,writer,reader):
@@ -619,10 +653,10 @@ class MetalSession:
     """Own a timeline renderer or borrow one from the serial queue."""
     def __init__(self,s,folder):
         self.spark=s.get("spark")
-        pool=os.environ.pop("STARGATE_POOL",None)
+        pool=borrowed_pool(s)
         if pool:
-            key,pid,writer,reader,model=json.loads(pool)
-            require(key==pool_key(s),"常驻模型已改变，请重试")
+            os.environ.pop("STARGATE_POOL",None)
+            pid,writer,reader,model=pool
             self.model=Path(model)
             self.proc=BorrowedRenderer(pid,writer,reader)
             say(f"STAGE Metal · 队列常驻 · PID {pid}")
@@ -791,7 +825,7 @@ def work(data,dest):
     if "clip" in s:say("ENCODER "+s.get("donor",s["clip"]))
     if data["params"].get("duration_mode")=="auto":say(f"PLAN 自动时长 · {s['seconds']:.3g} 秒 · {s['frames']} 帧采样")
     g.room(dest,(5 if s["quality"]=="4k" else 3)*GIB)
-    with g.model_lock(),tempfile.TemporaryDirectory(dir=dest,prefix=".scratch-") as scratch:
+    with local_resource_context(s),tempfile.TemporaryDirectory(dir=dest,prefix=".scratch-") as scratch:
         if s.get("live_preview"):s["preview_file"]=str(dest/"preview.jpg")
         if s.get("spectral"):
             import metal_passes

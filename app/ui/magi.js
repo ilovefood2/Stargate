@@ -1,7 +1,6 @@
 // One reviewed job per click. Switching the model never switches compute.
 window.magiStudio=(()=>{
-  const button=$("magiButton");
-  if(!button)return {};
+  if(!$("modelSelect"))return {};
   const ID="magi2_int8",QTIP="magi2_qtip_2bit";
   const tiers=new Map([
     [ID,{label:"INT8 8bit",use:"极致画质",gb:"506.21"}],
@@ -54,8 +53,9 @@ window.magiStudio=(()=>{
   </form>`;
   document.body.append(dialog);
   for(const [id,tier] of tiers)$("mgPrecision").add(new Option(tier.label+" · "+tier.use+" · "+tier.gb+" GB",id));
-  // The toolbar and workbench share controls and validation, but have independent
-  // drafts. Opening a history item must never replace the workbench's references.
+  // The selected expert model is the single MAGI entry. The optional standalone
+  // draft/refinement dialog shares validation and model IDs; opening it from a
+  // history item does not replace the workbench's references.
   const panel=document.createElement("section");
   panel.id="mgInline";panel.className="section";panel.hidden=true;
   panel.innerHTML=`<div class="section-head"><span class="sec-num">04</span><h2 id="miTitle">MAGI-2</h2>
@@ -74,7 +74,11 @@ window.magiStudio=(()=>{
   summary.onclick=()=>panel.scrollIntoView({block:"nearest"});
   const status=document.createElement("p");
   status.id="miStatus";status.hidden=true;status.setAttribute("role","status");
-  $("modelSelect").after(summary,status);
+  const tools=document.createElement("button");
+  tools.type="button";tools.id="miTools";tools.className="text-btn";tools.hidden=true;
+  tools.textContent="独立草稿 / H3 精修";
+  tools.title="打开独立 MAGI-2 草稿与 H3 精修窗口，不改变当前工作台的素材";
+  $("modelSelect").after(summary,status,tools);
   $("refImages").parentElement.addEventListener("change",()=>workbench.refresh());
   $("miChange").onclick=()=>$("computeButton").click();
 
@@ -246,7 +250,7 @@ window.magiStudio=(()=>{
     return {open,fill,check,refresh,submit,draft,blocked:()=>blocked};
   }
   const modal=editor(false),workbench=editor(true);
-  button.onclick=()=>modal.open();
+  tools.onclick=()=>modal.open();
   let initialized=false,lastH3=null;
   function rememberH3(){
     const model=state.currentModel;
@@ -276,7 +280,7 @@ window.magiStudio=(()=>{
   function sync(){
     const selected=active(),changed=selected!==document.body.classList.contains("magi-active");
     document.body.classList.toggle("magi-active",selected);
-    panel.hidden=summary.hidden=!selected;
+    panel.hidden=summary.hidden=tools.hidden=!selected;
     if(!selected)status.hidden=true;
     if(selected){
       if(changed)rememberH3();

@@ -18,7 +18,7 @@
   const canStop=x=>["running","queued"].includes(x.status);
   const post=body=>api("/api/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const pageSize=40, selected=new Map();
-  let rows=[],shown=[],filteredRows=[],page=0,tab="all",paused=false,busy=false,timer=null,epoch=0;
+  let rows=[],shown=[],filteredRows=[],page=0,tab="all",paused=false,busy=false,timer=null,epoch=0,refreshFlight=null,lastFingerprint="",lastRefresh=0;
   const label=()=>{open.textContent=tr("任务管理","Tasks")+(paused?tr(" · 已暂停"," · Paused"):"");open.classList.toggle("paused",paused);};
   label();new MutationObserver(label).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
   function message(text,error=false){
@@ -104,16 +104,28 @@
     shown=shown.filter(r=>!["other","cancelling"].includes(r.status));
     controls();
   }
-  async function refresh(){
+  function refresh(){
+    // Slow disk/history requests must not overlap and invalidate one another.
+    if(refreshFlight?.id===epoch)return refreshFlight.promise;
     const id=++epoch;
-    try{
-      const data=await api("/api/tasks");
-      if(!dialog.open||id!==epoch||busy)return;
-      rows=data.items;paused=data.paused;label();
-      const index=new Map(rows.map(r=>[r.id,r.status]));
-      for(const [key,status] of selected)if(index.get(key)!==status)selected.delete(key);
-      draw();
-    }catch(e){if(dialog.open&&id===epoch)message(e.message,true);}
+    const pull=async()=>{
+      try{
+        const data=await api("/api/tasks");
+        if(!dialog.open||id!==epoch||busy)return;
+        lastRefresh=Date.now();
+        const fingerprint=JSON.stringify([data.paused,data.items]);
+        if(fingerprint===lastFingerprint)return;
+        lastFingerprint=fingerprint;
+        rows=data.items;paused=data.paused;label();
+        const index=new Map(rows.map(r=>[r.id,r.status]));
+        for(const [key,status] of selected)if(index.get(key)!==status)selected.delete(key);
+        draw();
+      }catch(e){if(dialog.open&&id===epoch)message(e.message,true);}
+      finally{if(refreshFlight?.id===id)refreshFlight=null;}
+    };
+    const promise=pull();
+    refreshFlight={id,promise};
+    return promise;
   }
   let stop=false;
   async function retry(items,report){
@@ -191,7 +203,7 @@
   }
   open.onclick=async()=>{
     if(dialog.open)return;
-    tab="all";rows=[];selected.clear();page=0;
+    tab="all";rows=[];selected.clear();page=0;lastFingerprint="";lastRefresh=0;
     dialog.innerHTML=`<header><div><h2 id="tmTitle">${tr("任务管理","Task manager")}</h2><small>${tr("当前窗口的队列与本项目历史 · 暂停只影响后续任务","Current queue and project history · Pause affects upcoming jobs only")}</small></div>
       <button id="tmPause"></button><button id="tmRefresh">${tr("刷新","Refresh")}</button><button id="tmClose">${tr("关闭","Close")}</button></header>
       <div id="tmBanner" hidden>${tr("队列已暂停。运行中的任务会继续，恢复后才启动下一项。","Paused. Running jobs continue. Resume to start the next job.")}</div>
@@ -242,14 +254,18 @@
     $("tmStopBatch").onclick=()=>{stop=true;message(tr("将在当前操作后停止","Stopping after current action"));};
     $("tmPause").onclick=async()=>{
       if(busy)return;
-      try{paused=(await post({action:"pause",paused:!paused})).paused;label();controls();await refresh();}
+      busy=true;epoch++;controls();
+      try{paused=(await post({action:"pause",paused:!paused})).paused;label();lastFingerprint="";}
       catch(e){message(e.message,true);}
+      finally{busy=false;controls();await refresh();}
     };
     $("tmCancel").onclick=()=>act("cancel");$("tmTrash").onclick=()=>act("trash");$("tmRetry").onclick=()=>act("retry");
     $("tmClose").onclick=()=>dialog.close();$("tmRefresh").onclick=refresh;
     shown=[];filteredRows=[];
     dialog.showModal();controls();await refresh();
-    if(dialog.open)timer=setInterval(()=>{if(!busy&&!document.hidden)refresh();},3500);
+    if(dialog.open)timer=setInterval(()=>{
+      if(!busy&&!document.hidden&&(rows.some(live)||Date.now()-lastRefresh>10000))refresh();
+    },3500);
   };
   dialog.oncancel=e=>{if(busy)e.preventDefault();};
   dialog.onclose=()=>{epoch++;clearInterval(timer);};

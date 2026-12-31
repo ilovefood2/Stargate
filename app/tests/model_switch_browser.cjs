@@ -58,6 +58,8 @@ async function modelTo(m){$("glDeepModel").value=m;$("glDeepModel").oninput();aw
   state.expertMode=state.serviceReady=true;state.mode="t2v";await loadModels();bindEvents();
   const magi=w.magiStudio.id;
   assert.equal(magi,"magi2_int8");
+  assert.equal($("magiButton"),null,"No duplicate top MAGI entry");
+  assert.ok($("miTools").hidden,"Standalone tools only appear for selected MAGI model");
   assert.equal($("modelSelect").value,models[0].name);
   assert.equal($("modelSelect").lastElementChild.label,"Sand.ai");
   const precisionIDs=[magi,"magi2_w4a8","magi2_qtip_2bit"];
@@ -65,8 +67,15 @@ async function modelTo(m){$("glDeepModel").value=m;$("glDeepModel").oninput();aw
   $("prompt").value="windmill";$("steps").value="27";
   change("modelSelect",magi);await tick();
   assert.equal($("mgInline").hidden,false);
+  assert.ok(!$("miTools").hidden);
+  await $("miTools").onclick();
+  assert.ok($("magiStudio").open);
+  assert.equal($("mgPrecision").value,magi);
+  assert.equal(jobs.length,0);
+  $("mgClose").click();
   assert.equal($("miSec").value,"1");
   change("modelSelect",models[0].name);
+  assert.ok($("miTools").hidden);
   assert.equal($("steps").value,"27","restored H3 sampling");
   change("modelSelect",magi);await tick();
   assert.ok($("btnGenerate").disabled);

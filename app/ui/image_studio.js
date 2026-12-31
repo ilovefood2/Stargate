@@ -2,6 +2,10 @@
 Object.assign(studioEnglish,{
   "人物设定图":"Character sheet","生成设定图":"Generate sheet","设定图尺寸":"Sheet size","用于参考生成":"Use as reference","用于人物替换":"Use for swap",
   "脸部特写":"Portrait","正面":"Front","左侧":"Profile","背面":"Back",
+  "自动生成顺序":"Automatic generation order",
+  "四个视角依次生成，无需逐项选择。完成后可分别预览。":"All four views are generated in order. No selection is needed. Inspect them individually when finished.",
+  "人物设定图局部预览":"Character sheet views","整张":"Full sheet",
+  "点击切换预览视角，下方操作仍使用整张设定图。":"Click to inspect a view. Actions below still use the full sheet.",
   "可只写人物描述，或用首图定脸、其余图补充服装。逐栏检查构图、朝向和脚部，不合格的视角最多重试两次。":"Describe the character, or use the first photo for identity and others for wardrobe. Framing, direction and feet are checked before assembly. Each failed view gets up to two retries.",
   "正面特写":"Headshot","正面全身":"Front","左侧全身":"Left profile","背面全身":"Back",
   "检查人物视角":"Checking view","合成人物设定图":"Assembling character sheet",
@@ -84,7 +88,9 @@ imageStudio.innerHTML = `
           <label><input type="radio" name="imMode" id="imSheet" value="sheet"><span>人物设定图</span></label>
         </div>
         <div id="imSheetOptions" hidden>
-          <div class="sheetLayout"><span>脸部特写</span><span>正面</span><span>左侧</span><span>背面</span></div>
+          <p class="im-help sheetOrderTitle">自动生成顺序</p>
+          <ol class="sheetLayout" role="list" aria-label="自动生成顺序"><li><span>1</span>脸部特写</li><li><span>2</span>正面</li><li><span>3</span>左侧</li><li><span>4</span>背面</li></ol>
+          <p class="im-help">四个视角依次生成，无需逐项选择。完成后可分别预览。</p>
           <p class="im-help">可只写人物描述，或用首图定脸、其余图补充服装。逐栏检查构图、朝向和脚部，不合格的视角最多重试两次。</p>
           <div class="im-row"><label for="imSheetSize">设定图尺寸</label><select id="imSheetSize">
             <option value="1152x864">1152 × 864</option><option selected value="1440x1088">1440 × 1088</option><option value="1728x1280">1728 × 1280</option>
@@ -203,14 +209,24 @@ imageStudio.innerHTML = `
   </div>
   <div class="im-view">
     <div id="imCanvas"><div id="imEmpty"><svg viewBox="0 0 32 32" width="48" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="26" height="26" rx="5"/><circle cx="11" cy="11" r="3"/><path d="m4 25 8-8 4 4 6-8 7 10"/></svg>
-      <strong>图片预览</strong><p>输入提示词生成图片，也可以添加参考图进行编辑。</p></div><img alt="生成的图片" id="imOutput" hidden></div>
+      <strong>图片预览</strong><p>输入提示词生成图片，也可以添加参考图进行编辑。</p></div><img alt="生成的图片" id="imOutput" hidden><canvas id="imSheetPanel" role="img" aria-label="人物设定图局部预览" hidden></canvas></div>
+    <div id="imSheetPreview" hidden>
+      <div class="im-sheet-views" role="group" aria-label="人物设定图局部预览">
+        <button type="button" data-sheet-view="0" aria-pressed="true">整张</button>
+        <button type="button" data-sheet-view="1" aria-pressed="false" disabled>脸部特写</button>
+        <button type="button" data-sheet-view="2" aria-pressed="false" disabled>正面</button>
+        <button type="button" data-sheet-view="3" aria-pressed="false" disabled>左侧</button>
+        <button type="button" data-sheet-view="4" aria-pressed="false" disabled>背面</button>
+      </div>
+      <p class="im-help">点击切换预览视角，下方操作仍使用整张设定图。</p>
+    </div>
     <div class="im-row" id="imActions" hidden><span id="imMeta"></span><button id="imReuse">复用参数</button><button id="imReveal">在访达显示</button><button id="imSend">用作首帧</button><button id="imToRef">用于参考生成</button><button id="imToSwap">用于人物替换</button></div>
     <div class="jobReceipts" id="imReceipts" role="status"></div>
     <div class="im-library"><strong id="imCount">图片库</strong><div id="imStrip"></div></div>
   </div>
   </div>`;
 document.body.appendChild(imageStudio);
-const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null };
+const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0 };
 function imNote(text, bad = false) {
   $("imStatus").textContent = text;
   $("imStatus").classList.toggle("im-error", bad);
@@ -519,10 +535,62 @@ function imReadOptions() {
   return params;
 }
 const imageUrl = (name) => API + "/api/still/" + encodeURIComponent(name);
+// Character sheets are saved as one PNG. The native assembler stacks a portrait
+// occupying 1/3 of the width, and three equal columns of 2/9 each.
+// Crop only the preview, never replace the source image or invoke a render.
+function imSheetBounds(width,height,view) {
+  if (!["1152x864","1440x1088","1728x1280"].includes(width+"x"+height) ||
+      !Number.isInteger(view) || view<1 || view>4) return null;
+  const column=width*2/9, portrait=width-3*column;
+  return view===1 ? [0,0,portrait,height] : [portrait+(view-2)*column,0,column,height];
+}
+const imViewNames=["整张","脸部特写","正面","左侧","背面"];
+function imUpdateSheetPreview() {
+  const picture=imState.selected, img=$("imOutput"), canvas=$("imSheetPanel");
+  const sheet=!!picture?.character_sheet;
+  let ready=sheet && imageStudio.open && img.complete && img.src===imageUrl(picture.name) &&
+    !!imSheetBounds(img.naturalWidth,img.naturalHeight,1);
+  if (!ready) imState.sheetView=0;
+  const bounds=ready && imSheetBounds(img.naturalWidth,img.naturalHeight,imState.sheetView);
+  let cropped=false;
+  if (bounds) {
+    const [x,y,width,height]=bounds;
+    canvas.width=width; canvas.height=height;
+    try {
+      const ctx=canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(img,x,y,width,height,0,0,width,height);
+        canvas.setAttribute("aria-label",imViewNames[imState.sheetView]);
+        cropped=true;
+      } else ready=false;
+    } catch { ready=false; }
+  }
+  if (!cropped) {
+    imState.sheetView=0;
+    canvas.width=canvas.height=0;
+  }
+  canvas.hidden=!cropped;
+  img.hidden=!picture || cropped;
+  $("imSheetPreview").hidden=!sheet;
+  for (const button of $("imSheetPreview").querySelectorAll("button")) {
+    const view=Number(button.dataset.sheetView);
+    button.disabled=!!view && !ready;
+    button.setAttribute("aria-pressed",String(view===imState.sheetView));
+  }
+}
+$("imSheetPreview").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-sheet-view]");
+  if (!button || button.disabled || !imState.selected?.character_sheet) return;
+  imState.sheetView=Number(button.dataset.sheetView);
+  imUpdateSheetPreview();
+});
+$("imOutput").addEventListener("load",imUpdateSheetPreview);
+$("imOutput").addEventListener("error",imUpdateSheetPreview);
 function selectPicture(pic) {
+  if (pic?.name!==imState.selected?.name || pic?.cover_version!==imState.selected?.cover_version) imState.sheetView=0;
   imState.selected = pic;
   $("imEmpty").hidden = !!pic;
-  $("imOutput").hidden = $("imActions").hidden = !pic;
+  $("imActions").hidden = !pic;
   if (pic) {
     if(imageStudio.open && $("imOutput").src!==imageUrl(pic.name))$("imOutput").src=imageUrl(pic.name);
     const steps=pic.image_engine==="h3" && pic.image_strength!=null?"最多 6 步":pic.steps+" 步";
@@ -530,6 +598,7 @@ function selectPicture(pic) {
     $("imMeta").title = pic.image_engine === "ideogram" ? "Ideogram 4.6 dev · MPS" : pic.image_engine === "h3" ? "MiniMax H3 Image · Metal" : [pic.image_label, pic.image_engine === "generate" ? "标准生成" : "指令编辑",
       pic.quantize === "none" ? "不量化" : (pic.quantize ?? 4) + "-bit", "CFG " + (pic.guidance ?? 1)].join(" · ");
   } else $("imOutput").removeAttribute("src");
+  imUpdateSheetPreview();
   for (const card of $("imStrip").children)
     card.classList.toggle("selected", card.dataset.name === pic?.name);
 }
@@ -689,6 +758,7 @@ imageStudio.addEventListener("close",()=>{
   if(imageStudio.open)return;
   $("imStrip").replaceChildren();
   $("imOutput").removeAttribute("src");
+  imUpdateSheetPreview();
 });
 $("imSettings").onclick = () => window.showModelPaths("image");
 $("imChoose").onclick = () => $("imFile").click();

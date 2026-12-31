@@ -53,25 +53,48 @@ assert not read(1)
         ctl=jobs.QueueRenderer()
         spec=dict(mode="t2v",resident=True,backend="metal",spark=35)
         with patch.object(jobs,"RT",self.root),patch.object(g,"BIN",fake), \
-                patch.object(jobs,"resolve",return_value=spec),patch.object(g,"model_view",return_value="model"):
+                patch.object(jobs,"resolve",return_value=spec),patch.object(g,"model_view",return_value="model"), \
+                patch.object(g,"MODELS",self.root/"models"),patch.object(g,"host_model_lock_path",return_value=self.root/"host.lock"):
             try:
                 for i in range(2):
                     opts=ctl.prepare({"params":spec})
                     if not i:proc=ctl.session.proc
                     self.assertIs(proc,ctl.session.proc)
+                    self.assertNotEqual(subprocess.run(["/bin/zsh","-c","zmodload zsh/system; zsystem flock -t 0 -f lock .pih3.lock"],cwd=self.root/"models",capture_output=True).returncode,0)
+                    with self.assertRaisesRegex(ValueError,"另一个 Pi-H3"):
+                        with g.model_lock():self.fail("resident lease must exclude same-process callers")
                     code=f"""import sys
 sys.path.insert(0,{str(Path(jobs.__file__).parent)!r})
 import jobs
-with jobs.MetalSession({spec!r},None) as session:
-    assert session.proc.pid=={proc.pid}
-    session.run(['test','shot{i}'],{{}})
+with jobs.local_resource_context({spec!r}):
+    with jobs.MetalSession({spec!r},None) as session:
+        assert session.proc.pid=={proc.pid}
+        session.run(['test','shot{i}'],{{}})
 """
                     subprocess.run([sys.executable,"-B","-c",code],**opts,timeout=15,check=True)
                 ctl.prepare({})
                 self.assertIsNone(ctl.session)
                 self.assertEqual(proc.returncode,0)
+                with g.model_lock():pass
             finally:ctl.close()
         self.assertNotEqual(jobs.pool_key(spec),jobs.pool_key(dict(spec,spark=50)))
+
+    def test_resident_never_starts_when_locked_or_leaks_on_start_failure(self):
+        ctl=jobs.QueueRenderer()
+        spec=dict(mode="t2v",resident=True,backend="metal")
+        with patch.object(jobs,"RT",self.root),patch.object(jobs,"resolve",return_value=spec), \
+                patch.object(g,"MODELS",self.root/"models"),patch.object(g,"host_model_lock_path",return_value=self.root/"host.lock"), \
+                patch.object(g,"model_view",return_value="model") as model,patch.object(jobs.MetalSession,"start",side_effect=RuntimeError("mock fail")) as start:
+            try:
+                with g.model_lock():
+                    with self.assertRaisesRegex(ValueError,"另一个 Pi-H3"):
+                        ctl.prepare({"params":spec})
+                    model.assert_not_called();start.assert_not_called()
+                with self.assertRaisesRegex(RuntimeError,"mock fail"):
+                    ctl.prepare({"params":spec})
+                self.assertIsNone(ctl.lease);self.assertIsNone(ctl.session)
+                with g.model_lock():pass
+            finally:ctl.close()
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"ffmpeg required")
     def test_resume_after_interruption_on_other_volume(self):

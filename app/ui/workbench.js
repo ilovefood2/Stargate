@@ -24,7 +24,7 @@ function toast(e, t = "") {
     (toast._t = setTimeout(() => (a.style.display = "none"), 3e3)));
 }
 async function api(e, t) {
-  if(window.stargateCompute?.usesWorkbench() && ["/api/models","/api/loras","/api/text_encoders","/api/vae"].includes(e))
+  if(window.stargateCompute?.usesWorkbench() && ["/api/models","/api/loras","/api/text_encoders","/api/vae","/api/catalog"].includes(e))
     e+="?colab=1";
   if (t?.body instanceof FormData) {
     const f = t.body.get("file");
@@ -34,16 +34,14 @@ async function api(e, t) {
     t = { method: "POST", body: f };
   }
   const a = await fetch(API + e, t);
-  if (!a.ok) throw new Error((await a.text()).slice(0, 200));
+  if (!a.ok) {const error=new Error((await a.text()).slice(0, 200));error.status=a.status;throw error}
   return a.json();
 }
 async function init() {
   if (
     (checkService(),
     (state.statusTimer = setInterval(checkService, 4e3)),
-    await loadModels(),
-    await loadLoras(),
-    await loadSelects(),
+    await loadCatalog(),
     showConfiguredNames(),
     updateModeUI(),
     updateMPLabel(),
@@ -81,6 +79,7 @@ function syncGenerateButton() {
     if(!mediaImports.size)$("genLabel").textContent=window.stargateCompute.provider()==="local"?"生成 MAGI-2 视频":"核对 MAGI-2 云端任务";
     if($("miError").textContent)e.title=$("miError").textContent;
   }
+  window.updateWorkflowSummary?.();
 }
 async function checkService() {
   if(state.checkingService)return state.checkingService;
@@ -96,20 +95,38 @@ async function readService() {
     e = !!health.comfy_connected;
     t = true;
     window.stargateCompute?.syncRuntime?.(health);
+    if(state.initialized){
+      window.recoverActiveVideoJobs?.(health);
+      if(e&&state.catalogError&&!state.catalogLoading&&!state.serviceReady)refreshConfiguredModels().catch(()=>{});
+    }
   } catch (e) {}
   const a = $("statusChip");
   ((state.serviceReady = e || (t && videoCloud.active())),
-    e
-      ? ((a.className = "status-chip online"), ($("statusText").textContent = "本地服务就绪"))
+    (e || (t && videoCloud.active()))
+      ? ((a.className = "status-chip online"), ($("statusText").textContent = videoCloud.active()?"云端模式 · 本机服务已连接":"本地服务就绪"))
       : ((a.className = "status-chip offline"),
         ($("statusText").textContent = t
           ? "引擎加载中…（首次较慢）"
-          : "本地服务未就绪 · 若长时间无反应请查看 任务日志")),
+          : "本地服务未连接 · 查看任务日志")),
     syncGenerateButton());
   try {
     const e = await api("/api/system",{signal:globalThis.AbortSignal?.timeout?.(10000)});
     if (e.ok) {
+      state.lastMachine=e;
+      if(document.querySelector(".res-bar"))delete document.querySelector(".res-bar").dataset.stale;
+      window.updateWorkflowSummary?.();
       e.gpu && ($("gpuChip").textContent = "GPU " + e.gpu);
+      const pressure=e.pressure;
+      if($("ramChip"))$("ramChip").dataset.level=pressure==="critical"?"critical":pressure==="warn"?"warn":"";
+      const swap=$("swapChip"),disk=$("diskChip");
+      if(swap){
+        swap.hidden=!Number.isFinite(e.swap_used);
+        if(!swap.hidden){swap.textContent="Swap "+fmtGB(e.swap_used)+"G";swap.dataset.level=e.ram_total&&e.swap_used>e.ram_total*.25?"warn":""}
+      }
+      if(disk){
+        disk.hidden=!Number.isFinite(e.disk_free);
+        if(!disk.hidden){disk.textContent="磁盘剩余 "+fmtGB(e.disk_free)+"G";disk.dataset.level=e.disk_free<8*1024**3?"critical":e.disk_free<20*1024**3?"warn":""}
+      }
       const t = (e, t) => {
         const a = Math.min(100, Math.round((e / t) * 100));
         return `<span class="meter"><i class="${a > 95 ? "hot" : a > 85 ? "warn" : ""}" style="width:${a}%"></i></span>`;
@@ -121,12 +138,16 @@ async function readService() {
           ($("ramChip").innerHTML =
             `统一内存 <b>${fmtGB(e.ram_used)}</b><span class="sep">/ ${fmtGB(e.ram_total)}G</span>${t(e.ram_used, e.ram_total)}`));
     }
-  } catch (e) {}
+  } catch (e) {
+    state.lastMachine=null;
+    if(document.querySelector(".res-bar"))document.querySelector(".res-bar").dataset.stale="true";
+    window.updateWorkflowSummary?.();
+  }
 }
-async function loadSelects() {
+async function loadSelects(snapshot) {
   try {
-    const e = await api("/api/text_encoders"),
-      t = await api("/api/vae"),
+    const e = snapshot || await api("/api/text_encoders"),
+      t = snapshot || await api("/api/vae"),
       a = $("clipSelect");
     a.innerHTML = "";
     const s =
@@ -147,18 +168,24 @@ async function loadSelects() {
             ((a.value = t), (a.textContent = t), e.appendChild(a));
           }));
       };
-    (i($("vaeVideo"), n.length ? n : t.vae), i($("vaeAudio"), o.length ? o : t.vae));
+    // A missing audio/video VAE is not interchangeable with the other kind.
+    // Actual file changes are made through the model path settings.
+    for(const [el,options] of [[$("vaeVideo"),n],[$("vaeAudio"),o]]){
+      i(el,options);
+      if(!options.length)el.appendChild(new Option("文件不可用",""));
+      el.disabled=!options.length;
+    }
   } catch (e) {}
 }
-async function loadLoras() {
+async function loadLoras(snapshot) {
   try {
-    const e = await api("/api/loras"),
+    const e = snapshot || await api("/api/loras"),
       t = $("loraSelect");
     ((t.innerHTML = '<option value="">不使用 LoRA</option>'),
       e.loras.forEach((e) => {
         const a = document.createElement("option");
         ((a.value = e.name),
-          (a.textContent = `${e.label || e.name}  ·  ${e.steps || "自定"}步  ·  ${e.size_gb}G`),
+          (a.textContent = `${e.label || e.name}  ·  ${e.steps || "自定"}步  ·  ${e.available===false?"文件不可用":e.size_gb+"G"}`),
           (a.dataset.steps = e.steps || ""),
           (a.dataset.variant = e.variant),
           t.appendChild(a));
@@ -175,8 +202,11 @@ function syncModelToMode() {
 function updateModelMeta() {
   if(window.magiStudio?.sync?.())return;
   const e = state.models.find((e) => e.name === $("modelSelect").value);
-  if (((state.currentModel = e || null), updatePathLabel(e), !e))
-    return void ($("modelMeta").textContent = "");
+  if (((state.currentModel = e || null), updatePathLabel(e), !e)){
+    $("modelMeta").textContent = "";
+    modelCheckup();
+    return;
+  }
   const t = "hyperflow" === e.family,
     a = t ? "HyperFlow H3 Flash" : e.name===window.precisionStudio?.model ? "MiniMax-H3 BF16" : e.remix ? "Remix Animate v2" : e.singularity ? "Singularity V3" : "MiniMax-H3",
     s = t ? "HyperFlowLoader" : "gguf" === e.format ? "UnetLoaderGGUF" : "UNETLoader";
@@ -203,7 +233,7 @@ function updateModelMeta() {
       (i.disabled = !1),
       ($("steps").max = 40),
       ($("loraNote").textContent = "Pi-H3 使用 Euler 和标注步数。参考生成可选 Ref2V Turbo 4 / 8 步。要使用原生 20 步，请选择「不使用 LoRA」。"));
-    const t = state.loras || [],
+    const t = (state.loras || []).filter(l => l.available !== false),
       a = "ref2va" === e.variant ? "ref2v" : "fl2v",
       s = e.remix ? t.find((l) => l.pika) :
         t.find((l) => !l.fusion && l.variant === a && l.steps===8) || t.find((l) => !l.fusion && l.variant === a && !l.pika && l.steps);
@@ -218,6 +248,7 @@ function updateModelMeta() {
   $("stepsVal").textContent = $("steps").value;
   updateAdapters(true);
   window.magiStudio?.resumeH3?.(e);
+  modelCheckup();
 }
 function updateAdapters(reset = false) {
   if(window.magiStudio?.active?.())return;
@@ -228,7 +259,7 @@ function updateAdapters(reset = false) {
   $("remixPreset").hidden = !ref;
   for (const opt of $("loraSelect").options) {
     opt.disabled = !!opt.value && (state.mode === "viggle" || (opt.dataset.variant === "ref2v") !== ref ||
-      (!model?.fusion_base && state.loras.some(l => l.name === opt.value && l.fusion)));
+      state.loras.some(l => l.name === opt.value && (l.available === false || (!model?.fusion_base && l.fusion))));
   }
   if (state.mode!=="viggle" && $("loraSelect").selectedOptions[0]?.disabled) $("loraSelect").value="";
   $("sampler").disabled = false;
@@ -268,7 +299,7 @@ function updateAdapters(reset = false) {
   }
 }
 function presetAdapter(variant, steps) {
-  const exact = (state.loras || []).filter((l) => !l.fusion && l.variant === variant && l.steps === steps);
+  const exact = (state.loras || []).filter((l) => l.available !== false && !l.fusion && l.variant === variant && l.steps === steps);
   return exact.find((l) => l.name.includes("_turbo_")) || exact[0];
 }
 function pickLoraSteps(steps) {
@@ -276,15 +307,16 @@ function pickLoraSteps(steps) {
   if(window.precisionStudio?.active())return;
   if (!model || model.family === "hyperflow" || state.mode === "viggle") return;
   const variant = model.variant === "ref2va" ? "ref2v" : "fl2v";
-  const adapter = model.remix ? state.loras.find(l => l.pika) : presetAdapter(variant, steps);
+  const adapter = model.remix ? state.loras.find(l => l.pika && l.available !== false) : presetAdapter(variant, steps);
   $("loraSelect").value = adapter ? adapter.name : "";
-  // Reference generation uses native sampling when it has no accelerator.
-  $("steps").value = adapter?.steps || (variant === "ref2v" ? 20 : steps);
+  // A 4/8-step preset is only valid with the matching distilled adapter.
+  // Native H3 without the adapter defaults to its normal 20-step schedule.
+  $("steps").value = adapter?.steps || 20;
   $("stepsVal").textContent = $("steps").value;
   $("sampler").value = "euler";
   updateAdapters();
-  if (variant === "fl2v" && !adapter)
-    toast("找不到匹配的 " + steps + " 步 LoRA，使用原生 " + steps + " 步。", "error");
+  if (!adapter)
+    toast("找不到匹配的 " + steps + " 步 LoRA，使用原生 20 步。", "");
 }
 function readActiveMP() {
   const e =
@@ -469,6 +501,7 @@ function updateModeUI() {
     ($("labelFirst").textContent = "首帧图"),
     e && renderRefs(),
     t && renderViggleRefs());
+  modelCheckup();
 }
 let uploaded = { first: null, last: null };
 // A slot has exactly one current import. Commit its preview and opaque asset
@@ -573,7 +606,7 @@ function renderViggleRefs() {
         const a = `<Picture ${t + 1}>`;
         return `<div class="vg-ref has" draggable="true" tabindex="0" data-vg-idx="${t}">\n        <img src="${e.url}" alt="">\n        <button type="button" class="vg-ref-tag" data-vg-tag="${a}" title="点击插入提示词">&lt;Picture ${t + 1}&gt;</button>\n        <span class="vg-ref-label">${VG_REF_LABELS[t]||"Picture "+(t+1)}</span>\n        <button type="button" class="vg-ref-del" data-vg-del="${t}" title="移除这张图">×</button>\n      </div>`;
       }
-      return `<label class="vg-ref empty" data-vg-idx="${t}" title="点击或拖入图片">\n      <input type="file" class="vg-ref-file" data-vg-file="${t}" accept="image/*" multiple hidden />\n      <span class="vg-ref-plus">+</span>\n      <span class="vg-ref-label">${VG_REF_LABELS[t]||"Picture "+(t+1)}</span>\n      <span class="drop-hint">拖入图片</span>\n    </label>`;
+      return `<label class="vg-ref empty" tabindex="0" role="button" data-vg-idx="${t}" title="点击或拖入图片">\n      <input type="file" class="vg-ref-file" data-vg-file="${t}" accept="image/*" multiple hidden />\n      <span class="vg-ref-plus">+</span>\n      <span class="vg-ref-label">${VG_REF_LABELS[t]||"Picture "+(t+1)}</span>\n      <span class="drop-hint">拖入图片</span>\n    </label>`;
     })
     .join("");
   swapStudio.refresh();
@@ -672,13 +705,22 @@ function bindVigglePanel() {
       if (t) return (e.stopPropagation(), void insertPrompt(t.dataset.vgTag));
       const a = e.target.closest("[data-vg-del]");
       if (a) {
-        const e = parseInt(a.dataset.vgDel),
-          t = state.viggle.refs[e];
-        return (
-          releaseRef(t),
-          (state.viggle.refs.splice(e,1),state.viggle.refs.push(null)),
-          void renderViggleRefs()
-        );
+        const e = parseInt(a.dataset.vgDel,10),t=state.viggle.refs[e];
+        if(!t)return;
+        const before={picture:[...state.viggle.refs],video:[],audio:[]};
+        const after={picture:before.picture.slice(),video:[],audio:[]};
+        after.picture.splice(e,1);after.picture.push(null);
+        const change=remapReferencePrompt(before,after,true);
+        if(!change)return;
+        const pins=$("swPins")?.value.trim().split(/[,，\s]+/);
+        if(pins?.length===before.picture.filter(Boolean).length){
+          const pinIndex=before.picture.slice(0,e).filter(Boolean).length;
+          pins.splice(pinIndex,1);$("swPins").value=pins.join(", ");
+        }
+        releaseRef(t);state.viggle.refs.splice(e,1);state.viggle.refs.push(null);
+        renderViggleRefs();applyRefRemap(change);
+        if(!change.changed)toast("素材已移除，请核对提示词和分镜");
+        return;
       }
 
     }),
@@ -697,7 +739,7 @@ function bindVigglePanel() {
       }),
     ));
 }
-const REF_LIMITS = { images: 9, get videos(){return window.magiStudio?.active?.()?3:4}, audios: 3 };
+const REF_LIMITS = { images: 9, get videos(){return window.magiStudio?.active?.()?3:4}, get audios(){return window.magiStudio?.active?.()?3:Math.max(0,3-state.refAssets.videos.filter(v=>v.audioPath).length)} };
 function refTag(e, t) {
   if ("images" === e) return `<Picture ${t + 1}>`;
   if ("videos" === e) return `<Video ${t + 1}>`;
@@ -733,6 +775,32 @@ function isKindFile(e, t) {
         : e.type.startsWith("audio/"))
   );
 }
+// Keep explicit numbered media tokens attached to the same assets when
+// a deletion or a newly bound soundtrack changes the numbering.
+function refIdentities(refs=state.refAssets) {
+  return {picture:[...refs.images],video:[...refs.videos],
+    audio:[...refs.videos.filter(v=>v.audioPath),...refs.audios]};
+}
+function remapReferencePrompt(before,after,confirmRemoval=false) {
+  const maps=Object.fromEntries(Object.keys(before).map(key=>[key,before[key].map(item=>item?after[key].indexOf(item)+1:undefined)]));
+  const field=$("prompt");let removed=0;
+  const text=field.value.replace(/([<@]\s*(图片|图像|Picture|Image|视频|Video|音频|音乐|Audio)\s*)(\d+)(\s*>|\b)/gi,
+    (tag,prefix,type,num,suffix)=>{
+      const key=/^(视频|video)$/i.test(type)?"video":/^(音频|音乐|audio)$/i.test(type)?"audio":"picture";
+      const n=maps[key][+num-1];
+      if(n===undefined)return tag;
+      if(!n){removed++;return ""}
+      return prefix+n+suffix;
+    });
+  if(removed&&confirmRemoval&&!studioLocale.confirm("提示词中引用了要移除的素材。继续将删除对应标签，并自动调整其余标签编号。请重新检查当前提示词和分镜。"))return null;
+  return {text,changed:text!==field.value};
+}
+function applyRefRemap(change) {
+  if(!change?.changed)return;
+  $("prompt").value=change.text;
+  $("prompt").dispatchEvent(new Event("input",{bubbles:true}));
+  toast("参考素材编号已调整，请核对提示词和分镜");
+}
 function bindRefPanel() {
   ($("refPanel").addEventListener("click", (e) => {
     const t = e.target.closest("[data-ref-add]");
@@ -741,14 +809,19 @@ function bindRefPanel() {
     if (a) {
       e.stopPropagation();
       const { refDel: t, refIdx: s } = a.dataset;
-      return (
-        "video-audio" === t
-          ? ((state.refAssets.videos[s].audioFile = null), (state.refAssets.videos[s].audioPath = null))
-          : (function () {
-              releaseRef(state.refAssets[t].splice(parseInt(s),1)[0]);
-            })(),
-        void renderRefs()
-      );
+      const index=parseInt(s,10),before=refIdentities(),after=refIdentities();
+      const item=t==="video-audio"?state.refAssets.videos[index]:state.refAssets[t]?.[index];
+      if(!item)return;
+      if(t==="images")after.picture.splice(index,1);
+      if(t==="videos")after.video.splice(index,1);
+      if(t==="video-audio"||t==="videos"||t==="audios")after.audio=after.audio.filter(x=>x!==item);
+      const change=remapReferencePrompt(before,after,true);
+      if(!change)return;
+      if(t==="video-audio"){item.audioFile=null;item.audioPath=null;}
+      else releaseRef(state.refAssets[t].splice(index,1)[0]);
+      renderRefs();applyRefRemap(change);
+      if(!change.changed)toast("素材已移除，请核对提示词和分镜");
+      return;
     }
     const s = e.target.closest("[data-ref-copy]");
     if (s) return (e.stopPropagation(), void insertPrompt(s.dataset.refCopy));
@@ -801,8 +874,10 @@ function isFileDrag(e) {
 async function handleRefFiles(kind, input, slot=-1) {
   const list=state.refAssets[kind],old=list[slot];
   const replace=old && input.length===1;
-  const files=Array.from(input).filter(f=>isKindFile(f,kind)).slice(0,replace?1:Math.max(0,REF_LIMITS[kind]-list.length));
-  if(!files.length)return toast(list.length>=REF_LIMITS[kind]?"素材数量已达上限":"请检查素材类型","error");
+  const files=Array.from(input).filter(f=>isKindFile(f,kind));
+  if(!files.length || files.length!==input.length)return toast("请检查素材类型","error");
+  if(!replace&&files.length>Math.max(0,REF_LIMITS[kind]-list.length))
+    return toast("素材数量已达上限，请减少选择后重试","error");
   const ticket=beginMediaImport("refs-"+kind+"-"+slot);
   try{
     const entries=[];
@@ -829,13 +904,20 @@ async function handleRefFiles(kind, input, slot=-1) {
 }
 async function handleBoundAudio(file,index) {
   if(!isKindFile(file,"audios"))return toast("请上传音频文件（wav / mp3 / m4a）","error");
-  const item=state.refAssets.videos[index], ticket=beginMediaImport("audio-"+index);
+  if(window.magiStudio?.active?.())return toast("MAGI-2 不支持绑定音轨，请解绑并添加为独立音频。","error");
+  const item=state.refAssets.videos[index];
+  const room=()=>item.audioPath||state.refAssets.videos.filter(v=>v.audioPath).length+state.refAssets.audios.length<3;
+  if(!item||!room())return toast("最多使用三条音频（含绑定音轨）","error");
+  const ticket=beginMediaImport("audio-"+index);
   try{
     const path=await uploadRefFile(file);
     if(!ticket.current()||!item||item!==state.refAssets.videos[index])return;
+    if(!room())throw Error("最多使用三条音频（含绑定音轨）");
+    const before=refIdentities();
     item.audioFile={name:file.name};item.audioPath=path;
-    renderRefs();
-    toast("已为 Video "+(index+1)+" 绑定音轨","success");
+    const remap=remapReferencePrompt(before,refIdentities());
+    renderRefs();applyRefRemap(remap);
+    if(!remap.changed)toast("已为 Video "+(index+1)+" 绑定音轨","success");
   }catch(err){if(ticket.current())toast("上传失败: "+err.message,"error")}
   finally{ticket.end()}
 }
@@ -845,7 +927,7 @@ function renderRefs() {
   const e = state.refAssets;
   (($("refImgCount").textContent = `${e.images.length} / 9`),
     ($("refVidCount").textContent = `${e.videos.length} / ${REF_LIMITS.videos}`),
-    ($("refAudCount").textContent = `${e.audios.length} / 3`));
+    ($("refAudCount").textContent = `${e.audios.length} / ${REF_LIMITS.audios}`));
   $("refImages").innerHTML =
     e.images.map((e, t) => refCardHTML("images", t, e)).join("") + addCardHTML("images");
   $("refVideos").innerHTML =
@@ -854,9 +936,9 @@ function renderRefs() {
         const a = refTag("videos", t),
           s = audioTag(t),
           n = e.audioPath
-            ? `<div class="ref-audio-slot has-audio" data-audio-slot="${t}" title="点击更换音轨"><span class="slot-tag">${escapeHtml(s)}</span> ${escapeHtml(e.audioFile.name)}<button class="ref-del" data-ref-del="video-audio" data-ref-idx="${t}" title="移除音轨">×</button></div>`
-            : `<div class="ref-audio-slot" data-audio-slot="${t}" title="点击上传绑定音轨"><span class="slot-tag">${escapeHtml(s)}</span> + 绑定音轨</div>`;
-        return `<div class="ref-card filled" draggable="true" tabindex="0" data-ref-drop="videos" data-idx="${t}">\n      <button class="ref-del" data-ref-del="videos" data-ref-idx="${t}" title="移除">×</button>\n      ${e.vurl ? `<span class="ref-preview video" data-cover-url="/api/asset-cover/${encodeURIComponent(e.path)}"><span data-cover-target>▷</span></span>` : `<div class="ref-media">${escapeHtml(e.file.name)}</div>`}\n      <div class="ref-foot"><span class="ref-tag" data-ref-copy="${a}" title="点击插入提示词">${escapeHtml(a)}</span><span class="ref-name">${escapeHtml(e.file.name)}</span></div>\n      ${n}\n      <input type="file" id="refAudioFile-${t}" accept="audio/*" hidden />\n    </div>`;
+            ? `<div class="ref-audio-slot has-audio" tabindex="0" role="group" data-audio-slot="${t}" title="点击更换音轨"><span class="slot-tag">${escapeHtml(s)}</span> ${escapeHtml(e.audioFile.name)}<button class="ref-del" data-ref-del="video-audio" data-ref-idx="${t}" title="移除音轨">×</button></div>`
+            : `<div class="ref-audio-slot" tabindex="0" role="button" data-audio-slot="${t}" title="点击上传绑定音轨">+ 绑定音轨</div>`;
+        return `<div class="ref-card filled" draggable="true" tabindex="0" data-ref-drop="videos" data-idx="${t}">\n      <button class="ref-del" data-ref-del="videos" data-ref-idx="${t}" title="移除">×</button>\n      ${e.vurl ? `<span class="ref-preview video" data-cover-url="/api/asset-cover/${encodeURIComponent(e.path)}"><span data-cover-target>▷</span></span>` : `<div class="ref-media">${escapeHtml(e.file.name)}</div>`}\n      <div class="ref-foot"><span class="ref-tag" tabindex="0" role="button" data-ref-copy="${a}" title="点击插入提示词">${escapeHtml(a)}</span><span class="ref-name">${escapeHtml(e.file.name)}</span></div>\n      ${n}\n      <input type="file" id="refAudioFile-${t}" accept="audio/*" hidden />\n    </div>`;
       })
       .join("") + addCardHTML("videos");
   mediaViews.watch($("refVideos"));
@@ -864,7 +946,7 @@ function renderRefs() {
     e.audios
       .map((e, t) => {
         const a = refTag("audios", t);
-        return `<div class="ref-card filled" draggable="true" tabindex="0" data-ref-drop="audios" data-idx="${t}">\n      <button class="ref-del" data-ref-del="audios" data-ref-idx="${t}" title="移除">×</button>\n      <div class="ref-media">♪ ${escapeHtml(e.file.name)}</div>\n      <div class="ref-foot"><span class="ref-tag" data-ref-copy="${a}" title="点击插入提示词">${escapeHtml(a)}</span><span class="ref-name">Audio</span></div>\n    </div>`;
+        return `<div class="ref-card filled" draggable="true" tabindex="0" data-ref-drop="audios" data-idx="${t}">\n      <button class="ref-del" data-ref-del="audios" data-ref-idx="${t}" title="移除">×</button>\n      <div class="ref-media">♪ ${escapeHtml(e.file.name)}</div>\n      <div class="ref-foot"><span class="ref-tag" tabindex="0" role="button" data-ref-copy="${a}" title="点击插入提示词">${escapeHtml(a)}</span><span class="ref-name">Audio</span></div>\n    </div>`;
       })
       .join("") + addCardHTML("audios");
   workspaceTools.references();
@@ -872,11 +954,11 @@ function renderRefs() {
 }
 function refCardHTML(e, t, a) {
   const s = refTag(e, t);
-  return `<div class="ref-card filled" draggable="true" tabindex="0" data-ref-drop="${e}" data-idx="${t}">\n    <button class="ref-del" data-ref-del="${e}" data-ref-idx="${t}" title="移除">×</button>\n    ${"images" === e ? `<img class="ref-preview" src="${a.preview || ""}" alt="">` : `<div class="ref-media">${escapeHtml(a.file.name)}</div>`}\n    <div class="ref-foot"><span class="ref-tag" data-ref-copy="${s}" title="点击插入提示词">${escapeHtml(s)}</span><span class="ref-name">${escapeHtml(a.file.name)}</span></div>\n  </div>`;
+  return `<div class="ref-card filled" draggable="true" tabindex="0" data-ref-drop="${e}" data-idx="${t}">\n    <button class="ref-del" data-ref-del="${e}" data-ref-idx="${t}" title="移除">×</button>\n    ${"images" === e ? `<img class="ref-preview" src="${a.preview || ""}" alt="">` : `<div class="ref-media">${escapeHtml(a.file.name)}</div>`}\n    <div class="ref-foot"><span class="ref-tag" tabindex="0" role="button" data-ref-copy="${s}" title="点击插入提示词">${escapeHtml(s)}</span><span class="ref-name">${escapeHtml(a.file.name)}</span></div>\n  </div>`;
 }
 function addCardHTML(e) {
   if (state.refAssets[e].length >= REF_LIMITS[e]) return "";
-  return `<div class="ref-card add" data-ref-add="${e}" title="点击或拖入"><span>+</span><span class="add-label">${"images" === e ? "加图片" : "videos" === e ? "加视频" : "加音频"}</span>\n    <input type="file" id="refFile-${e}" accept="${acceptFor(e)}" hidden multiple /></div>`;
+  return `<div class="ref-card add" tabindex="0" role="button" data-ref-add="${e}" title="点击或拖入"><span>+</span><span class="add-label">${"images" === e ? "加图片" : "videos" === e ? "加视频" : "加音频"}</span>\n    <input type="file" id="refFile-${e}" accept="${acceptFor(e)}" hidden multiple /></div>`;
 }
 function escapeHtml(e) {
   return String(e).replace(
@@ -963,6 +1045,8 @@ async function generate() {
     return void toast(variantForMode(state.mode)==="ref2va"?"请在模型路径中配置 Ref2VA":"请在模型路径中配置 FL2VA","error");
   const t = state.mode === "viggle" ? swapStudio.prompt() : $("prompt").value.trim();
   if (!t) return void toast("请输入提示词", "error");
+  if (state.mode === "i2v" && !uploaded.first) return toast("请先选择首帧","error");
+  if (state.mode === "flf2v" && !uploaded.last) return toast("请先选择尾帧","error");
   if (state.mode === "ref2v") {
     const e = state.refAssets;
     if (!e.images.length && !e.videos.length && !e.audios.length)
@@ -990,6 +1074,7 @@ async function generate() {
     }
     const t = await videoCloud.submit(body);
     if (t.error) throw new Error(t.error);
+    if (typeof t.job_id !== "string" || !t.job_id) throw Error("服务未返回任务编号，请在任务管理中核对后重试");
     if(correctFace)$("woFace").checked=false;
     (t.warning && toast(t.warning, "error"),
       (state.currentJob = t.job_id),
@@ -1062,10 +1147,12 @@ async function pollVideoRound(){
     let t = null;
     try {
       t = await api("/api/job/" + e,{signal:globalThis.AbortSignal?.timeout?.(10000)});
-    } catch (e) {
+    } catch (err) {
+      globalThis.renderPollFailed?.(e);
       continue;
     }
     if (!state.activeJobs.includes(e)) continue;
+    globalThis.renderPollRecovered?.(e,t);
     if(state.stopping?.has(e)&&["queued","running"].includes(t.status))continue;
     if(t.status==="cancelling"){
       showStopping(e,t.elapsed);
@@ -1285,6 +1372,15 @@ let historyRevision = 0;
 function historyCard(item, reusable, regenerate) {
   const card = document.createElement("div");
   card.className = "hist-card";
+  card.tabIndex = 0;
+  card.setAttribute("role","group");
+  card.setAttribute("aria-label",item.name);
+  card.addEventListener("keydown",event=>{
+    if (event.target===card && (event.key==="Enter"||event.key===" ")) {
+      event.preventDefault();
+      card.click();
+    }
+  });
   card.title = item.name;
   card.dataset.url = API + "/api/output/" + encodeURIComponent(item.name);
   card.dataset.coverUrl = "/api/history/cover/" + encodeURIComponent(item.name);

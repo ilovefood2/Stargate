@@ -4,8 +4,8 @@ from pathlib import Path
 from pipeline import RUNTIME
 
 UI = Path(__file__).with_name("ui")
-SCRIPTS = ("language.js", "media_views.js", "workbench.js", "model_settings.js", "model_scan.js", "image_studio.js", "duration.js", "longform.js", "takes.js", "materials.js", "swap.js", "refmods.js", "finishing.js", "scale.js", "advanced.js", "assistant.js", "storyboard.js", "workspace.js", "reference_face.js", "composer.js", "draft.js", "ssh_gpu.js", "tela.js", "cloud.js", "cloud_compare.js", "skills.js", "assistant_control.js", "assistant_media.js", "glimmer.js", "render_plan.js", "magi.js", "precision.js", "inspiration.js", "task_manager.js", "start.js")
-PUBLIC = {"index.html", "style.css", "materials.css", "model_scan.css", "swap.css", "reference_face.css", "storyboard.css", "magi.css", "finishing.css", "task_manager.css", "logo.svg", "prompt-library.json"}
+SCRIPTS = ("language.js", "media_views.js", "workbench.js", "model_settings.js", "model_scan.js", "image_studio.js", "duration.js", "longform.js", "takes.js", "materials.js", "swap.js", "refmods.js", "finishing.js", "scale.js", "advanced.js", "assistant.js", "storyboard.js", "workspace.js", "reference_face.js", "composer.js", "draft.js", "ssh_gpu.js", "tela.js", "cloud.js", "cloud_compare.js", "skills.js", "assistant_control.js", "assistant_media.js", "glimmer.js", "render_plan.js", "magi.js", "precision.js", "inspiration.js", "task_manager.js", "workbench_ux.js", "start.js")
+PUBLIC = {"index.html", "style.css", "materials.css", "model_scan.css", "swap.css", "reference_face.css", "storyboard.css", "magi.css", "finishing.css", "task_manager.css", "workbench_ux.css", "logo.svg", "prompt-library.json"}
 
 
 @lru_cache(maxsize=1)

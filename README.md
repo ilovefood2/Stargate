@@ -4,7 +4,9 @@
 
 [Download for Mac](https://github.com/ilovefood2/Stargate/releases/latest) · [Watch the 6-second demo](https://github.com/ilovefood2/Stargate/releases/download/v2.36/Lake-Line-1080p.mp4) · [Changelog / 更新日志](CHANGELOG.md) · [中文使用指南](README.zh-CN.md)
 
-![Stargate showing a local render of a red train crossing an alpine lake, with the prompt and video gallery visible](docs/workbench.jpg)
+![Earlier Lake Line demonstration in Stargate 2.36](docs/workbench.jpg)
+
+*The Lake Line demonstration above was captured in 2.36. The 2.37 release reorganizes the workbench controls.*
 
 ## Example film · Lake Line
 
@@ -19,6 +21,13 @@ Rendered on a Mac with H3 FL2VA, pi-H3 1.5, four Euler steps and seed 42. The tw
 2. **Change the ending.** Edit just the second prompt. Try *A silver fish breaks the surface beside the leaf and disappears.* Select only that shot to render a new take.
 3. **Continue the journey.** Open the train clip in **Gallery** and click **Continue from Last Frame**. Try *The camera holds as the last carriage leaves the bridge. Steam drifts across the empty tracks.*
 
+## New in 2.37 · Workbench and project reliability
+
+- A clearer workbench groups creation tools, task status, resource monitoring, model checks and export choices. MAGI-2 is selected through the expert video-model selector, with standalone drafts and H3 refinement still available.
+- Character sheets generate four linked views automatically. Inspect the finished portrait, front, profile or back separately, without generating the image again or changing the full-sheet source.
+- Select your existing project when opening an app from another location. The original project's model, settings, history and legacy Pi-H3 lock remain in use. New-version projects also share a local resource lock, including resident video renderers.
+- Fixed native sampling fallback, unavailable adapters, model-setting refresh, media tag renumbering and task/log status. See the [bilingual changelog](CHANGELOG.md) for details.
+
 ## Features
 
 - **Video** · Guide H3 with keyframes, extend a take or compare a character swap with the original. MAGI-2 is also available on Hyperstack.
@@ -29,7 +38,7 @@ Rendered on a Mac with H3 FL2VA, pi-H3 1.5, four Euler steps and seed 42. The tw
 ## Get started
 
 1. On **macOS 15 or later**, install the Xcode Command Line Tools and FFmpeg (including `ffprobe`).
-2. Unzip the [Mac release](https://github.com/ilovefood2/Stargate/releases/latest). Put `Stargate.app` beside `models/` in a writable project folder. Open the app and select that folder when prompted.
+2. Unzip the [Mac release](https://github.com/ilovefood2/Stargate/releases/latest). You can put `Stargate.app` beside `models/` in a writable project folder or keep the app elsewhere. When prompted, select your existing project folder to keep its models, settings and works.
 3. Open **Model Paths** to configure your weights. For the demo, use H3 FL2VA and the pi-H3 1.5 four-step adapter.
 
 The Mac build is ad hoc signed and unnotarized. Model weights and optional Python environments are separate.
@@ -52,7 +61,7 @@ MyProject/
     └── pi_h3_1_5_4step_adapter/diffusion_pytorch_model.safetensors
 ```
 
-To build from source, run `./build.sh` at the repository root. Move the signed `Stargate.app` into your project folder before opening it.
+To build from source, run `./build.sh` at the repository root. Open the signed `Stargate.app` and select your existing writable project folder when prompted.
 
 For cloud rendering, install `uv` and run [setup_cloud.sh](app/setup_cloud.sh) from your project folder. The script creates `StargateRuntime/cloud-env` there. Choose a provider under **Compute**. Rented SSH instances can keep billing after a job stops.
 

@@ -37,7 +37,7 @@
   document.body.append(dialog);
   const run=document.createElement("div");
   run.id="renderStage"; run.hidden=true;
-  run.innerHTML='<strong></strong><span></span><progress></progress>';
+  run.innerHTML='<strong></strong><span></span><progress></progress><div class="stage-details"></div>';
   $("previewStage").after(run);
   const names={
     "text encoder":["提示词编码","Prompt encoding"],"video VAE encoder":["图像编码","VAE encoding"],
@@ -52,8 +52,9 @@
     "加载文本编码器":["加载文本编码器","Loading text encoder"],"加载素材编码器":["加载素材编码器","Loading input encoder"]
   };
   const translated=s=>(s||"").replace(/^(.+?)(?= \d+\/\d+|$)/,k=>names[k]?tr(...names[k]):k);
+  const detail=run.querySelector(".stage-details");
   window.renderStage=(id,t)=>{
-    run.hidden=false;run.dataset.job=id;
+    run.hidden=false;run.dataset.job=id;run.dataset.stale="false";
     const context=t.input_stage&&t.note!==t.input_stage?translated(t.input_stage):"";
     const label=[context,translated(t.note),t.total?t.step+"/"+t.total:""].filter(Boolean).join(" · ");
     run.querySelector("strong").textContent=[t.backend==="metal"?"Metal":t.backend==="mps"?"MPS":"",label].filter(Boolean).join(" · ");
@@ -61,8 +62,32 @@
     const bar=run.querySelector("progress");
     bar.setAttribute("aria-label",label);
     if(t.total>0){bar.max=t.total;bar.value=t.step}else bar.removeAttribute("value");
+    const parts=[];
+    if(Number.isFinite(t.progress_age))parts.push(tr("最近进展 ","Last progress ")+imTime(t.progress_age)+tr(" 前"," ago"));
+    if(Number.isFinite(t.video_step_average))parts.push(tr("每步约 ","≈ ")+imTime(t.video_step_average)+tr(" / 步"," / step"));
+    if(Number.isFinite(t.video_sampling_left))parts.push(tr("本轮采样约剩 ","This pass ≈ ")+imTime(t.video_sampling_left)+tr("（不含解码）"," (excl. decode)"));
+    if(t.progress_age>Math.max(300,2*(t.video_step_average||0))) {
+      parts.push(tr("长时间无新进展并不等于任务停止，查看任务日志。","No new progress for a while does not mean the job has stopped. Check Task Log."));
+      run.dataset.stale="true";
+    }
+    detail.textContent=parts.join(" · ");
   };
-  window.clearRenderStage=id=>{if(run.dataset.job===id)run.hidden=true};
+  window.renderPollFailed=id=>{
+    if(run.dataset.job===id||(!state.activeJobs.some(x=>x!==id&&run.dataset.job===x)&&state.activeJobs[0]===id)){
+      run.hidden=false;run.dataset.job=id;run.dataset.stale="true";
+      // The last good phase remains visible; never invent terminal state.
+      detail.textContent=tr("暂时无法更新任务状态；仍在尝试连接。请勿据此判断任务已停止。","Job status unavailable. Reconnecting; this does not confirm the job has stopped.");
+      if(!run.querySelector("strong").textContent)run.querySelector("strong").textContent=tr("任务状态待更新","Waiting for status");
+    }
+    const card=$("histGen-"+id);
+    if(card)card.dataset.statusStale="true";
+  };
+  window.renderPollRecovered=(id,t)=>{
+    const card=$("histGen-"+id);
+    if(card)delete card.dataset.statusStale;
+    if(t?.status==="queued"&&run.dataset.job===id)window.clearRenderStage(id);
+  };
+  window.clearRenderStage=id=>{if(run.dataset.job===id){run.hidden=true;delete run.dataset.job;detail.textContent=""}};
   const size=s=>s.join(" × ");
   let revision=0;
   window.reviewLocalVideo=async body=>{
