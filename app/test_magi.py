@@ -2,7 +2,7 @@
 from pathlib import Path
 from unittest.mock import patch
 import hashlib,io,json,shutil,tempfile,unittest,zipfile
-import cloud,jobs,magi,magi_fetch,finishing,model_paths as mp,colab_workbench as wb,pipeline as g
+import cloud,jobs,magi,magi_fetch,magi_worker,finishing,model_paths as mp,colab_workbench as wb,pipeline as g
 
 def body(**params):
     values=dict(mode="magi2",magi_mode="t2v",prompt="Paper windmill",fps=25,seconds=1,steps=6,
@@ -14,9 +14,16 @@ CFG=dict(provider="hyperstack",gpu="H100",minutes=45,profile="workbench",index=0
 
 class Magi(unittest.TestCase):
     def test_download_only_during_authorized_render(self):
+        for model in magi_fetch.VARIANTS:
+            with self.subTest(model=model):
+                self.check_render(model)
+
+    def check_render(self,model):
         import ssh_runner as ssh,sys
         from types import SimpleNamespace
-        q=dict(body(),cloud=dict(CFG))
+        folder=self.tmp/model
+        folder.mkdir()
+        q=dict(body(),model=model,cloud=dict(CFG))
         # Review and discard remain local.
         with patch.object(ssh,"launch") as launch,patch.object(magi_fetch,"install") as fetch:
             ticket=cloud.prepare(q,jobs.media)["ticket"]
@@ -27,14 +34,18 @@ class Magi(unittest.TestCase):
         ticket=cloud.prepare(q,jobs.media)["ticket"]
         confirmed,_=cloud.consume(ticket)
         s=jobs.resolve(confirmed)
-        packet=wb.Packet(s,self.tmp,confirmed["_photos"])
+        packet=wb.Packet(s,folder,confirmed["_photos"])
         packet.parts.append(dict(mode="t2v"));packet.write()
-        raw=(self.tmp/"input.zip").read_bytes()
-        work=self.tmp/"work";work.mkdir()
+        raw=(folder/"input.zip").read_bytes()
+        work=folder/"work";work.mkdir()
         req=dict(size=len(raw),digest=hashlib.sha256(raw).hexdigest(),gpu="H100",cache=True)
         with patch.object(sys,"stdin",SimpleNamespace(buffer=io.BytesIO(raw))):
             job=ssh.receive_job(req,work)
-        store=self.tmp/"store";store.mkdir(mode=0o700)
+        self.assertEqual(job["parts"][0]["magi_model"],model)
+        rows=json.loads((work/"magi_files.json").read_bytes())
+        self.assertEqual(rows,magi_fetch.manifest(model))
+        variant=magi_fetch.VARIANTS[model]
+        store=folder/"store";store.mkdir(mode=0o700)
         runtime=store/"stargate-magi2";runtime.mkdir(mode=0o700)
         (runtime/"env/bin").mkdir(parents=True)
         (runtime/"env/bin/python").touch();(runtime/"requirements-installed.txt").touch()
@@ -44,16 +55,69 @@ class Magi(unittest.TestCase):
             def launch(cmd,cwd,env,abort,phase):
                 calls.append(phase)
                 if phase=="magi_fetch":
+                    self.assertEqual(cmd[-2],model)
                     path=Path(cmd[-1]);self.assertTrue(path.is_relative_to(store))
-                    (path/"verified-files.json").write_text("[]")
+                    with patch.object(magi_fetch,"fetch") as fetch,patch.object(magi_fetch,"stage"), \
+                         patch.object(shutil,"disk_usage",return_value=SimpleNamespace(free=600*10**9)):
+                        magi_fetch.install(path,rows,model=model)
+                        self.assertEqual(fetch.call_count,len(rows))
                 elif phase=="inference":
                     self.assertEqual(env["HF_HUB_OFFLINE"],"1")
-                    self.assertTrue((Path(env["SG_MAGI_MODELS"])/"verified-files.json").exists())
+                    actual=magi_worker.verified_variant(job["parts"][0],Path(env["SG_MAGI_MODELS"]))
+                    self.assertEqual(actual,variant)
             with patch.object(ssh,"magi_storage",return_value=store),patch.object(ssh,"launch",side_effect=launch),patch.object(ssh,"monitor"):
                 ssh.render(dict(req,cache=cache),job,work,store,card)
             self.assertEqual(calls,["magi_fetch","inference"])
-            self.assertEqual((store/"models/MAGI-2/verified-files.json").exists(),cache)
+            self.assertEqual((store/"models/MAGI-2"/variant.marker).exists(),cache)
             self.assertFalse(list(store.glob("magi-job-*")))
+
+    def test_precision_review_and_paths(self):
+        specs={"magi2_int8":("INT8 8bit",506.21,41,"int8_convrot_sharded"),
+               "magi2_w4a8":("W4A8 4bit",295.35,41,"w4a8_sharded"),
+               "magi2_qtip_2bit":("QTIP 2bit",157.64,38,"qtip_2bit_sharded")}
+        shared=None
+        for key,(label,gb,n,folder) in specs.items():
+            data=dict(body(),model=key,cloud=CFG)
+            review=cloud.prepare(data,jobs.media)
+            self.assertEqual(review["download"],gb)
+            self.assertEqual(review["weights"]["base"],"MAGI-2 · "+label)
+            self.assertEqual(review["weights"]["clip"],"Qwen3.5-27B W4A8")
+            files={magi_fetch.location(self.tmp,r["file"]):r for r in magi_fetch.manifest(key)}
+            d=self.tmp/"diffusion_models"/folder
+            index=files.pop(d/"model.safetensors.index.json")
+            self.assertRegex(index["git"],r"^[a-f0-9]{40}$")
+            for i in range(1,n+1):
+                row=files.pop(d/f"model-{i:05}-of-{n:05}.safetensors")
+                self.assertRegex(row["sha256"],r"^[a-f0-9]{64}$")
+                self.assertEqual(row["revision"],index["revision"])
+            self.assertEqual(len(files),5)
+            if shared is None:shared=files
+            self.assertEqual(files,shared)
+            if key!=magi_fetch.QTIP:
+                with self.assertRaisesRegex(ValueError,"Hyperstack"):
+                    jobs.resolve(dict(body(),model=key))
+        self.assertEqual(len({x.marker for x in magi_fetch.VARIANTS.values()}),3)
+
+    def test_no_silent_downgrade_or_unreviewed_switch(self):
+        rows=magi_fetch.manifest("magi2_int8")
+        folder=self.tmp/"MAGI-2"
+        with patch.object(magi_fetch,"fetch") as fetch,patch.object(magi_fetch,"stage"), \
+             patch.object(shutil,"disk_usage") as disk:
+            disk.return_value.free=500*10**9
+            with self.assertRaises(magi_fetch.InsufficientSpace):magi_fetch.install(folder,rows,model="magi2_int8")
+            with self.assertRaises(ValueError):magi_fetch.install(folder,rows,model="magi2_w4a8")
+            fetch.assert_not_called()
+        marker=folder/magi_fetch.VARIANTS["magi2_int8"].marker
+        marker.write_text(json.dumps(magi_fetch.manifest(magi_fetch.QTIP)))
+        with self.assertRaises(ValueError):magi_worker.verified_variant({"magi_model":"magi2_int8"},folder)
+        with self.assertRaises(ValueError):magi.resolve(dict(body(),model="other"),jobs.media,CFG)
+        q=dict(body(),model="magi2_w4a8",cloud=CFG)
+        cloud.prepare(q,jobs.media)
+        q["model"]="magi2_int8"
+        packet=wb.Packet(jobs.resolve(q),self.tmp,q["_photos"])
+        packet.parts.append(dict(mode="t2v"))
+        with self.assertRaisesRegex(ValueError,"重新确认"):packet.write()
+        self.assertFalse((self.tmp/"input.zip").exists())
 
     def setUp(self):
         temp=tempfile.TemporaryDirectory()
@@ -125,6 +189,9 @@ class Magi(unittest.TestCase):
         with self.assertRaises(ValueError):jobs.resolve(dict(params=p,model=jobs.FL_INT8))
         review=cloud.prepare(q,jobs.media)
         self.assertTrue(any("Silent" in x for x in review["uploads"]))
+        for model in magi_fetch.VARIANTS:
+            (folder/"job.json").write_text(json.dumps(dict(mode="magi2",model=model)))
+            self.assertEqual(jobs.resolve(q)["source_movie"],str(folder/"video.mp4"))
         s=jobs.resolve(q)
         self.assertEqual(q["_photos"],wb.stamp(s))
         b=wb.Packet(s,self.tmp,q["_photos"])

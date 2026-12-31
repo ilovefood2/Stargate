@@ -45,10 +45,18 @@ def encode(samples,video_vae,audio_vae,frames,fps):
         if proc.wait():raise RuntimeError("export failed")
     with zipfile.ZipFile("result.zip","x",allowZip64=True) as z:z.write("result.mp4","result0.mp4")
 
+def verified_variant(s,models,mac=False):
+    from magi_fetch import QTIP,VARIANTS,check_manifest
+    model=s["magi_model"]
+    if mac and model!=QTIP:raise ValueError("unsupported Mac precision")
+    marker=models/VARIANTS[model].marker
+    if not marker.is_file() or marker.is_symlink():raise RuntimeError("model download incomplete")
+    return check_manifest(model,json.loads(marker.read_bytes()))
+
 def run(s,core,models,mac=False):
     import torch
-    stage("MAGI-2 initialize")
-    if not (models/"verified-files.json").is_file():raise RuntimeError("model download incomplete")
+    variant=verified_variant(s,models,mac)
+    stage("MAGI-2 initialize "+variant.label)
     n=load_modules(core,models)
     import comfy.model_management as mm,comfy.utils
     from comfy_extras import nodes_custom_sampler as sam
@@ -64,11 +72,11 @@ def run(s,core,models,mac=False):
         torch.set_num_threads(4)
         enable(n,torch)
     tick=time.monotonic()
-    engine=n.FeiHouEasyMAGI2Loader().load("qtip_2bit_sharded","qwen3.5_27b_w4a8_int.safetensors",
+    engine=n.FeiHouEasyMAGI2Loader().load(variant.directory,"qwen3.5_27b_w4a8_int.safetensors",
              "wan2.2_vae.safetensors","ear_vae_44k.pyt",n.tiering.MODE_STREAM if mac else n.tiering.MODE_AUTO,0,0)[0]
     if s["lora"]:
         engine=n.FeiHouEasyMAGI2Lora().add(engine,"magi2_dmd2_v3_4-6step_WIP_g0042.safetensors",s["lora"])[0]
-    stage("MAGI-2 loaded")
+    stage("MAGI-2 loaded "+variant.label)
     items=[]
     for kind,field in (("image","images"),("video","videos"),("audio","sounds")):
         for slot,name in enumerate(s.get(field,[]),1):
@@ -100,7 +108,8 @@ def run(s,core,models,mac=False):
 if __name__=="__main__":
     import torch
     local=sys.platform=="darwin"
-    if local:os.chdir(sys.argv[1]);sys.path.insert(0,str(Path(__file__).resolve().parent))
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    if local:os.chdir(sys.argv[1])
     home=Path(os.environ["SG_MAGI_HOME"]) if local else Path("/ephemeral/data/stargate-magi2")
     models=Path("/Volumes/Data/models/MAGI-2") if local else Path(os.environ["SG_MAGI_MODELS"])
     with torch.inference_mode():run(json.loads(Path("job.json").read_text())["parts"][0],home/"ComfyUI",models,local)

@@ -87,6 +87,17 @@ let checks = """
    readable("#miSeed");readable("#miStatus","aside.controls");readable("#miSummary","aside.controls");
    $("miSteps").value="16";$("miSteps").dispatchEvent(new Event("change",{bubbles:true}));
    ensure($("miPowerLabel").offsetHeight===0&&$("miPower").disabled,"MAGI power");
+   for(const [id,gb,title] of [["magi2_w4a8","295.35","W4A8"],["magi2_int8","506.21","INT8"]]){
+     $("modelSelect").value=id;$("modelSelect").dispatchEvent(new Event("change"));await tick();
+     ensure($("miNote").textContent.includes(gb+" GB")&&$("miTitle").textContent.includes(title),"precision switch "+id);
+     ensure($("miSteps").value==="16"&&$("btnGenerate").disabled,"precision guard "+id);
+     ensure($("mgInline").scrollWidth<=$("mgInline").clientWidth+1,"MAGI tier overflow "+id);
+     ensure($("miNote").textContent.includes(language==="en"?"Initial download":"首次下载"),"precision translation");
+   }
+   await magiStudio.open();await tick();
+   ensure($("mgPrecision").options.length===3&&$("mgPrecision").value==="magi2_int8","MAGI choices");
+   ensure($("mgForm").scrollWidth<=$("mgForm").clientWidth+1,"MAGI dialog overflow");
+   $("mgClose").click();
    $("modelSelect").value="mock";$("modelSelect").dispatchEvent(new Event("change"));
    ensure(css("#mgInline").display==="none"&&$("secParams").offsetHeight>0,"H3 switch");
    for(const q of ["body",".topbar","#sgOptions","#pathDialog","#sgBoard","#sgMcpPanel","#sgSkills","#sgFilm","#rfDialog"])surface(q);

@@ -4,8 +4,9 @@ import json,math,re,secrets,tempfile,os
 from fractions import Fraction
 import pipeline as g
 from pipeline import require
+from magi_fetch import QTIP,VARIANTS,manifest,location
 
-ID="magi2_qtip_2bit"
+ID=QTIP  # Compatibility for old QTIP jobs and local setup scripts.
 RATIOS={"16:9":16/9,"9:16":9/16,"1:1":1.,"4:3":4/3,"3:4":.75,"21:9":21/9}
 AREAS={352:640*352,480:832*480,540:896*512,720:1280*720}
 HOME=g.RUNTIME/"magi2"
@@ -13,8 +14,7 @@ LOCAL=Path("/Volumes/Data/models/MAGI-2")
 def status():
     try:
         if LOCAL.is_dir() and not (LOCAL/"verified-files.json").is_file():
-            from magi_fetch import location
-            rows=json.loads(Path(__file__).with_name("magi_files.json").read_text())
+            rows=manifest(QTIP)
             count=sum(location(LOCAL,row["file"]).is_file() for row in rows)
             return dict(ready=False,message=f"外置盘 · 已就绪 {count}/{len(rows)}，等待下载和校验完成")
         validate_files(LOCAL)
@@ -24,18 +24,19 @@ def status():
         return dict(ready=False,message=str(exc))
 
 def validate_files(folder):
-    from magi_fetch import location
-    index=folder/"verified-files.json"
+    index=folder/VARIANTS[QTIP].marker
     require(index.is_file(),"请先完成 MAGI-2 44 个权重文件的下载与校验")
-    manifest=json.loads(Path(__file__).with_name("magi_files.json").read_text())
-    require(json.loads(index.read_text())==manifest,"MAGI-2 模型版本与安装清单不符")
-    for row in manifest:
+    rows=manifest(QTIP)
+    require(json.loads(index.read_text())==rows,"MAGI-2 模型版本与安装清单不符")
+    for row in rows:
         name=row["file"]
         p=location(folder,name)
         require(p.is_file() and not p.is_symlink() and p.stat().st_size==row["size"],"缺少或损坏的权重 · "+p.name)
 def resolve(data,media,cloud=None):
     p=data["params"]
-    require(data.get("model")==ID and p.get("mode")=="magi2","请选择 MAGI-2 工作台")
+    model=data.get("model")
+    require(isinstance(model,str) and model in VARIANTS and p.get("mode")=="magi2","请选择 MAGI-2 工作台")
+    require(cloud or model==QTIP,"MAGI-2 INT8 和 W4A8 需使用 Hyperstack SSH 标准 CUDA")
     require(not data.get("auto_relay") and not data.get("auto_face"),"请关闭 H3 自动后期")
     allowed={"mode","prompt","seconds","seed","aspect","resolution","fps","steps","magi_mode","magi_lora","magi_second","refs","video_audio","duration_mode","width","height","length","quality","sampler_name"}
     require(set(p)<=allowed and p.get('duration_mode','manual')=='manual',"MAGI-2 不能混用 H3 参数")
@@ -82,9 +83,9 @@ def resolve(data,media,cloud=None):
     for kind,i in re.findall(r"@(Image|Video|Audio|图片|视频|音频)\s*(\d+)",prompt,re.I):
         require(1<=int(i)<=len(images if kind.lower() in ("image","图片") else videos if kind.lower() in ("video","视频") else sounds),"提示词引用了不存在的素材")
     p.update(width=w,height=h,length=frames,quality="native",seed=seed,sampler_name="euler")
-    names=dict(base="MAGI-2 · QTIP 2bit",clip="Qwen3.5-27B W4A8",video="Wan2.2 VAE",audio="EAR VAE 44k")
+    names=dict(base="MAGI-2 · "+VARIANTS[model].label,clip="Qwen3.5-27B W4A8",video="Wan2.2 VAE",audio="EAR VAE 44k")
     if power:names["adapter"]="MAGI-2 DMD2 V3 WIP"
-    s=dict(magi=True,mode="magi2",model=ID,backend="cloud" if cloud else "magi_mps",prompt=prompt,
+    s=dict(magi=True,mode="magi2",model=model,backend="cloud" if cloud else "magi_mps",prompt=prompt,
            images=images,videos=[(x,None) for x in videos],sounds=sounds,local_files=[],weights={},weight_names=names,
            windows=1,seed=seed,sampler="euler",steps=steps,seconds=seconds,width=w,height=h,frames=frames,
            fps=fps,quality="native",crf=13,settings=dict(mode=mode,aspect=ratio,resolution=res,lora=power,second=second,video_audio=p.get("video_audio",False)))
@@ -111,7 +112,7 @@ def refine(data,cfg):
     metadata=src.with_name("job.json")
     require(not metadata.is_symlink() and metadata.is_file() and metadata.stat().st_size<=1024**2,"找不到原片信息")
     info=json.loads(metadata.read_text())
-    require(info.get("mode")=="magi2" and info.get("model")==ID,"只可精修已完成的 MAGI-2 作品")
+    require(info.get("mode")=="magi2" and info.get("model") in VARIANTS,"只可精修已完成的 MAGI-2 作品")
     v,d,a=g.probe(src)
     require(v and a and .9<=d<=15.1 and min(v["width"],v["height"])>=64,"原片需有画面和音轨")
     strength=p.get("magi_denoise")
@@ -147,7 +148,7 @@ def render(s,dest,expected=None):
             batch.finish()
         else:
             from resource_guard import Budget
-            (tmp/"job.json").write_text(json.dumps({"parts":[part]}))
+            (tmp/"job.json").write_text(json.dumps({"parts":[dict(part,magi_model=s["model"])]}))
             with g.model_lock():
                 g.run([HOME/"inference/bin/python","-IBu",Path(__file__).with_name("magi_worker.py"),str(tmp.resolve())],
                       {"SG_MAGI_HOME":str(HOME),"PYTORCH_ENABLE_MPS_FALLBACK":"1","HF_HUB_OFFLINE":"1",

@@ -96,8 +96,8 @@
         require(imageStudio.open,"Open Image Studio first");
         $(character_sheet?"imSheet":"imAuto").checked=true;imControls();
       }
-      if(!imageStudio.open && state.mode!=="viggle" && window.magiStudio?.id &&
-          (fields.model||$("modelSelect").value)===window.magiStudio.id){
+      if(!imageStudio.open && state.mode!=="viggle" &&
+          window.magiStudio?.isModel?.(fields.model||$("modelSelect").value)){
         require(state.expertMode&&short_edge==null,"Select Expert mode and a MAGI-2 generation mode first");
         patch(magi,seconds==null?fields:{...fields,seconds});
         return form();

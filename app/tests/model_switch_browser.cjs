@@ -57,10 +57,10 @@ async function modelTo(m){$("glDeepModel").value=m;$("glDeepModel").oninput();aw
     submit:async job=>{jobs.push(job);await tick();return {job_id:"mock"+jobs.length}}});
   state.expertMode=state.serviceReady=true;state.mode="t2v";await loadModels();bindEvents();
   const magi=w.magiStudio.id;
-  assert.equal(magi,"magi2_qtip_2bit");
+  assert.equal(magi,"magi2_int8");
   assert.equal($("modelSelect").value,models[0].name);
   assert.equal($("modelSelect").lastElementChild.label,"Sand.ai");
-  const precisionIDs=[magi];
+  const precisionIDs=[magi,"magi2_w4a8","magi2_qtip_2bit"];
   assert.deepEqual([...$("modelSelect").lastElementChild.children].map(x=>x.value),precisionIDs);
   $("prompt").value="windmill";$("steps").value="27";
   change("modelSelect",magi);await tick();
@@ -82,6 +82,16 @@ async function modelTo(m){$("glDeepModel").value=m;$("glDeepModel").oninput();aw
   assert.equal($("miSeed").value,"77");
   assert.equal($("miSteps").value,"16");
   assert.equal($("miAspect").value,"9:16");
+  for(const [id,gb] of [["magi2_w4a8","295.35"],["magi2_qtip_2bit","157.64"],[magi,"506.21"]]){
+    change("modelSelect",id);
+    assert.ok($("miNote").textContent.includes(gb+" GB"));
+    await w.ui.refreshConfiguredModels();
+    assert.equal(videoDraft().model,id);
+    assert.equal(videoDraft().params.seed,77);
+    await w.magiStudio.open();
+    assert.equal($("mgPrecision").value,id);
+    $("mgClose").click();
+  }
   assert.equal(jobs.length,0);
   await Promise.all([generate(),generate()]);
   assert.equal(jobs.length,1);
@@ -129,13 +139,13 @@ async function modelTo(m){$("glDeepModel").value=m;$("glDeepModel").oninput();aw
   $("mgClose").click();assert.equal($("miSeed").value,"77");
   assert.equal($("prompt").value,"windmill");
   assert.equal(jobs.length,3);
-  const saved=JSON.stringify({...jobs[2].params,model:magi});
+  const saved=JSON.stringify({...jobs[2].params,model:"magi2_w4a8"});
   w.webkit={messageHandlers:{videoDraft:{postMessage:async({action})=>action==="load"?saved:null}}};
   w.confirm=()=>true;
   await w.ui.installVideoDraft();
-  change("modelSelect",models[1].name);await tick();
+  change("modelSelect","magi2_qtip_2bit");
   await $("vdRestore").onclick();
-  assert.equal(videoDraft().model,magi);
+  assert.equal(videoDraft().model,"magi2_w4a8");
   assert.equal(videoDraft().params.refs.videos[0],video);
   assert.equal(jobs.length,3);
   $("expertToggle").checked=false;$("expertToggle").dispatchEvent(new w.Event("change"));

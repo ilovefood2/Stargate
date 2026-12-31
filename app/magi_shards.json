@@ -1,0 +1,678 @@
+{
+  "magi2_int8": [
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00001-of-00041.safetensors",
+      "size": 525632552,
+      "sha256": "31937ec090c00b0613f9eed99e264de121265e98ae177a905bb041f05db6f248",
+      "git": "a569efe5fa20a04de0a5d0c9dc4eaf5f3311ea9f"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00002-of-00041.safetensors",
+      "size": 1265400104,
+      "sha256": "e4ab81b1865877f69207beed469f19e7712f3871d788982e5a510a0a8131f638",
+      "git": "934e531e54a93e3c10256727623d077852ab3c02"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00003-of-00041.safetensors",
+      "size": 1265400104,
+      "sha256": "b53f3ee02e556753ed0887e3d68a66325c08f13084327faf41507df349e6cf13",
+      "git": "68f300a83e59a8697809537a5915cabcd995d645"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00004-of-00041.safetensors",
+      "size": 13340392554,
+      "sha256": "2c7a76a062cf57b67e8896c4c1c526a03e382863f1ce560af3c374be96d3aa17",
+      "git": "40d621570b5c93085a0c8495f5f96ae58b2e8244"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00005-of-00041.safetensors",
+      "size": 13340392554,
+      "sha256": "ea7193b1891ef15ebac490f57552ac759a77a6991a15de821ee02c8558f8d032",
+      "git": "87ba979bd6f25aae24725c3cf745e19f4c267bbb"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00006-of-00041.safetensors",
+      "size": 13340392554,
+      "sha256": "2ae13071059c5e3b90f56c5df594c9e9042c6b438711f44245574685ab1d499d",
+      "git": "859dd94db71270fd5c9144c2a29c3fe5c353a6b5"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00007-of-00041.safetensors",
+      "size": 13340392554,
+      "sha256": "67d340795a5d6e67bd5e3458abc56b1ee08bb5596dde7cea99c019e50e0014fd",
+      "git": "75b0d4caeb43e6e83db785b2af7e208ee465b0ed"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00008-of-00041.safetensors",
+      "size": 13340392554,
+      "sha256": "4e0d3a58c03516cd13c1ca17163e241655975f703b86383ea1658bcaca1d1c6b",
+      "git": "49e0eca2851ed70e36abce9bbc039d3358744e7a"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00009-of-00041.safetensors",
+      "size": 13340392554,
+      "sha256": "ed97d5197184ac9d028ce2772bbe791855fa86223979a9e6c594748a309cd250",
+      "git": "c521ad83156453c397ac8e4b2f41f34c0f4ec76a"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00010-of-00041.safetensors",
+      "size": 13340392554,
+      "sha256": "15b8ba472637c2a73122a0f5bb09afbb588bb670a0dcac14b7c5df34e2340c57",
+      "git": "a40d4c3bdf91fe7335031de4abfe85fa8d7cea89"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00011-of-00041.safetensors",
+      "size": 13340392554,
+      "sha256": "9c88c993313eac07f6a182acf78c9e4c316d8923a14f38d8603db94ce6ea5d94",
+      "git": "7c957313e699e81f531e36728e506d2f302aaddc"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00012-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "595acc15570215bae0e0d8ea629de38d1c22fb11f8d24ae4651ec79ccafbc4b0",
+      "git": "c90b48763ccb2a8fb6df06e8093105f9b6deb69c"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00013-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "f32012f3790573b35bfd3289e83fc78c0dd360ec2093fe475f8b1cd98634a537",
+      "git": "3b7144880513796d8c02693407d31f8609eebca9"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00014-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "7f82d661cbc016d3faee264f5ccc479eff9370a710287d1cfc7dc2e95c0cdc6f",
+      "git": "9db1dbd722b0bed14841ef52e7204cc59844bd0b"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00015-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "d34260591ac93590d69c99de660a43bb12fb562b9c737a34ad9405e66352c5b7",
+      "git": "bf07a0c0ce688997732edea0b7f53f31d15856e9"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00016-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "1e87d6c4fc4daa8cc9d5fa9dfbc9b08d612c988e9deb177b35c06b62ffc26f0a",
+      "git": "b2876dfea81a603745b1673b8e7ff952f7a524bc"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00017-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "96d79f6892a8c1131c9378f65b2a4ebbdcdac719be2e5b8a3ebde1b298d89dd9",
+      "git": "e86fa749b9448298eb4e52c55222623fc3b4e7ae"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00018-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "02a2a33d190c2c60d364b317df43ee39bbbda4b3e0d80c9c1b742e11ff41007b",
+      "git": "4e1463aa707abf50bbf8cb90e60ca66b4006376c"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00019-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "17fecc79ff7a3ee08aa4a22b12b36dba8c87e7f224b260138dce75b2f24fb328",
+      "git": "23fb9ff88cc11be31b776a91db3fa6a5b6ddfec7"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00020-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "f338bcb0f60f2ee0a837e17609a69f1ab5cb88386ee98dd252f4fa60f5b08209",
+      "git": "32da36912f7d094745f0b5c242530d735f3b059a"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00021-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "69410a10658e8a76064b49177ad6519ac9261a4e85c4162acafdb51f806766cc",
+      "git": "602f3ae0e66904f4177a251b0742e634f6b4ee86"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00022-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "12a5c75e5232e4d8e07866e313ec233c77c8d894f639e4954b4e0746471507ed",
+      "git": "ba9c17e9ff6a3d287f602eef408e12912c855317"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00023-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "7757b43ec25903cf2f5e2b5a32abeae1793652c1868dfccc57be0761f289aa90",
+      "git": "ba5063b71723fa65dbbb069d3f509e1554025459"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00024-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "1b457cc2ecc7a419daca8968952b7aac9f3b7e1616866addc2c3fb1f5de03106",
+      "git": "3b9dea9fa4949ef45791fc16e6adacdb4fb4a229"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00025-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "4e15241343165b02e723840614aa51474a01575c20a003112f1fb01660b7720b",
+      "git": "78053ff609c505acaab9adbc1f88a031d2e2d866"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00026-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "c46bb84d8f47ebab2c9af8f235734a0040255f15e3e2c0d19b7b40cb46f0f5ad",
+      "git": "930f8c836d88a8e3dde32da2a403d80a5b2c44dc"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00027-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "1528458b94f0b450fa1b7c676e22be8b9a64694a0603c529c63d948fc6fd8fd0",
+      "git": "84ba2c998240d0a9d640ea27f7b872609fbe57fb"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00028-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "0a5894365435e0e73dca6905edecad48ceeb4eb1fec0e85fee2a110ac7a981a4",
+      "git": "ee04ed2277dcdcb0c90d08e6fa3b737c6963edce"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00029-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "034595417e610addbc96e0a45488efc2c9615bdad382cfcb6bbf18583a94616c",
+      "git": "a43332a80a5b00b57cced1c5ccb7811c8529c592"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00030-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "7d0aacc2a45bf515069cf41606a8288ed1abb7e5fb17aca3fcb7e5d579e8eefb",
+      "git": "9b83febba22f4aeaf9b2e3c103f3509f675a454b"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00031-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "3a2de5d88f7309ddd1b9f865f7603ed3e1832f455b076fbcedb872db86115a01",
+      "git": "f319de065464eefa022531e3f9e34567f9c1f3a5"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00032-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "e0a9bea9e67d5f617c237545ac2d40fdffec1984fb9b9775e1c8d208a1bc971f",
+      "git": "fa89ce8b84e604d25438a524372dc062860b0666"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00033-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "e5ec8731c494458a533b8679bb6a8024a5710975ff3a5b79e60934948fcabcfe",
+      "git": "58ce15a391071336d099b2e3145535278a9be3ee"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00034-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "53c7b2609faea04e1e92e7b0a86965e5e05b794faa4e81820a1cf26a32308053",
+      "git": "9732d43ef6e71775dc35dafb9d9200d13ac874c9"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00035-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "f7cf91531880e2e902aa2281cfed80019a3ebc07a17e3eed501f204f6a03d2b0",
+      "git": "42b589235d92200919aebfd6bc6f5773356dccb6"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00036-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "52b115d3bb0aad7fe34bf2b80e535aa249382b5b2858650373e59404de9ce022",
+      "git": "e93e49e4725e35a5c2ed490a2e57e633793ca777"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00037-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "f664fe0326b2ae8246f1f85c40d052c13ca37999b85d989570d2da71f412967e",
+      "git": "14ad0c1975787d2a261eb6bfaada53555e4c2fa1"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00038-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "2df736345e3d19cfe9765f339823cb437523ddec775a732a89729ecdbb8d750c",
+      "git": "4ae575db38de44a97f92be54a21bcbcfc92f158d"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00039-of-00041.safetensors",
+      "size": 13340392602,
+      "sha256": "5ea55d5e2d27b4e2dd2e253a8f020749f8005c72938dd81c2af32610d5ab2942",
+      "git": "e1bd88ede7ba641251757678bbf2da9864e83ee3"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00040-of-00041.safetensors",
+      "size": 1265400120,
+      "sha256": "6a418a4a5db5ec2467b83970bc132d369502c18bb775c9289976ec84d2f8fcb5",
+      "git": "56493abc0534c239c9a6339a22cf5e6a4cb7f249"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model-00041-of-00041.safetensors",
+      "size": 1265400120,
+      "sha256": "35fd3cc5e06be398168cfe6c4fd454ae318fbd1b3a721aba7c8222d81dbff640",
+      "git": "7968a32dbaa2dd3589b13a22628dcd309e148cf0"
+    },
+    {
+      "repo": "mesmertech/MAGI-2-INT8-ConvRot",
+      "revision": "87240d4d2a2e3dd14d4d8221f04d4a57e56bee66",
+      "file": "model.safetensors.index.json",
+      "size": 140743,
+      "sha256": "",
+      "git": "beff5d1011f75cf27ef4186f37dad7e953f95355"
+    }
+  ],
+  "magi2_w4a8": [
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00001-of-00041.safetensors",
+      "size": 525632576,
+      "sha256": "effad53b639ac4ed35b86c88e138dde758de95e74424efbfa686889040404a92",
+      "git": "ad46abbb580f3bc3fbf7e22a1e1e7b1655be8788"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00002-of-00041.safetensors",
+      "size": 720404000,
+      "sha256": "b4e0e6b01993dd3579d2fe1c04503fa33bfa1216b9aadf16670de5b31f1f3158",
+      "git": "367bfdcda1fb5fa0a5e946b4540865cb724b655c"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00003-of-00041.safetensors",
+      "size": 720404000,
+      "sha256": "6bed93cafb7a4ea18e7432153300bfaca97e09881afcd64296fd2146d5748288",
+      "git": "40da19977a6de1bcc70652bb003097cba43f412a"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00004-of-00041.safetensors",
+      "size": 7543605466,
+      "sha256": "dcd845b949c9d287a2fe6e53834b9d9a77ce9113a8e7b1f469f00ed75fabf297",
+      "git": "f405d21817aa785b6f4a2fbf08bfebd11c36a442"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00005-of-00041.safetensors",
+      "size": 7543605466,
+      "sha256": "87027dfceccaa56f707693082fef73fac796e6526695eb440773cec924192145",
+      "git": "40f4171544e3dce6497b405435721b3a293a7710"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00006-of-00041.safetensors",
+      "size": 7543605466,
+      "sha256": "3b7d1d94f1584be6cd8e52f555cbdc2aba56f15337ffb25408df4f185ec1f586",
+      "git": "9ca0ed2134a8b96a1a976fbdd5da97a2bab0cf54"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00007-of-00041.safetensors",
+      "size": 7543605466,
+      "sha256": "38200708e41caf5e31694768058e9a46aa3155876131b8803d390dd5dae19d26",
+      "git": "dbfa253acd9a7ccd5befbd0a06b5dbdff980da61"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00008-of-00041.safetensors",
+      "size": 7543605466,
+      "sha256": "a190b3337851d13cc4ebdcbd485a91caf86e405d496f3102e4924babc8f3ad06",
+      "git": "9e16af995e5f79e6b50376076a17fb1cff4ec9dd"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00009-of-00041.safetensors",
+      "size": 7543605466,
+      "sha256": "f25d6c7b0401cf1addc80ae827a79043f3120507c28e1fd20bf7d09cb0fc47e1",
+      "git": "7cef9be97d10ecfed327594352b60c7fd295a57c"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00010-of-00041.safetensors",
+      "size": 7543605466,
+      "sha256": "3f90e28bcce51f0f7323becc9a07cc1ec8d7fc7e7d68d9b2abc1cbe3c9be0d03",
+      "git": "4f188128dbca7cb0c538a1d8851d2f9c984984b2"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00011-of-00041.safetensors",
+      "size": 7543605466,
+      "sha256": "58679e3f35222fc6706c6f823d6adb67dacbdb37d9cb2abd3379b0bdebe55e0c",
+      "git": "a9c660d5c06005d507aeccbccfcbb3e751d8570f"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00012-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "13c13d8cfead1c24f579df80d6fbe9383c8637ef8364aa04ea9135d1745acd86",
+      "git": "8b85160d3d7de135c59e81e7270728aeaa4cb389"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00013-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "c634265af1e63560e8eb7ba8fa2bdb9b9c1845ca97507c2c4f9a53d836916292",
+      "git": "5b64aa04f23dd59fceef9d47129f9e02ae2ffe39"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00014-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "36e0f62c14246e85e43c19dae02843aa5598dce701a00e2ba233fb146638ebbd",
+      "git": "ae84a3718e176f477995dbbed933fd7ab67c52a8"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00015-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "97063f69b97dfaf3bad0f743f180fa57473f10a4858e342c1d16ef904a44210c",
+      "git": "ac11cfb761f730c2f6e95ca961e2ae76a23ae07c"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00016-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "0bf2ace53bd55889af0907bda36c15e4819ab88584fc6ce9bb188b6e76a396bb",
+      "git": "952a5226a9b0b0f6d2f2d4ed913af20430bd7219"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00017-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "6d0e5f2448d257edd6061f50be190ee82ce2ec66cbc6ab4c3cef18e22bb601fb",
+      "git": "03948efcb7eff49eb57cfb6333e7190ffaf9a23c"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00018-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "74b11eaccbfeed04386a94b5d50e8bb0b6f70f4a5ee600b0264e258dd2301e73",
+      "git": "ecc56356d4a680140dabe513ca416ea37f8e734e"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00019-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "09691a4dfd05c3c0af3306e0bd89b11f9bc1f6b548be08d7fea852450e4ca874",
+      "git": "4ae658a3639d433088b229c736af244c91ad81c4"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00020-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "b9107c93b1b2df9904dfd3606dfe96f4e0ba6f94be312344892ec4a68178420c",
+      "git": "db9b93cc051a04eaaae5f92ff2d8270287e778c5"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00021-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "a7e1df7203f4d301451f9624fb88143e4ab81601f3d05feded057d3d4c7e1400",
+      "git": "3531443c83261fbf2238f83edec71e6499cdb5ad"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00022-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "307b2f5f2a4a4c484053c255abd8752d5f187a7f5a798cbfce0be9a7bcbe4973",
+      "git": "75595f10c467c2325e8e0b662e4dd43f71ed3bde"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00023-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "4d31c5b1a576b5553f0f778b64caac3c9b3c6defd406ea376a5ba9e514c1030b",
+      "git": "5a597926261b2854cf56e6a4f49d42c2f06ea55d"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00024-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "bec56421ec61087d60fe597246358d798b563f73c828ab1d55a8c503c1ae083a",
+      "git": "17a89ba3235fa485dc9f0d827220abf1a0bdc4e1"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00025-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "55eba8cf147bcd8c740f6a5b16eab4e0be03ab7bc5be7391b47a199cd0a9a00d",
+      "git": "812921a8dd4c6382b38723c9380efbf5c5462a4a"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00026-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "89040f5a4848bc63c8e8587721b2f62e9566ff5cf6381c1a7ee7867170e40f02",
+      "git": "54ef32e4e3345eedc6ce08093274981fa2ab4d95"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00027-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "2f5b4bae7413b172bfe91618c660f96344ef05cd3f4480fa22e0d6ad891d9644",
+      "git": "c6abddcb9b743810b0935b921d2bde29ccdccc10"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00028-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "28f720f1836158f2ad3cecd62bcc493d6dbc67aa61bc03b9f0cf2e5695d6bcf8",
+      "git": "f013cbe70d54ea3c04ffae12b6092492be8668eb"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00029-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "0f7ea995f3e6910acd8018b3cb039e7d048adc63f8e89a6a67539011b727259a",
+      "git": "9b2dfd50f53e7b5da0b9d55159b15b184988ce6a"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00030-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "3039041dbb083b2709aa61dbdccf4365ea3b36d6e149a07cac1e332dc12eec36",
+      "git": "bd935cf2789ad99031e2fd8ba66c2067b5d77f24"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00031-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "068ca9cbe40885f1d143aeb29dc2c11ac0db17739c0afc54ea3f9d78def1542a",
+      "git": "e6a44be68a538a306f3d896ca9bde9c718ba43e0"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00032-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "8f2ec1c2bb61308dfc2942bb3291c66e13be349a9b227f56deb5c5300bd76f59",
+      "git": "94d374c2103f8290c89643f3c6cbc473972c4991"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00033-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "63ebefc82ae73d7d1bb9883185d538afd048710f6254209eb210f13ac027c03e",
+      "git": "f7dc0220587efff8ee9873778ab234b7975977de"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00034-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "f1583f1b496f91197532cdfcc94d66fc566b493fab18d08fc33eed6a2e2608ec",
+      "git": "7e528dad867a092fa9c5f48fbdb60da3bc9a3aba"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00035-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "c827e049054c094484304b421096428d9d4fa0359c1f527945b07e0296a95bc7",
+      "git": "577d69eb725cd4999736167581bacfebd4ff0d9d"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00036-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "444e010458b70fd3ed9a6fadb686c6c3508ccb2fb8e91022590618200604f0f5",
+      "git": "32e74208d9f395ceae6e76b4f65397f8a75c6a19"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00037-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "2bf91b00c1527fa738c08047e30b8175627423bfc79e9a778858a12b9279cf54",
+      "git": "b3290f18112996275ec8bc4691191002994f88c2"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00038-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "660425f9053e9e463051ee6342ff1600c105378d0df1cec8dfbb905a5735706e",
+      "git": "1c9a377f6f34457b35543a96dd2042e25e4daf1f"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00039-of-00041.safetensors",
+      "size": 7543605530,
+      "sha256": "82212862bfa8ae3051e2266e41457509766a6a493e3c271d6f6d627196de5db0",
+      "git": "206b9e69ea9750a8e2629b5d8c74e891be9a80fb"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00040-of-00041.safetensors",
+      "size": 720404032,
+      "sha256": "06db42a3b56caa1f364102b3a009354fb48d474296b62095ad7a38986ea2f146",
+      "git": "fd7041ad1cc3aae0bdba803f88e1654bc52e821e"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model-00041-of-00041.safetensors",
+      "size": 720404032,
+      "sha256": "60ef19c260ce51eb915ae3e96fa0d372a55789f6ac0b335c1577b4eb713379af",
+      "git": "e19bc66b8800d0ed2846c106156ab1721a741fd3"
+    },
+    {
+      "repo": "Alissonerdx/MAGI-2-ComfyUI",
+      "revision": "bfa42368ea1f95ad3432900b1d54d5f15e555e54",
+      "file": "w4a8_sharded/model.safetensors.index.json",
+      "size": 213301,
+      "sha256": "",
+      "git": "97f8987c9ca81cbec5a1feaf62f3fc41c9677097"
+    }
+  ]
+}

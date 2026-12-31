@@ -202,19 +202,25 @@ def stamp(s):
     for p,_,_ in s.get("refmods",[]):add(p)
     add((s.get("composite") or {}).get("path"))
     if s.get("state") and s["tela"]["phase"]=="resume":add(s["state"])
-    return dict(files=seen,weights=s["weights"],cuda=s.get("cuda"),tela=s.get("tela"))
+    result=dict(files=seen,weights=s["weights"],cuda=s.get("cuda"),tela=s.get("tela"))
+    if s.get("magi"):
+        from magi_fetch import VARIANTS
+        result["magi_manifest"]=VARIANTS[s["model"]].digest
+    return result
 
 
 def review(s):
     if s.get("magi"):
+        from magi_fetch import manifest
+        download=round(sum(row["size"] for row in manifest(s["model"]))/1e9,2)
         extra=s["settings"]
         return dict(workbench=True,model=s["weight_names"]["base"],weights=s["weight_names"],seed=s["seed"],
                     seconds=s["seconds"],mode=s["mode"],width=s["width"],height=s["height"],steps=s["steps"],
-                    windows=1,sampler="Euler",prompt=s["prompt"],negative="",download=157.64,loras=[extra["lora"]],
+                    windows=1,sampler="Euler",prompt=s["prompt"],negative="",download=download,loras=[extra["lora"]],
                     photos=[Path(p).name for p in s["images"]],
                     uploads=[f'图片 {len(s["images"])} · 参考视频 {len(s["videos"])} · 音频 {len(s["sounds"])}'],
                     notes=[f'MAGI-2 · {s["fps"]} fps · LoRA {extra["lora"]} · '+("二采 1.5×" if extra["second"] else "单次采样"),
-                           "确认后云端从 Hugging Face 按需直下，首次最多 157.64 GB。不会传送 Mac 权重或关闭实例。",
+                           f"确认后节点按需下载，首次约 {download:.2f} GB，另需运行环境和临时空间。不会上传 Mac 权重或关闭实例。",
                            "校验并复用 /ephemeral/data/models/MAGI-2，临时盘随实例释放。" if s["cloud"]["cache"]
                            else "模型缓存关闭，在 /ephemeral/data 的任务目录临时下载，用后清理。",
                            "参考视频含音轨" if extra["video_audio"] and s["videos"] else "不传参考视频内嵌音轨"])
@@ -453,7 +459,9 @@ class Packet:
 
     def write(self):
         job=dict(schema=2,gpu=self.s["cloud"]["gpu"],weights=self.s["weights"],parts=self.parts)
-        if self.s.get("magi"):job["magi2"]=True
+        if self.s.get("magi"):
+            job["magi2"]=True
+            job["parts"]=[dict(part,magi_model=self.s["model"]) for part in self.parts]
         if self.s.get("tela"):
             job["tela"]=self.s["tela"]
             job["resume"]=bool(self.s.get("state") and job["tela"]["phase"]=="resume")
@@ -469,8 +477,10 @@ class Packet:
                 if job["tela"].get("warm")=="90":z.write(RES/"tela_session.py","tela_session.py")
                 if job["gpu"] in ("A100","H100","H200"):z.write(RES/"tela_sm80.py","tela_sm80.py")
             if self.s.get("magi"):
+                from magi_fetch import manifest
                 z.write(RES/"magi_worker.py","worker.py")
-                for filename in ("magi_fetch.py","magi_files.json","magi_install.sh"):
+                z.writestr("magi_files.json",json.dumps(manifest(self.s["model"])))
+                for filename in ("magi_fetch.py","magi_install.sh"):
                     z.write(RES/filename,filename)
             else:
                 for filename in ("cuda_worker.py","cuda_workbench.py","cuda_media.py","cuda_weights.py","cuda_optim.py","cuda_reuse.py","encoder_merge.py"):

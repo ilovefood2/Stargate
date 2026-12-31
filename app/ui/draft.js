@@ -53,7 +53,7 @@ async function installVideoDraft() {
         !assets(p).every(id=>/^[0-9a-f]{32}\.[a-z0-9]{2,6}$/.test(id))) return false;
     if (p.mode==="magi2") {
       const r=p.refs;
-      return p.model===window.magiStudio?.id&&r&&[r.images,r.videos,r.audios].every(Array.isArray)&&
+      return window.magiStudio?.isModel?.(p.model)&&r&&[r.images,r.videos,r.audios].every(Array.isArray)&&
         r.images.length<=9&&r.videos.length<=3&&r.audios.length<=3&&
         (p.magi_mode==="t2v"?assets(p).length===0:p.magi_mode==="i2v"?r.images.length===1&&assets(p).length===1:
           p.magi_mode==="ref2v"&&assets(p).length>0);

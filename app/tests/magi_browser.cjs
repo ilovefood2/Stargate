@@ -1,7 +1,7 @@
 // No live API access. DOM submission tests and shot-file round trips.
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
 const {JSDOM}=require("jsdom");
-const src=file=>fs.readFileSync(path.join(__dirname,"../ui",file),"utf8");
+const src=file=>fs.readFileSync(path.join(process.env.SG_TEST_RESOURCES||path.join(__dirname,".."),"ui",file),"utf8");
 const board=vm.runInNewContext(src("storyboard.js")+"\nstargateBoard");
 const text="===== FEIHOU_SHOT 1 =====\n@range 0-3\n@关键帧 0=3,24=2,71=1\n@pictures 1,2\nMove.\n===== FEIHOU_SHOT 2 =====\n@range 3-6\n@衔接帧 39\nSettle.";
 const {rows,warnings}=board.parse(text);
@@ -29,20 +29,32 @@ function addGenPlaceholder(){} function startJobPolling(){} function syncGenerat
 const send=()=>$("mgForm").onsubmit({preventDefault(){}});
 (async()=>{
   await w.magiStudio.open();
+  assert.equal($("mgPrecision").value,"magi2_int8");
+  assert.match($("mgNote").textContent,/506\.21 GB/);
+  $("mgPrecision").value="magi2_w4a8";
+  $("mgPrecision").dispatchEvent(new w.Event("change",{bubbles:true}));
+  assert.match($("mgNote").textContent,/295\.35 GB/);
   $("mgExample").click();
   assert.equal($("mgSec").value,"1");assert.equal($("mgSeed").value,"261231");
   assert.equal(jobs.length,0);
   $("mgPrompt").value="windmill";await send();
+  assert.equal(jobs[0].model,"magi2_w4a8","test preset keeps precision");
   assert.equal(jobs[0].params.mode,"magi2");assert.equal(jobs[0].params.refs.images.length,0);
-  await w.magiStudio.open({magi_mode:"ref2v",prompt:"@Image1",resolution:720,magi_second:true});
+  await w.magiStudio.open({model:"magi2_int8",magi_mode:"ref2v",prompt:"@Image1",resolution:720,magi_second:true});
   assert.match($("mgDims").textContent,/1920 × 1088/);await send();
   assert.equal(jobs[1].params.refs.images[0],"a.png");
+  assert.equal(jobs[1].model,"magi2_int8");
   assert.equal(jobs[1].params.video_audio,false);
   await w.magiStudio.open();$("mgPolish").click();await send();
+  assert.ok($("mgPrecisionRow").hidden);
   assert.equal(jobs[2].params.magi_refine_source,"source.mp4");
   assert.equal(jobs[2].model,"minimax_h3_fl2va_pruned_int8_convrot.safetensors");
   choice="colab";await w.magiStudio.open();assert.ok($("mgSubmit").disabled);
   choice="local";await w.magiStudio.open();assert.equal($("mgRes").value,"352");
+  assert.ok($("mgSubmit").disabled);
+  $("mgPrecision").value="magi2_qtip_2bit";
+  $("mgPrecision").dispatchEvent(new w.Event("change",{bubbles:true}));
+  assert.ok(!$("mgSubmit").disabled);
   assert.equal($("mgSec").value,"1");$("mgPolish").click();assert.ok($("mgSubmit").disabled);
   dom.window.close();console.log("MAGI-2 review, source handling, H3 keys and carry OK");
 })().catch(err=>{console.error(err);process.exit(1)});

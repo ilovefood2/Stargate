@@ -8,6 +8,7 @@ const studioLocale = (() => {
   let english = false;
   const lookup = s => Object.hasOwn(labels, s) ? labels[s] : s;
   const formats = [
+    [/^首次下载约 ([\d.]+) GB$/, "Initial download ≈ $1 GB"],
     [/^人物设定图 (\d+\/4)$/, "Sheet $1"], [/^重试 (\d+\/2)$/, "Retry $1"],
     [/^(\d+) 字$/, "$1 characters"], [/^(\d+) 个作品$/, "$1 videos"],
     [/^(\d+) 条 · (\d+) 个分类$/, "$1 prompts · $2 categories"],

@@ -50,21 +50,19 @@ function acceptsModel(m) {
     (m.family === "minimax-h3" && (swapStudio.native() || (!m.remix && m.format === "safetensors"))));
 }
 function selectModelForMode(keepCurrent = true, requested = "") {
+  const magi=window.magiStudio;
+  const selected=requested||(keepCurrent?$("modelSelect").value:"");
   for (const opt of $("modelSelect").options) {
     const model = state.models.find(m => m.name === opt.value);
     if (model) opt.disabled = !acceptsModel(model);
+    else if(magi?.isModel?.(opt.value))opt.disabled=!magi.supports(state.mode);
   }
-  const magi=window.magiStudio;
-  const entry=magi?.id && [...$("modelSelect").options].find(o=>o.value===magi.id);
-  if(entry){
-    entry.disabled=!magi.supports(state.mode);
-    if(!entry.disabled && state.expertMode && (requested===magi.id || (!requested && keepCurrent && magi.active()))){
-      $("modelSelect").value=magi.id;
-      updateModelMeta();
-      return;
-    }
-    if(entry.disabled && magi.active())toast("此模式不支持 MAGI-2，已切回 H3");
+  if(state.expertMode && magi?.isModel?.(selected) && magi.supports(state.mode)){
+    $("modelSelect").value=selected;
+    updateModelMeta();
+    return;
   }
+  if(magi?.active?.()&&!magi.supports(state.mode))toast("此模式不支持 MAGI-2，已切回 H3");
   const options = state.models.filter(acceptsModel);
   const current = keepCurrent && state.expertMode && options.find((m) => m.name === state.currentModel?.name);
   const choice =
@@ -123,14 +121,14 @@ function showConfiguredNames() {
 }
 async function refreshConfiguredModels() {
   const previous = state.currentModel;
-  const magi=window.magiStudio?.active?.();
+  const magi=window.magiStudio?.active?.()?$("modelSelect").value:"";
   const old = {};
   for (const k of ["sampler", "steps", "loraSelect", "clipSelect"]) old[k] = $(k).value;
   await loadModels();
   await loadLoras();
   await loadSelects();
   showConfiguredNames();
-  selectModelForMode(false,magi?window.magiStudio.id:"");
+  selectModelForMode(false,magi);
   updateModelMeta();
   if (
     state.expertMode &&

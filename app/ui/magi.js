@@ -2,21 +2,28 @@
 window.magiStudio=(()=>{
   const button=$("magiButton");
   if(!button)return {};
-  const ID="magi2_qtip_2bit";
+  const ID="magi2_int8",QTIP="magi2_qtip_2bit";
+  const tiers=new Map([
+    [ID,{label:"INT8 8bit",use:"极致画质",gb:"506.21"}],
+    ["magi2_w4a8",{label:"W4A8 4bit",use:"高画质",gb:"295.35"}],
+    [QTIP,{label:"QTIP 2bit",use:"快速预览",gb:"157.64"}],
+  ]);
+  const isModel=id=>tiers.has(id);
   const supports=mode=>["t2v","i2v","ref2v"].includes(mode);
-  const active=()=>$("modelSelect").value===ID;
+  const active=()=>isModel($("modelSelect").value);
   const tr=(zh,en)=>document.documentElement.lang==="en"?en:zh;
   const dialog=document.createElement("dialog");
   dialog.id="magiStudio";
   dialog.setAttribute("aria-labelledby","mgTitle");
   dialog.innerHTML=`
   <form id="mgForm" class="mgForm">
-    <header><div><small id="mgCompute"></small><h2 id="mgTitle">MAGI-2 <span>QTIP 2bit</span></h2></div>
+    <header><div><small id="mgCompute"></small><h2 id="mgTitle">MAGI-2</h2></div>
       <button type="button" id="mgExample" title="只填入提示词和参数，待你确认后才会运行">填入 1 秒测试</button>
       <button type="button" id="mgChange">计算资源</button>
       <button type="button" id="mgClose" aria-label="关闭">×</button>
     </header>
     <nav><button type="button" id="mgGen">生成新片</button><button type="button" id="mgPolish">用 H3 精修原片</button></nav>
+    <label id="mgPrecisionRow">主模型精度<select id="mgPrecision"></select></label>
     <section id="mgSource" hidden>
       <label>已完成的 MAGI-2 视频<select id="mgMovie"></select></label>
       <div class="mgGrid"><label>目标画幅<select id="mgTarget"><option value="1080">高清 · 约 1080p</option><option value="720">预览 · 约 720p</option></select></label>
@@ -46,11 +53,12 @@ window.magiStudio=(()=>{
     <footer><small>个人非商业用途 · 原片单独保留</small><button id="mgSubmit" type="submit">检查任务</button></footer>
   </form>`;
   document.body.append(dialog);
+  for(const [id,tier] of tiers)$("mgPrecision").add(new Option(tier.label+" · "+tier.use+" · "+tier.gb+" GB",id));
   // The toolbar and workbench share controls and validation, but have independent
   // drafts. Opening a history item must never replace the workbench's references.
   const panel=document.createElement("section");
   panel.id="mgInline";panel.className="section";panel.hidden=true;
-  panel.innerHTML=`<div class="section-head"><span class="sec-num">04</span><h2>MAGI-2 · QTIP 2bit</h2>
+  panel.innerHTML=`<div class="section-head"><span class="sec-num">04</span><h2 id="miTitle">MAGI-2</h2>
     <button type="button" id="miChange" class="text-btn">计算资源</button></div>
     <form id="miForm" class="mgForm"></form>`;
   const inlineForm=panel.querySelector("form");
@@ -74,6 +82,7 @@ window.magiStudio=(()=>{
     const el=id=>$((inline?"mi":"mg")+id);
     const val=id=>el(id).value, num=id=>+val(id);
     const currentMode=()=>inline?state.mode:val("Mode");
+    const model=()=>inline?$("modelSelect").value:val("Precision");
     let refine=false,local=false,loading=false,localStatus={},saved=null,busy=false;
     function media(){
       const mode=currentMode();
@@ -101,10 +110,15 @@ window.magiStudio=(()=>{
       if(inline&&!active())return;
       const cloud=window.stargateCompute;
       local=cloud.provider()==="local";
+      const tier=tiers.get(model());
+      const cloudOnly=local && model()!==QTIP;
       const validCloud=cloud.provider()==="hyperstack"&&!cloud.tela();
       const compute=local?tr("Mac · MPS 实验模式","Mac · MPS preview"):validCloud?"Hyperstack · CUDA":tr("当前计算资源不支持","Unsupported compute");
-      if(!inline){
+      if(inline){
+        el("Title").textContent="MAGI-2 · "+tier.label;
+      }else{
         el("Compute").textContent=compute;
+        el("PrecisionRow").hidden=refine;
         el("Plan").hidden=refine;el("Source").hidden=!refine;
         el("Gen").setAttribute("aria-pressed",!refine);el("Polish").setAttribute("aria-pressed",refine);
       }
@@ -118,12 +132,13 @@ window.magiStudio=(()=>{
           (saved?.refs===r?"复用历史素材":"来自工作台参考栏")+" · "+r.images.length+" 张图片 · "+r.videos.length+" 段视频 · "+r.audios.length+" 段音频";
       el("Dims").textContent=refine?"H3 · 24 fps · 32 像素对齐":w+" × "+h+" · "+val("Fps")+" fps";
       el("Note").textContent=refine?"精修单独排队，确认前可查看画布和模型下载量。":
-        local?(loading?"正在检查本机环境…":
+        local&&!cloudOnly?(loading?"正在检查本机环境…":
           localStatus.ready?"本机从磁盘逐层读取，建议先试 352p、1 秒。":
-          localStatus.message||""):!validCloud?"":
-        "确认后从 Hugging Face 下载到节点临时盘，首次最多 157.64 GB。启用 SSH 模型缓存可复用。";
+          localStatus.message||""):
+        "首次下载约 "+tier.gb+" GB · 确认后仅下载到云端节点 · 开启缓存可复用公共文件";
       let err="";
       if(inline&&!supports(currentMode()))err="MAGI-2 仅支持文生、首帧和参考生成。";
+      else if(cloudOnly&&!refine)err="INT8 和 W4A8 需在计算资源中选择 Hyperstack SSH，关闭原生 tela。Mac 仅支持 QTIP 2bit。";
       else if(!validCloud && (!local||refine))err="请在计算资源中选择 Hyperstack SSH 并关闭原生 tela。";
       else if(refine&&!val("Movie"))err="请先生成一条 MAGI-2 视频。";
       else if(local && !localStatus.ready)err=loading?"":"本机模型或环境未就绪。可切换到 Hyperstack SSH，关闭原生 tela。";
@@ -164,6 +179,7 @@ window.magiStudio=(()=>{
     }
     function fill(s={}){
       saved=inline?null:s;refine=!inline&&!!s.magi_refine_source;
+      if(!inline)el("Precision").value=isModel(s.model)?s.model:active()?$("modelSelect").value:val("Precision")||ID;
       const mac=window.stargateCompute.provider()==="local";
       for(const [id,value] of Object.entries({Mode:s.magi_mode||"t2v",Aspect:s.aspect||"16:9",Res:s.resolution||(mac?352:480),
           Fps:s.fps||25,Sec:refine?3:(s.seconds||(mac?1:3)),Steps:refine?6:(s.steps||6),Power:s.magi_lora||1,
@@ -172,15 +188,15 @@ window.magiStudio=(()=>{
     }
     async function open(s={}){
       fill(s);
-      const movies=state.history.filter(x=>x.settings?.mode==="magi2"&&x.settings.model===ID);
-      el("Movie").replaceChildren(...movies.map(x=>new Option(x.name+" · "+x.settings.width+" × "+x.settings.height,x.name)));
+      const movies=state.history.filter(x=>x.settings?.mode==="magi2"&&isModel(x.settings.model));
+      el("Movie").replaceChildren(...movies.map(x=>new Option(x.name+" · "+tiers.get(x.settings.model).label+" · "+x.settings.width+" × "+x.settings.height,x.name)));
       if(refine)el("Movie").value=s.magi_refine_source;
       if(!dialog.open)dialog.showModal();
       await check();
     }
     if(!inline){
       el("Gen").onclick=()=>{refine=false;refresh();};
-      el("Example").onclick=()=>open({magi_mode:"t2v",seconds:1,resolution:352,steps:6,magi_lora:1,
+      el("Example").onclick=()=>open({model:model(),magi_mode:"t2v",seconds:1,resolution:352,steps:6,magi_lora:1,
         fps:25,seed:261231,prompt:"A continuous cinematic macro shot. A bright orange paper pinwheel on a thin wooden stem begins to spin gently in a breeze above green grass, soft golden evening light, shallow focus. Fixed camera. Only the subtle natural sound of wind and the soft rustle of paper."});
       el("Polish").onclick=()=>{refine=true;selectMovie();refresh();};
       el("Movie").onchange=selectMovie;
@@ -202,7 +218,7 @@ window.magiStudio=(()=>{
       else Object.assign(params,{mode:"magi2",magi_mode:currentMode(),aspect:val("Aspect"),resolution:num("Res"),seconds:num("Sec"),
         fps:num("Fps"),steps:num("Steps"),magi_lora:num("Steps")===16?0:num("Power"),magi_second:el("Second").checked,
         refs,video_audio:currentMode()==="ref2v"&&refs.videos.length>0&&el("Audio").checked});
-      return {model:refine?"minimax_h3_fl2va_pruned_int8_convrot.safetensors":ID,params};
+      return {model:refine?"minimax_h3_fl2va_pruned_int8_convrot.safetensors":model(),params};
     }
     async function submit(){
       if(busy||state.submitting||state.catalogLoading||state.activeJobs.length>=8)return;
@@ -254,7 +270,7 @@ window.magiStudio=(()=>{
   function addOption(select){
     const group=document.createElement("optgroup");
     group.label="Sand.ai";
-    group.append(new Option("MAGI-2 · QTIP 2bit",ID));
+    for(const [id,tier] of tiers)group.append(new Option("MAGI-2 · "+tier.label+" · "+tier.use,id));
     select.append(group);
   }
   function sync(){
@@ -272,16 +288,17 @@ window.magiStudio=(()=>{
     return selected;
   }
   function restore(s){
-    if(!supports(s.magi_mode)||!state.expertMode||!$("modelSelect").querySelector('option[value="'+ID+'"]'))return modal.open(s);
+    if(!isModel(s.model))throw Error("无法识别这条 MAGI-2 作品的模型精度");
+    if(!supports(s.magi_mode)||!state.expertMode||!$("modelSelect").querySelector('option[value="'+s.model+'"]'))return modal.open(s);
     const mode=s.magi_mode;
     restoreVideoMedia({mode,image_path:s.refs?.images?.[0],refs:mode==="ref2v"?{...s.refs,videos:s.refs.videos.map(video=>({video}))}:null});
     state.mode=mode;
     document.querySelectorAll(".seg").forEach(t=>t.classList.toggle("active",t.dataset.mode===mode));
-    workbench.fill(s);initialized=true;updateModeUI();selectModelForMode(true,ID);
+    workbench.fill(s);initialized=true;updateModeUI();selectModelForMode(true,s.model);
     $("prompt").value=s.prompt;
     $("prompt").dispatchEvent(new Event("input",{bubbles:true}));
   }
   window.addEventListener("computechange",()=>{if(active())workbench.check()});
-  return {id:ID,active,supports,addOption,sync,restore,resumeH3,open:modal.open,refresh:workbench.refresh,
+  return {id:ID,isModel,active,supports,addOption,sync,restore,resumeH3,open:modal.open,refresh:workbench.refresh,
     blocked:workbench.blocked,submit:workbench.submit,draft:workbench.draft};
 })();

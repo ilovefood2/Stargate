@@ -18,6 +18,7 @@ LIMIT=16<<30
 ERRORS={
     "magi_setup":"MAGI-2 云端环境安装失败，请检查 Python、CUDA 12.8 和临时盘。",
     "magi_disk":"MAGI-2 需挂载 /ephemeral，且当前用户能写入专用目录 /ephemeral/data。",
+    "magi_space":"MAGI-2 云端临时盘空间不足，请查看日志中的下载量和剩余空间，另留至少 3 GiB。可换更大磁盘或选择较小的精度档。",
     "magi_fetch":"MAGI-2 权重下载或校验失败。请检查节点网络和临时盘空间，开启缓存可断点续传。",
     "sm90":"H100 / H200 源码编译需要 SM90、CUDA Toolkit 12.8+、G++ 13/14、CMake ≥3.28、Ninja 或 Make 和 10 GiB 空间。未上传素材。",
     "sm80":"A100 需要 CUDA 12.8+、G++ 13/14、CMake ≥3.28 和 10 GiB 编译空间。未上传素材。",

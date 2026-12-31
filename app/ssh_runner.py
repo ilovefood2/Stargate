@@ -159,7 +159,9 @@ def launch(args,work,env,abort,phase):
             for line in lines:
                 if re.fullmatch(rb"SG_STAGE [A-Za-z0-9 /_.-]{1,80}|SG_PREVIEW [A-Za-z0-9+/=]{40,65536}",line):
                     send(line.decode("ascii"))
-        if proc.wait(timeout=10):raise Stop(phase)
+        status=proc.wait(timeout=10)
+        if phase=="magi_fetch" and status==73:raise Stop("magi_space")
+        if status:raise Stop(phase)
     finally:
         terminate(proc)
         proc.stdout.close()
@@ -272,7 +274,8 @@ def render(req,job,work,storage,card,*,bf16_cache=None):
             run(["/bin/bash","magi_install.sh"],"magi_setup")
         with tempfile.TemporaryDirectory(prefix="magi-job-",dir=base) as scratch:
             root=private_dir((models if req["cache"] else Path(scratch))/"MAGI-2")
-            run([sys.executable,"-IBu","magi_fetch.py",str(root)],"magi_fetch")
+            model=job["parts"][0]["magi_model"]
+            run([sys.executable,"-IBu","magi_fetch.py",model,str(root)],"magi_fetch")
             env.update(SG_MAGI_MODELS=str(root),HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",
                        OMP_NUM_THREADS="6",OPENBLAS_NUM_THREADS="2")
             run([str(exe),"-IBu","worker.py"],"inference")
