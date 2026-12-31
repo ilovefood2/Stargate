@@ -145,7 +145,7 @@ const stargateBoard = (() => {
     const source = text.replace(/^\uFEFF/, "").split(/\r?\n/);
     const numberedHeading=/^(?:#{1,5}\s*)?(?:(?:镜头|分镜|Shot)\s*)?\d+(?:[.、：:\s]|$)/i;
     const hasShotHeadings=source.some(l=>numberedHeading.test(l.trim())&&/^#{1,5}\s+/.test(l.trim())||/^(?:#+\s*)?\d+[^|｜]*[|｜]\s*[\d:.：]+\s*[-–—~～至]/.test(l.trim()));
-    const context=[];
+    const context=[];let sharedSection=false;
 
     const md = source.some(s => /^=+\s*FEIHOU_SHOT\s+\d+\s*=+$/i.test(s.trim()));
     for (const line of source) {
@@ -153,9 +153,10 @@ const stargateBoard = (() => {
       const block = /^=+\s*FEIHOU_SHOT\s+(\d+)\s*=+$/i.exec(bare);
       // Also accept the app's human-readable shooting plan: 01 Title ｜ 00:00 – 00:03 ｜ 3 秒.
       const heading = !md && /^(?:#+\s*)?(\d+[^|｜]*?)[|｜]\s*([\d:.：]+\s*[-–—~～至]\s*[\d:.：]+)(?:\s*[|｜].*)?$/.exec(bare);
+      if(md&&!part&&/^#{1,5}\s+.*(?:角色锁定|人物锁定|全局设置|character lock|global settings)/i.test(bare)){sharedSection=true;context.push(line);continue;}
       let section = !md && /^#{1,5}\s+(.+)$/.exec(bare);
       if(section&&hasShotHeadings&&!heading&&(!numberedHeading.test(section[1])||/角色锁定|人物锁定|全局设置|character lock|global settings/i.test(section[1]))){
-        if(!part){context.push(line);continue;}
+        if(!part){sharedSection=true;context.push(line);continue;}
         body.push(line);continue;
       }
       if (block || heading || section) {
@@ -177,7 +178,7 @@ const stargateBoard = (() => {
           warnings.add("@" + field[1]);
         }
       } else if (part && !/^检查点[\s：:]/.test(bare)) body.push(line);
-      else if(!part&&(hasShotHeadings||md)&&bare)context.push(line);
+      else if(!part&&sharedSection&&bare)context.push(line);
     }
     finish();
     if(context.length&&rows.length){const shared=normalize(context.join("\n").trim());for(const row of rows)if(!row.pass)row.prompt=shared+"\n\n"+row.prompt;}
@@ -1043,6 +1044,8 @@ const stargateBoard = (() => {
     const header=document.createElement("p");
     header.textContent=tr("已一次提交 ","Submitted together: ")+item.count+tr(" 镜 · 后端独立排队，可关闭分镜窗口。"," shots. The backend queue runs with this window closed.")+" · "+item.provider;
     $("sbTools").append(header);
+    const scroll=$("sbList").scrollTop;
+    const focused=document.activeElement?.id;
     $("sbList").replaceChildren();
     const labels={queued:["排队中","Queued"],preparing:["准备素材","Preparing"],running:["生成中","Generating"],done:["完成","Done"],error:["失败","Failed"],blocked:["后续已阻止","Blocked"],stopped:["已停止","Stopped"],interrupted:["中断，未重投","Interrupted; not replayed"]};
     for(const shot of item.shots){
@@ -1065,11 +1068,14 @@ const stargateBoard = (() => {
       $("sbActions").innerHTML=button("sbBatchBack","返回分镜编辑","Back to editing",true);
       $("sbBatchBack").onclick=()=>{dismissedBatch=item.id;lastBatch=null;edit()};
     }
+    $("sbList").scrollTop=scroll;
+    if(focused&&["sbPause","sbCancelBatch","sbBatchBack"].includes(focused)&&$(focused)&&!$(focused).disabled)$(focused).focus({preventScroll:true});
     message(tr("完成 ","Completed ")+item.shots.filter(s=>s.status==="done").length+" / "+item.count+(item.message?" · "+item.message:""),item.status==="error"||item.status==="interrupted");
   }
   function applyBatch(item){
     const old=batch;
     if(!item){batch=null;board.dataset.count="";return}
+    const changed=JSON.stringify(lastBatch)!==JSON.stringify(item);
     batch=live(item)?item:null;lastBatch=item;
     board.dataset.count=batch?String(item.shots.filter(s=>s.status!=="done").length):"";
     window.dispatchEvent(new Event("storyboardbatchchange"));
@@ -1078,7 +1084,7 @@ const stargateBoard = (() => {
         state.activeJobs.push(shot.job);addGenPlaceholder(shot.job,shot.title);startJobPolling();syncGenerateButton();
       }
     }
-    if(tab==="shots"&&dialog.open&&!(!batch&&item.id===dismissedBatch))drawBatch();
+    if(changed&&tab==="shots"&&dialog.open&&!(!batch&&item.id===dismissedBatch))drawBatch();
     if(batch){clearTimeout(batchTimer);batchTimer=setTimeout(recoverBatch,1800)}
     else if(old){
       if(boardRows)for(const shot of item.shots)if(shot.status==="done"&&rows[shot.index])rows[shot.index].checked=false;
