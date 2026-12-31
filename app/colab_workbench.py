@@ -191,8 +191,12 @@ def resolve(data,cfg):
                 names["adapter"]=pi
     if cfg["provider"]=="colab" or cfg["provider"] in ssh_node.PROVIDERS:
         s["cuda"]=cuda_optim.for_gpu(cuda_optim.plan(s,p,weights,count),cfg["gpu"])
-    return dict(s,backend="cloud",local_backend=local,cloud=cfg,workbench=True,weights=weights,
+    spec=dict(s,backend="cloud",local_backend=local,cloud=cfg,workbench=True,weights=weights,
                 weight_names=names,local_files=local_files,windows=count,auto_relay=bool(data.get("auto_relay")))
+    if spec.get("sheet_resume"):
+        import sheet_recovery
+        spec["sheet_recovery"]=sheet_recovery.resolve(spec,spec["sheet_resume"])
+    return spec
 
 
 def stamp(s):
@@ -205,6 +209,7 @@ def stamp(s):
             st=p.stat()
             seen[str(p)]=[st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns]
     for p in s["local_files"]:add(p)
+    for p in s.get("sheet_recovery",{}).get("paths",[]):add(p)
     for key in ("first","last","source","source_movie","soundtrack"):add(s.get(key))
     for key in ("images","sources","sounds"):
         for p in s.get(key,[]):add(p)
@@ -272,6 +277,9 @@ def review(s):
     if s.get("dials"):uploads.append("Dial · 合成偏移向量 / Combined offsets")
     if s.get("auto_relay"):uploads.append("另运行一次 RelayVSR，上传生成视频 / Additional RelayVSR job to upscale the result")
     if s.get("character_sheet"):
+        resume=len(s.get("sheet_recovery",{}).get("data",{}).get("accepted",[]))
+        if resume:
+            notes.append(f"仅续用 {resume} 张已通过分栏，生成剩余 {4-resume} 栏（最多 {3*(4-resume)} 次）。新任务重新确认节点、上传及费用；已有通过视角不重复生成。 / Reuse {resume} approved views; only {4-resume} missing views, up to {3*(4-resume)} renders. New cloud approval includes previously accepted panels used as references.")
         if s["local_backend"]=="h3_image":
             notes.append("MiniMax H3 Image · 6 步/视角 · 许可地区与使用条款已确认。 / Six-step H3 Image per view; permitted locations and model use confirmed.")
         uploads.append("四个视角 · 原参考图及通过检查的生成分栏 / Four views · selected references and approved generated panels")
@@ -282,7 +290,7 @@ def review(s):
         if s.get("sheet_auto_fit"):
             notes.append("已启用自动适配；如宽体角色无法放入普通分栏，Mac 可将最终版式调整为 2048×864 或 2048×640，并使用中性灰留白完整适配原画幅。仅本机合成，不重新生成已通过视角。 / Auto-fit enabled: broad subjects may use a final 2048×864 or 2048×640 layout and neutral gray margins, preserving the entire source frame. Local assembly only; no re-render of approved views.")
         notes.append("只保留人物与服装描述中的单视角信息；已识别多视图排版指令移除，原提示词保留。 / Recognized multi-view layout directions are removed from individual render prompts; original text stays intact.")
-        notes.append("每栏最多重试 2 次，最多 12 次生成；若多参考造成重复人物，可在已确认的重试次数内改用单个指定参考。Mac 逐栏检查并合成，失败或超时停止，不发布不完整设定图。 / Up to 2 quality retries per view, 12 renders total. A duplicate-person retry may use one designated reference. The Mac checks and assembles the views; stop on failure or timeout, no incomplete sheet.")
+        notes.append(f"每栏最多重试 2 次，本次最多 {3*(4-resume)} 次生成；若多参考造成重复人物，可在已确认的重试次数内改用单个指定参考。Mac 逐栏检查并合成，失败或超时停止，不发布不完整设定图。 / Up to 2 quality retries per view, {3*(4-resume)} renders total. A duplicate-person retry may use one designated reference. The Mac checks and assembles the views; stop on failure or timeout, no incomplete sheet.")
         notes.append(f"总时限 {s['cloud']['minutes']} 分钟，涵盖上传、下载、检查及重试；超时不发起后续生成，清理可能额外用时；同一已租用节点，不申请新 GPU，整机租费仍按租期计算。 / {s['cloud']['minutes']} min budget for transfer, checks and retries; cleanup may take extra time. Same rented node; no new GPU allocation; node rental continues independently.")
     labels=s["weight_names"]
     title=labels.get("base",labels.get("qwen",labels.get("swift")))
@@ -314,7 +322,8 @@ def review(s):
         notes.append("逐步预览将通过 Colab 日志回传缩略图 / Previews appear in Colab session logs")
     return dict(workbench=True,acceleration=acceleration,model=title,weights=labels,seconds=s.get("seconds"),seed=s.get("seed"),
                 width=s["width"],height=s["height"],sampler=s.get("sampler"),steps=s.get("steps"),
-                mode=s["mode"],windows=s["windows"],sheet_views=4 if s.get("character_sheet") else None,uploads=uploads,photos=photos,notes=notes,
+                mode=s["mode"],windows=s["windows"],sheet_views=4 if s.get("character_sheet") else None,
+                sheet_resume_count=len(s.get("sheet_recovery",{}).get("data",{}).get("accepted",[])),uploads=uploads,photos=photos,notes=notes,
                 download=round(sum(r["size"] for r in s["weights"].values() if not r.get("merge"))/1e9,2),
                 prompt=s.get("prompt",""),negative=s.get("negative_prompt",""),
                 loras=[s.get("strength")]+[v for _,v in s.get("extra_loras",[])])
@@ -623,7 +632,8 @@ def render_cloud_sheet(s,expected,dest):
         finally:pending.unlink(missing_ok=True)
     def render_one(piece,work):
         g.check_stop()
-        require(len(reports)<12,"超过人物设定图生成次数限制")
+        count=4-len(s.get("sheet_recovery",{}).get("data",{}).get("accepted",[]))
+        require(len(reports)<3*count,"超过人物设定图生成次数限制")
         remaining=int((deadline-time.monotonic())//60)
         require(remaining>=5,"云端设定图剩余时限不足 5 分钟，请重新确认后再试")
         require(stamp(s)==expected,"确认后原参考素材已变化，请重新确认")

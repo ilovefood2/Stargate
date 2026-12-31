@@ -207,12 +207,18 @@ def panel(spec, index, outputs, attempt=0, *, previous_reason="", duplicate_retr
             "身体左右也留空；人物居中自然站立，双臂自然垂落。"
             "Full-length long shot, head and both shoes entirely inside the frame; generous empty studio space on all four sides. ")
     feedback = ""
-    if index and attempt:
+    if index and (attempt or previous_reason):
         if previous_reason in ("头顶或脚部贴边","人体轮廓贴边","人体轮廓过宽，无法安全裁入分栏","裁切后人物过小或脚部不完整"):
             feedback = ("上次构图未通过检查：必须进一步拉远相机，留足发顶、两只鞋和手臂外侧的空白，"
                         "不要沿用参考图原来的取景边界。 Camera farther back; no cropped hair, arms, heels or toes. ")
         elif previous_reason in ("人物过小或脚部不完整","完整画面在当前分栏下人物过小或脚部不完整","无法确认脚踝位置","脚踝下方没有完整的脚部轮廓"):
             feedback = "上次人物大小或脚部检查未通过。人物完整占画面约 80–85% 高度，鞋与地面清楚分离，保留完整头脚和两侧空白，不要过度拉远。 "
+            if index==3:feedback+="背面站姿，双脚稍分开，靴跟、脚踝和地面清楚；翅膀与长衣不遮挡下肢。保留同一人物所有外观特征。 "
+        elif previous_reason in ("无法确认全身姿势","未完全背对镜头") and index==3:
+            feedback = ("上次未能确认完整背面姿态。保持同一人的原服装、翼形、配饰与身份，"
+                        "双翼朝两侧自然展开，不要遮住肩、背、腰、双腿和鞋跟；双脚稍分开、清楚着地，"
+                        "人物完全背对相机，不回头，镜头平视，完整发顶与鞋跟。 "
+                        "Full rear view, visible shoulders, hips, separated legs and both heels; wings do not obscure the body.")
         elif previous_reason=="画面有多个人物":
             feedback = "本次重新拍摄一人、一张独立照片、一种相机角度；人物是唯一且居中的主体。 Exactly one person in one photograph. "
 
@@ -307,10 +313,49 @@ def inspect(path, *, timeout=30):
     return info
 
 
+def back_pose_evidence(info,index):
+    """Recover mapped rear landmarks only with two agreeing full-height crops.
+
+    Original faces, silhouette and person count remain authoritative. Weak
+    posture evidence cannot be replaced by an invented skeleton or by merely
+    failing to detect a face. Do not overwrite reliable contradictory joints.
+    """
+    if index!=3 or info["faces"] or len(info["poses"])>1:return info
+    required=("ls","rs","lh","rh","la","ra")
+    def point(pose,k):
+        a=pose.get(k)
+        return a if isinstance(a,(tuple,list)) and len(a)==3 and all(type(x) in (int,float) and math.isfinite(x) and 0<=x<=1 for x in a) and a[2]>=.16 else None
+    if (type(info.get("instances")) is int and info["instances"]>1) or any(len(p)>1 for p in info.get("poseAlternates",[])):
+        # Keep the same multiple-person rejection path, not a false success.
+        return dict(info,multiple_pose_evidence=True)
+    primary=info["poses"][0] if info["poses"] else {}
+    if all(point(primary,k) for k in required):return info
+    if info.get("instances")!=1:return info
+    alternatives=info.get("poseAlternates",[])
+    if len(alternatives)!=2 or any(len(x)!=1 for x in alternatives):return info
+    a,b=[x[0] for x in alternatives]
+    # Require independent anatomically consistent joint observations.
+    # A face-free crop alone never proves a back view.
+    for k in required:
+        u,v=point(a,k),point(b,k)
+        if u is None or v is None or abs(u[0]-v[0])>.06 or abs(u[1]-v[1])>.045:return info
+        original=point(primary,k)
+        if original and (abs(original[0]-u[0])>.085 or abs(original[1]-u[1])>.06):return info
+    for pose in (primary,a,b):
+        for left,right in (("ls","rs"),("lh","rh")):
+            l,r=point(pose,left),point(pose,right)
+            if l and r and l[0]>=r[0]:return info
+    # Use one complete observation, never combine guessed limbs. Existing
+    # orientation, ankles, raw silhouette and actual-output tests all apply.
+    chosen=max((a,b),key=lambda p:min(p[k][2] for k in required))
+    return dict(info,poses=[chosen],rear_landmarks="two_crops")
+
+
 def reject(info, index, *, orientation_scale=1.):
     """Reject uncertain orientation rather than treating any missing face as a back."""
+    info=back_pose_evidence(info,index)
     faces, mask = info["faces"], info["mask"]
-    if len(faces) > 1 or len(info["poses"]) > 1:
+    if info.get("multiple_pose_evidence") or len(faces) > 1 or len(info["poses"]) > 1:
         return "画面有多个人物"
     face = faces[0] if faces else None
     yaw = face.get("yaw") if face else None
@@ -411,7 +456,8 @@ def body_crop_plan(info,index,raw_size,target_size):
     Only original pixels are used; never invent borders, outpaint missing
     anatomy, stretch a body or compensate for actual clipped raw content.
     """
-    if len(info["faces"])>1 or len(info["poses"])>1:
+    info=back_pose_evidence(info,index)
+    if info.get("multiple_pose_evidence") or len(info["faces"])>1 or len(info["poses"])>1:
         return "画面有多个人物",None
     if not info["poses"]:
         return "无法确认全身姿势",None
@@ -483,15 +529,8 @@ def portrait_crop(raw, path, width, height, *, raw_size=None):
     return ""
 
 
-def fit_plan(info,index,raw_size,target_size):
-    """Fit the entire accepted source frame (including non-person pixels).
-
-    No crop or outpainting, and no acceptance of a clipped/too small raw
-    person. Neutral padding only occupies unused canvas; independently
-    verify the output pixels after the equal-ratio resize.
-    """
-    if len(info["faces"])>1 or len(info["poses"])>1:return "画面有多个人物",None
-    if not info["poses"]:return "无法确认全身姿势",None
+def whole_frame_rect(info,raw_size,target_size):
+    """Geometry of an aspect-preserving full-frame fit, without inventing pixels."""
     reason=body_edges(info)
     if reason:return reason,None
     rw,rh=raw_size;tw,th=target_size
@@ -509,10 +548,52 @@ def fit_plan(info,index,raw_size,target_size):
         return "头顶或脚部贴边",None
     if (mask["bottom"]-mask["top"])*sy<.68 or (mask["bottom"]*fh+y)/th<.83:
         return "完整画面在当前分栏下人物过小或脚部不完整",None
-    reason=body_pose_reject(info,index,x_scale=sx,y_scale=sy,y_offset=-y/th,orientation_scale=aspect_scale(target_size))
-    if reason:return reason,None
     return "",(fw,fh,x,y)
 
+
+def fit_plan(info,index,raw_size,target_size):
+    """Fit all accepted raw pixels; independently check actual output pixels."""
+    info=back_pose_evidence(info,index)
+    if info.get("multiple_pose_evidence") or len(info["faces"])>1 or len(info["poses"])>1:return "画面有多个人物",None
+    if not info["poses"]:return "无法确认全身姿势",None
+    reason,rect=whole_frame_rect(info,raw_size,target_size)
+    if reason:return reason,None
+    fw,fh,x,y=rect;tw,th=target_size
+    reason=body_pose_reject(info,index,x_scale=fw/tw,y_scale=fh/th,y_offset=-y/th,orientation_scale=aspect_scale(target_size))
+    if reason:return reason,None
+    return "",rect
+
+
+MANUAL_REAR_REASONS={"无法确认全身姿势","无法确认脚踝位置"}
+
+def manual_rear_uncertainty(info,size):
+    """A human may settle missing landmarks, never contradict observable evidence.
+
+    The raw and final full canvas must both have an independent single-person
+    instance, no visible face, no clipping, no detected opposing direction.
+    The user, not software, must visibly confirm complete rear anatomy.
+    """
+    info=back_pose_evidence(info,3)
+    if info.get("multiple_pose_evidence") or len(info["poses"])>1 or (type(info.get("instances")) is int and info["instances"]>1):
+        return "画面有多个人物"
+    if info["faces"]:return "未完全背对镜头"
+    if info.get("split"):return "画面存在可能的拼接"
+    reason=body_edges(info)
+    if reason:return reason
+    m=info["mask"]
+    if m["bottom"]-m["top"]<.68 or m["bottom"]<.83:
+        return "人物过小或脚部不完整"
+    reason=reject(info,3,orientation_scale=(size[0]/size[1])/(256/864))
+    if not reason:return ""
+    if reason not in MANUAL_REAR_REASONS or info.get("instances")!=1:return reason
+    if info["poses"]:
+        p=info["poses"][0]
+        physical=(size[0]/size[1])/(256/864)
+        for l,r,limit in (("ls","rs",-.24),("lh","rh",-.09)):
+            a,b=p.get(l),p.get(r)
+            if a and b and a[2]>=.16 and b[2]>=.16 and (a[0]-b[0])*physical>limit:
+                return "未完全背对镜头"
+    return ""
 
 def neutral_fill(raw):
     # A small local luminance summary of the original corners gives the
@@ -565,7 +646,8 @@ def frame_view(record,layout,path,*,fit=False,previous=None):
     image=g.probe(path)[0]
     require((image.get("width"),image.get("height"))==target,"设定图裁切尺寸不符")
     reason=reject(geometry,index,orientation_scale=aspect_scale(target) if index else 1.)
-    g.say(f"CHECK 人物视角 {index+1}/4 · faces={len(geometry['faces'])} poses={len(geometry['poses'])}")
+    g.say(f"CHECK 人物视角 {index+1}/4 · faces={len(geometry['faces'])} poses={len(geometry['poses'])}"+
+          (" · 背面双裁窗关键点一致" if back_pose_evidence(geometry,index).get("rear_landmarks") and not reason else ""))
     if reason:return reason,None
     return "",dict(path=path,geometry=geometry,size=target,method=method,padded=padded)
 
@@ -593,24 +675,66 @@ def layout_metadata(dest,requested,actual,frames):
 
 
 def render(spec, dest, render_one, *, check=None):
+    import sheet_recovery as recovery
+    import shutil
     requested=actual=(spec["width"],spec["height"])
     auto=spec.get("sheet_auto_fit",False)
     broad=broad_subject(spec["prompt"])
+    save=None
+    try:save=recovery.Save(spec,dest)
+    except (OSError,ValueError,TypeError,KeyError):g.say("SHEET 无法核对恢复记录范围，本次不保留未完成分栏")
+    attempts=[0,0,0,0];candidates=[]
     def guard():
         g.check_stop()
         if check:check()
     with tempfile.TemporaryDirectory(prefix=".sheet-", dir=dest) as d:
         root=Path(d);records=[];frames=[];references=[]
+        plan=spec.get("sheet_recovery")
+        def persist():
+            if save:
+                try:save.write(requested,actual,records,frames,candidates,attempts)
+                except (OSError,ValueError,TypeError,KeyError):g.say("SHEET 未能保存本机恢复分栏，当前生成继续")
+        if plan:
+            # Pin and re-check the original receipt and scope, then copy only
+            # its verified approved pixels into this task's private scratch.
+            folder,data=recovery.read(plan["job"])
+            require(data==plan["data"] and data["scope"]==recovery.scope(spec),"上次设定图恢复记录已更改")
+            actual=tuple(data["actual"]);attempts[:]=data["attempts"]
+            for row in data["accepted"]:
+                guard()
+                i=row["index"];work=root/f"restored-{i}";work.mkdir()
+                raw=work/"image.png";frame=work/("body.png" if i else "portrait.png")
+                shutil.copyfile(recovery.safe_file(folder,row["raw"]),raw)
+                shutil.copyfile(recovery.safe_file(folder,row["panel"]),frame)
+                record=dict(raw=raw,size=tuple(row["raw"]["size"]),index=i)
+                if i:record["geometry"]=inspect(raw)
+                records.append(record)
+                frames.append(dict(path=frame,geometry=inspect(frame),size=tuple(row["panel"]["size"]),
+                                   method=row["method"],padded=row["padded"]))
+                references.append(raw if i else frame)
+            for j,row in enumerate(data["candidates"]):
+                raw=root/f"previous-candidate-{j}.png"
+                shutil.copyfile(recovery.safe_file(folder,row["raw"]),raw)
+                candidates.append(dict(raw=raw,index=row["index"],reason=row["reason"],seed=row["seed"]))
+            g.say(f"SHEET 已续用 {len(records)}/4 张此前通过的视角 · 只生成剩余视角")
+            persist()
         if single_view_description(spec["prompt"])!=spec["prompt"].strip():
             g.say("SHEET 单视角提示词已整理 · 原人物描述及任务参数保留")
-        for i,view in enumerate(VIEWS):
+        for i in range(len(records),len(VIEWS)):
+            view=VIEWS[i]
+            if candidates and candidates[0]["index"]!=i:candidates.clear()
             duplicate_failure=False
             for attempt in range(3):
                 guard()
                 work=root/f"{i}-{attempt}";work.mkdir()
                 suffix=f" · 重试 {attempt}/2 · {reason}" if attempt else ""
                 g.say(f"STAGE 人物设定图 {i+1}/4 · {view}{suffix}")
-                piece=panel(spec,i,references,attempt,previous_reason=reason if attempt else "",duplicate_retry=duplicate_failure)
+                previous=reason if attempt else (candidates[-1]["reason"] if candidates else "")
+                piece=panel(spec,i,references,attempt,previous_reason=previous,duplicate_retry=duplicate_failure)
+                # A resumed view must not repeat the same seeds already tried.
+                piece["seed"]=(spec["seed"]+i+4*attempts[i])%2**31
+                attempts[i]+=1
+                persist()
                 g.say(f"SHEET {i+1}/4 · seed {piece['seed']}")
                 render_one(piece,work);guard()
                 raw=work/"image.png";info=g.probe(raw)[0]
@@ -670,8 +794,11 @@ def render(spec, dest, render_one, *, check=None):
                     references.append(raw if i else new["path"])
                     if new["method"]=="fit":
                         g.say("SHEET 完整画面等比适配"+(" · 灰色留白（未补绘人体）" if new["padded"] else " · 不裁去原始画面"))
+                    candidates.clear();persist()
                     g.say("SHEET 通过 · "+view)
                     break
+                candidates.append(dict(raw=raw,index=i,reason=reason,seed=piece["seed"]))
+                candidates[:]=candidates[-3:];persist()
                 duplicate_failure=duplicate_failure or reason=="画面有多个人物"
                 g.say("SHEET 未通过 · "+view+" · "+reason)
                 if prior_problem:
@@ -691,5 +818,8 @@ def render(spec, dest, render_one, *, check=None):
         guard()
         layout_metadata(dest,requested,actual,frames)
         sheet.replace(dest/"image.png")
+        if save:
+            try:save.clear()
+            except (OSError,ValueError):g.say("SHEET 成品已保存，恢复缓存未全部清理")
         g.say("PROGRESS 人物设定图 4/4")
         g.say("RESULT "+str(dest/"image.png"))

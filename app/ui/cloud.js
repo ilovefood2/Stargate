@@ -726,7 +726,9 @@ const videoCloud = (() => {
     }
     if(plan.sshTarget)$("reviewGPU").textContent+=" · #"+c.index+" · "+plan.sshTarget;
     $("reviewJob").textContent=(plan.format||plan.width+" × "+plan.height+(plan.seconds?" · "+plan.seconds.toFixed(2)+" s":""))+
-      (plan.sheet_views?" · "+plan.sheet_views+tr(" 个视角，最多 12 次生成"," views, up to 12 renders"):plan.windows>1?" · "+plan.windows+tr(" 个窗口"," windows"):"")+(plan.seed!=null?" · Seed "+plan.seed:"");
+      (plan.sheet_views?(plan.sheet_resume_count?
+        " · "+plan.sheet_resume_count+tr(" 栏已通过，剩余 "," approved, remaining ")+(4-plan.sheet_resume_count)+tr(" 栏，最多 "," views, up to ")+3*(4-plan.sheet_resume_count)+tr(" 次生成"," renders"):
+        " · "+plan.sheet_views+tr(" 个视角，最多 12 次生成"," views, up to 12 renders")):plan.windows>1?" · "+plan.windows+tr(" 个窗口"," windows"):"")+(plan.seed!=null?" · Seed "+plan.seed:"");
     if((c.provider==="colab"&&smallCard(c.gpu))||(isSSH(c.provider)&&c.gpu==="A4000"))$("reviewJob").textContent+=" · "+vramWarning;
     if(c.provider==="colab"&&["A100","L4"].includes(c.gpu)&&params.swap_engine==="metal"&&
        params.short_edge>=736&&params.swap_window>73&&plan.seconds*24>73&&!params.face_crop){

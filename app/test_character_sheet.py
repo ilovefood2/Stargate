@@ -241,7 +241,7 @@ class Sheets(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"开启自动适配"):
                 sheet.render(spec,root,render)
             self.assertEqual(calls,["0-0","1-0"])
-            self.assertFalse(list(root.iterdir()))
+            self.assertFalse((root/"image.png").exists());self.assertTrue((root/"sheet-recovery/checkpoint.json").is_file())
 
     def test_explicit_wide_canvas_can_fit_without_forcing_a_smaller_layout(self):
         self.assertTrue(sheet.broad_subject("adult with broad wings"))
@@ -431,7 +431,7 @@ class Sheets(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,"左侧全身.*重试 2"):
                         sheet.render(self.base(),root,render)
                     self.assertEqual(calls,["0-0","1-0","2-0","2-1","2-2"])
-                    self.assertFalse(list(root.iterdir()))
+                    self.assertFalse((root/"image.png").exists());self.assertTrue((root/"sheet-recovery/checkpoint.json").is_file())
                 else:
                     sheet.render(self.base(),root,render)
                     self.assertEqual(calls,["0-0","1-0","2-0","2-1","3-0"])

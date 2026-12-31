@@ -124,8 +124,8 @@ class CloudSheet(unittest.TestCase):
             storage.assert_not_called()
             self.assertEqual(cloud.PENDING,{})
 
-    def render_fixture(self, *, reject_at=None,reject_always=False,network_fail_at=None,cancel_at=None,expire_after=None,adaptive=False):
-        dest=self.root/"out"
+    def render_fixture(self, *, reject_at=None,reject_always=False,network_fail_at=None,cancel_at=None,expire_after=None,adaptive=False,target=None,uncertain=False):
+        dest=target or self.root/"out"
         dest.mkdir()
         spec=wb.resolve(self.body,self.cfg)
         real_run=g.run
@@ -177,7 +177,8 @@ class CloudSheet(unittest.TestCase):
             (tmp.parent/"cloud-usage.json").write_text('{"remote_cleanup":"confirmed"}')
             if expire_after==len(calls):clock[0]=999999999
         def inspect(path):
-            view,attempt=map(int,path.parent.name.split("-"))
+            name=path.parent.name
+            view,attempt=(int(name.split("-")[1]),-1) if name.startswith("restored-") else map(int,name.split("-"))
             fixture=test_character_sheet.Sheets()
             raw=path.name=="image.png" and view
             if adaptive and view:
@@ -188,7 +189,9 @@ class CloudSheet(unittest.TestCase):
                     self.assertEqual(reason,"")
                     result=fixture.fit_geometry(body,rect,(512,864))
             else:result=fixture.raw_metrics(view) if raw or view and self.params["width"]==2048 else fixture.metrics(view)
-            if view==reject_at and (attempt==0 or reject_always):result["faces"]=[{},{}]
+            if view==reject_at and (attempt==0 or reject_always):
+                if uncertain:result.update(faces=[],poses=[],instances=1,poseAlternates=[[],[]])
+                else:result["faces"]=[{},{}]
             return result
         clock=[10000000]
         with patch.object(g,"run",side_effect=run),patch.object(sheet,"inspect",side_effect=inspect),patch.object(wb.time,"monotonic",side_effect=lambda:clock[0]):
@@ -241,3 +244,35 @@ class CloudSheet(unittest.TestCase):
 
     def test_total_deadline_no_next_render(self):
         self.assertEqual(len(self.render_fixture(expire_after=1)),1)
+
+    def test_recover_verified_prefix_only_new_back_packet(self):
+        import sheet_recovery
+        previous=self.root/"20261231-010000-00000001"
+        resumed=self.root/"20261231-010100-00000002"
+        with patch.object(g,"HISTORY",self.root):
+            calls=self.render_fixture(reject_at=3,reject_always=True,uncertain=True,target=previous)
+            self.assertEqual([c[0] for c in calls],["0-0","1-0","2-0","3-0","3-1","3-2"])
+            self.assertEqual([c[1] for c in calls[-3:]],[45,49,53])
+            check=sheet_recovery.public(previous.name)
+            self.assertEqual(len(check["accepted"]),3)
+            self.assertEqual(len(check["candidates"]),3)
+            self.assertEqual(check["remaining"],1)
+            self.assertFalse((previous/"image.png").exists())
+            self.assertNotIn("prompt",str(check))
+            self.params["sheet_resume"]=previous.name
+            review=wb.review(wb.resolve(self.body,self.cfg))
+            self.assertEqual(review["sheet_resume_count"],3)
+            self.assertIn("up to 3 renders",str(review["notes"]))
+            calls=self.render_fixture(target=resumed)
+            self.assertEqual([c[:2] for c in calls],[("3-0",57)])
+            self.assertTrue((resumed/"image.png").exists())
+            self.assertFalse((resumed/"sheet-recovery").exists())
+            self.assertTrue((previous/"sheet-recovery/checkpoint.json").is_file())
+            # Changes after review must never silently start over.
+            original=self.params["prompt"]
+            self.params["prompt"]="Different subject"
+            with self.assertRaisesRegex(ValueError,"原人物描述"):wb.resolve(self.body,self.cfg)
+            self.params["prompt"]=original
+            raw=sheet_recovery.image_path(previous.name,check["candidates"][0]["file"])
+            raw.write_bytes(b"tampered file")
+            with self.assertRaises(ValueError):wb.resolve(self.body,self.cfg)

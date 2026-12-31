@@ -794,6 +794,18 @@ class Handler(BaseHTTPRequestHandler):
                 return storyboard_queue.command(sys.modules[__name__],json.loads(self.rfile.read(size)))
             limit=12288 if key=="glimmer" else 1024 if key in ("generate","takes","video-plan") else 512 if key in ("assistant","cloud/prepare") else 128
             require(0<=size<limit*1024,"请求过大")
+            if key=="sheet-recovery/manual-finish":
+                require(self.headers.get_content_type()=="application/json" and 0<size<=512,"人工核对请求无效")
+                import sheet_recovery
+                body=json.loads(self.rfile.read(size))
+                require(isinstance(body,dict) and body.get("confirmed") is True,"请人工核对并确认完整单人背面")
+                return sheet_recovery.manual_finish(body.get("job"),body.get("candidate"),body["confirmed"])
+            if key=="sheet-recovery/discard":
+                require(self.headers.get_content_type()=="application/json" and 0<size<=256,"设定图恢复请求无效")
+                import sheet_recovery
+                body=json.loads(self.rfile.read(size))
+                require(isinstance(body,dict) and body.get("confirmed") is True,"请确认移除当前任务的恢复分栏")
+                return sheet_recovery.discard(body.get("job"))
             if key=="tasks":
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 return batch_jobs.command(sys.modules[__name__],json.loads(self.rfile.read(size)))
@@ -941,7 +953,8 @@ class Handler(BaseHTTPRequestHandler):
                 config=mp.describe(mp.read())
                 import local_extras
                 return dict(items=im.gallery(),ideogram=local_extras.image_info(),model=config["image"],h3=config.get("h3image"),
-                            active=current,unfinished=None if current else im.unfinished())
+                            active=current,unfinished=None if current else im.unfinished(),
+                            recoverable=None if current else im.recovery_available())
             if key=="system":return machine()
             if key=="history":return history()
             if key.startswith("asset-cover/"):
@@ -978,6 +991,12 @@ class Handler(BaseHTTPRequestHandler):
             if key.startswith("api/asset/") and self.command!="POST":
                 p=Path(j.media(key[len("api/asset/"):]))
                 return self.stream(p,materials.content_type(p.name))
+            if key.startswith("api/sheet-recovery/") and self.command!="POST":
+                import sheet_recovery
+                parts=key[len("api/sheet-recovery/"):].split("/")
+                if len(parts)!=2 or not sheet_recovery.JOB.fullmatch(parts[0]):raise FileNotFoundError
+                with work_hold.hold(HISTORY/parts[0]):
+                    return self.stream(sheet_recovery.image_path(*parts),"image/png")
             if key.startswith("api/still/") and self.command!="POST":
                 return self.stream(im.image_file(key[len("api/still/"):]),"image/png")
             if key.startswith("api/output/") and self.command!="POST":return self.stream(j.video_file(key[11:]))

@@ -44,6 +44,8 @@ def read_sources(stack, history, names):
 def sources(body):
     p = body.get("params", {})
     candidates = [p.get("finish_source"), p.get("magi_refine_source")]
+    if isinstance(p.get("sheet_resume"),str):
+        candidates.append(p["sheet_resume"]+".png")
     if p.get("mode") in ("metal_scale", "viggle_2x"):
         candidates.append(p.get("source_video"))
     for field, key in (("take_edit","source"), ("take_import","library")):

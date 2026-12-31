@@ -2850,3 +2850,28 @@ html:lang(en) .vg-skel { flex-wrap: wrap; }
 #imCropStatus { color:var(--red); }
 #imSheetCrop .im-crop-actions { justify-content:flex-end; margin-top:8px; flex-shrink:0; }
 @media (max-height:700px) { #imCropImage { max-height:30vh; } #imCropList img { height:58px; } }
+
+/* Explicit local sheet recovery, separate from the completed works gallery. */
+#imRecoveryDialog{padding:0;width:min(780px,94vw);max-height:90vh;background:var(--bg-2);color:var(--text);border:1px solid var(--border-light);border-radius:14px}
+#imRecoveryDialog::backdrop{background:var(--backdrop)}
+#imRecoveryDialog header,#imRecoveryDialog footer{display:flex;align-items:center;gap:10px;padding:12px 16px;justify-content:space-between;background:var(--panel)}
+#imRecoveryDialog header h2{font-size:16px;margin:0}
+#imRecoveryDialog footer{flex-wrap:wrap}
+#imRecoveryDialog button{cursor:pointer;border:1px solid var(--border-light);color:var(--text);background:var(--panel-2);border-radius:7px;padding:8px}
+#imRecoveryDialog button.generate-btn{background:var(--accent);color:var(--bg)}
+#imRecoveryDialog button:disabled{opacity:.5;cursor:default}
+#imRecoveryContent{overflow:auto;max-height:calc(90vh - 118px);padding:14px 16px;box-sizing:border-box}
+#imRecoveryGrid h3{font-size:13px;margin:12px 0 7px}
+.im-recovery-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px}
+.im-recovery-tile{display:flex;flex-direction:column;gap:4px;min-width:0}
+.im-recovery-tile img{height:120px;width:100%;object-fit:contain;background:var(--bg)}
+.im-recovery-tile span{font-size:11px;overflow-wrap:anywhere}
+#imRecoveryPreview{width:100%;max-height:48vh;object-fit:contain;margin-top:10px;background:var(--bg)}
+#imRecoveryPreview[hidden],#imResumeRow[hidden],#imRecoveryActions[hidden]{display:none!important}
+#imRecoveryActions,#imResumeRow{flex-wrap:wrap;font-size:12px}
+#imResumeSummary{color:var(--accent-text)}
+#imManualRearReview{padding:10px;border:1px solid var(--border-light);border-radius:8px;margin:10px 0}
+#imManualRearReview[hidden]{display:none!important}
+#imManualRearReview label{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.5}
+#imManualRearReview label input{flex:none;margin-top:3px}
+#imManualRearFinish{margin-top:8px}

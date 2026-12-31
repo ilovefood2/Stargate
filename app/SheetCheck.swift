@@ -71,6 +71,54 @@ func horizontalSplit(_ image: CGImage) throws -> Bool {
     return false
 }
 
+let jointKeys: [(String,VNHumanBodyPoseObservation.JointName)] = [
+    ("ls",.leftShoulder),("rs",.rightShoulder),("lh",.leftHip),("rh",.rightHip),
+    ("lk",.leftKnee),("rk",.rightKnee),("la",.leftAnkle),("ra",.rightAnkle),
+    ("nose",.nose),("le",.leftEar),("re",.rightEar),("eyeL",.leftEye),("eyeR",.rightEye)]
+
+func poseJoints(_ observations: [VNHumanBodyPoseObservation], x: Double = 0,
+                width: Double = 1) throws -> [[String:[Double]]] {
+    return try observations.map { body in
+        let points = try body.recognizedPoints(.all)
+        var joints: [String:[Double]] = [:]
+        for (name,key) in jointKeys {
+            guard let p = points[key], p.confidence > 0 else {continue}
+            joints[name] = [x + Double(p.location.x)*width, Double(1-p.location.y), Double(p.confidence)].map {
+                ($0*1000).rounded()/1000
+            }
+        }
+        return joints
+    }
+}
+
+// A full-height central inspection crop can reveal body landmarks when wide
+// wings or a costume dominate Vision's input. This never changes the output
+// pixels. Keep original face/segmentation evidence, require a separate person
+// count, and return mapped observations for independent agreement in Python.
+func backEvidence(_ image: CGImage, mask: [String:Any]) -> [String:Any] {
+    let instances = VNGeneratePersonInstanceMaskRequest()
+    do {
+        try VNImageRequestHandler(cgImage:image).perform([instances])
+        guard let obs = instances.results?.first else { return [:] }
+        let count = obs.allInstances.count
+        if count != 1 { return ["instances":count] }
+        let w = image.width, h = image.height
+        let left = mask["bodyLeft"] as? Double ?? 0, right = mask["bodyRight"] as? Double ?? 1
+        let center = max(0.25,min(0.75,(left+right)/2))
+        var alternatives: [[[String:[Double]]]] = []
+        for fraction in [0.78,0.58] {
+            let cw = max(64,Int(Double(w)*fraction))
+            guard cw < w else {continue}
+            let x = max(0,min(w-cw,Int((center*Double(w)-Double(cw)/2).rounded())))
+            guard let cropped = image.cropping(to:CGRect(x:x,y:0,width:cw,height:h)) else { continue }
+            let request = VNDetectHumanBodyPoseRequest()
+            try VNImageRequestHandler(cgImage:cropped).perform([request])
+            alternatives.append(try poseJoints(request.results ?? [],x:Double(x)/Double(w),width:Double(cw)/Double(w)))
+        }
+        return ["instances":count,"poseAlternates":alternatives]
+    } catch { return [:] }
+}
+
 func check(_ path: String) throws -> [String:Any] {
     let url = URL(fileURLWithPath:path) as CFURL
     guard let src = CGImageSourceCreateWithURL(url,nil),
@@ -82,28 +130,25 @@ func check(_ path: String) throws -> [String:Any] {
     segment.outputPixelFormat = kCVPixelFormatType_OneComponent8
     try VNImageRequestHandler(cgImage:image).perform([face,pose,segment])
     guard let mask = segment.results?.first?.pixelBuffer else { throw CheckError.mask }
-    var output: [String:Any] = ["mask":try silhouette(mask),"split":try horizontalSplit(image)]
-    output["faces"] = (face.results ?? []).map { obs -> [String:Double] in
+    let geometry = try silhouette(mask)
+    var output: [String:Any] = ["mask":geometry,"split":try horizontalSplit(image)]
+    let faces = (face.results ?? []).map { obs -> [String:Double] in
         let box = obs.boundingBox
         var data = ["width": Double(box.width), "height": Double(box.height),
                     "x": Double(box.midX), "y": Double(1-box.midY)]
         if let yaw = obs.yaw {data["yaw"] = yaw.doubleValue}
         return data
     }
-    let keys: [(String,VNHumanBodyPoseObservation.JointName)] = [
-        ("ls",.leftShoulder),("rs",.rightShoulder),("lh",.leftHip),("rh",.rightHip),
-        ("lk",.leftKnee),("rk",.rightKnee),("la",.leftAnkle),("ra",.rightAnkle),
-        ("nose",.nose),("le",.leftEar),("re",.rightEar),("eyeL",.leftEye),("eyeR",.rightEye)]
-    output["poses"] = try (pose.results ?? []).map { body -> [String:[Double]] in
-        let points = try body.recognizedPoints(.all)
-        var joints: [String:[Double]] = [:]
-        for (name,key) in keys {
-            guard let p = points[key], p.confidence > 0 else {continue}
-            joints[name] = [Double(p.location.x),Double(1-p.location.y),Double(p.confidence)].map {
-                ($0*1000).rounded()/1000
-            }
-        }
-        return joints
+    let poses = try poseJoints(pose.results ?? [])
+    output["faces"] = faces
+    output["poses"] = poses
+    // A back view has no visible face. Only use alternate crops when the
+    // original pose lacks reliable required joints, never to erase a
+    // detectable additional person or an already reliable original pose.
+    let required = ["ls","rs","lh","rh","la","ra"]
+    if faces.isEmpty && poses.count <= 1 &&
+        (poses.isEmpty || required.contains(where:{ (poses.first?[$0]?[2] ?? 0) < 0.16 })) {
+        output.merge(backEvidence(image,mask:geometry)){ current,_ in current }
     }
     return output
 }

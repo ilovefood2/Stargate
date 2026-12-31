@@ -145,6 +145,8 @@ def resolve(data, *, remote=False, cloud_sheet=False):
                 and data["params"].get("mode") in ("t2v","ref2v","i2v","flf2v"),"镜头操作仅支持本机长视频")
     if "take_import" in data:
         require(not remote and "cloud" not in data and "take_edit" not in data,"仅支持本地导入")
+    if "sheet_resume" in data.get("params",{}):
+        require(data["params"].get("character_sheet") is True and data["params"].get("mode")=="image","仅可续用人物设定图分栏")
     if data.get("params",{}).get("character_sheet"):
         require(data["params"].get("mode")=="image" and (not remote or cloud_sheet),
                 "人物设定图请使用本机图片或受支持的 Hyperstack CUDA 环境")
@@ -217,7 +219,14 @@ def resolve(data, *, remote=False, cloud_sheet=False):
             import character_sheet
             if "sheet_reference_roles" in p:result["sheet_reference_roles"]=p["sheet_reference_roles"]
             if "sheet_auto_fit" in p:result["sheet_auto_fit"]=p["sheet_auto_fit"]
-            return character_sheet.configure(result,remote=remote)
+            result=character_sheet.configure(result,remote=remote)
+            if "sheet_resume" in p:
+                require(isinstance(p["sheet_resume"],str),"设定图恢复编号无效")
+                result["sheet_resume"]=p["sheet_resume"]
+                if not remote:
+                    import sheet_recovery
+                    result["sheet_recovery"]=sheet_recovery.resolve(result,result["sheet_resume"])
+            return result
         return result
     quality=p.get("quality","native")
     require(quality in ("native","1080","60","4k","fit24","fit60"),"未知导出选项")

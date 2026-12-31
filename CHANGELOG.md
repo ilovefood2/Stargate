@@ -2,6 +2,13 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.9 · Build 74
+- For uncertain rear-view pose landmarks, check a separate Vision person-instance count and two differently sized full-height inspection crops. Only use independently agreeing, mapped complete limb landmarks consistent with available original joints; preserve existing orientation, person count, foot, edge and actual-output acceptance. Retry prompts improve visibility of the back, legs and heels without removing character traits.
+- Privately retain the approved original and framed panels, current failed candidates, integrity receipts and attempted seeds for unfinished sheets on the Mac. Explicitly review them, restore unchanged settings and continue only remaining views with new seeds and a fresh cost/upload review. No prior view is silently rerendered; no history opens automatically. Completed tasks remove their own recovery copies; older retained checkpoints can be explicitly reviewed or removed.
+- A user may visually approve an uncertain rear candidate only after three earlier views passed. Independent single-person, no-face/known wrong direction, no-clipping and complete actual-frame checks still apply; explicit human confirmation is required. Assemble a separate, marked manually reviewed complete image locally. No new GPU inference and no automatic acceptance of missing posture.
+- 背面视觉检查增加独立单人物分割和两个不同宽度的全高裁窗，只有关键点独立一致才自动使用；保持原人体边缘、脚部、人数与朝向检查。未完成任务保留本机私有分栏与失败候选，可主动查看、恢复原参数，只重做缺失栏并使用新种子及新的云端核对，不默认显示历史结果。对明确无构图错误、仅背面姿态未识别的候选，须用户看原图并确认完整单人背面，Mac 再做边缘与真正成品检查，本机合成单独并标识人工核对的作品；不新增付费调用。旧版已清理的候选不可恢复。
+- Offline synthetic geometry, real serialized cloud packet and local workbench checks; no paid real inference.
+
 ## 2.39.8 · Build 73
 - Ideogram 4.6 dev is now an explicit native CUDA image model in the Image workspace, using its independent Hyperstack or DeepInfra SSH runtime and preloaded, legally authorized original weights. Local text-to-image is unchanged; cloud supports text or reference edits. The non-commercial model license or separate permission must be confirmed. Cache presence is checked read-only before the paid review and again before uploading inputs; the worker verifies exact SHA-256. No automatic gated download, local weight transfer or access bypass.
 - Prevent silent substitutions between selected Qwen/H3/Ideogram and a different native tela model. Label hosted DeepInfra Qwen Image 3.0 Pro as the actual hosted model and disable H3 access through that unrelated API. Keep custom MLX weights local unless their exact compatible cloud model is supported. A model/provider compatibility guide documents the real supported routes and constraints.

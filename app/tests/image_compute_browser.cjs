@@ -22,15 +22,22 @@ const cloudState={installed:{hyperstack:true,deepinfra_ssh:true,deepinfra:true,c
   hyperstack:{key:true,rates:{},node:{id:"fixture-node",target:{address:"ubuntu@fixture.invalid",port:22,fingerprint:"SHA256:fixture"},
     python:"3.12.1",venv:true,disk:100*1024**3,cards:[{gpu:"A100",index:0,total:81920,free:81000}]}},
   ssh:{key:true,rates:{},node:null},tela_gpus:{hyperstack:["A100"],deepinfra_ssh:["H200"]},gpus:{colab:["A100"],hyperstack:["A100"]},colab_high_ram:["A100"]};
-let modelReady=true,unfinished={...sheet,reason:"Old unrelated fixture failure"},items=[{...sheet,name:"20261231-001111-aabbccdd.png"}];
+let recoverable=null,modelReady=true,unfinished={...sheet,reason:"Old unrelated fixture failure"},items=[{...sheet,name:"20261231-001111-aabbccdd.png"}];
 w.fetch=async(url,r)=>{
   const route=new URL(url).pathname.replace("/mock",""),body=JSON.parse(r?.body||"{}");calls.push({route,body});
   let response={};
   if(route==="/api/cloud")response=cloudState;
-  else if(route==="/api/images")response={model:{bytes:modelReady?1:0,label:"Qwen",path:"mock-Qwen"},h3:{bytes:1,label:"H3",path:"mock-H3"},ideogram:{bytes:1,label:"Ideogram"},items,unfinished};
+  else if(route==="/api/images")response={model:{bytes:modelReady?1:0,label:"Qwen",path:"mock-Qwen"},h3:{bytes:1,label:"H3",path:"mock-H3"},ideogram:{bytes:1,label:"Ideogram"},items,unfinished,recoverable};
   else if(route==="/api/generate")response={job_id:"local-job"};
-  else if(route==="/api/cloud/prepare"){assert.equal(body.params.mode,"image");response={ticket:"cloud-ticket",cloud:body.cloud,workbench:true,photos:[],model:"Synthetic image",width:body.params.width,height:body.params.height,seed:body.params.seed,prompt:body.params.prompt,weights:{base:"fixture"},sheet_views:body.params.character_sheet?4:null}}
+  else if(route==="/api/cloud/prepare"){assert.equal(body.params.mode,"image");response={ticket:"cloud-ticket",cloud:body.cloud,workbench:true,photos:[],model:"Synthetic image",width:body.params.width,height:body.params.height,seed:body.params.seed,prompt:body.params.prompt,weights:{base:"fixture"},sheet_views:body.params.character_sheet?4:null,sheet_resume_count:body.params.sheet_resume?3:0}}
   else if(route==="/api/cloud/confirm")response={job_id:"cloud-job"};
+  else if(route==="/api/sheet-recovery/manual-finish"){
+    const image="20261231-223344-aabbccdd.png";
+    items=[{...sheet,name:image,width:2048,height:864,sheet_manual_reviewed:true},...items];
+    response={ok:true,image,manual_reviewed:true};
+  }
+  else if(route==="/api/sheet-recovery/discard"){recoverable=null;response={ok:true}}
+
   else if(route.startsWith("/api/job/"))response={status:"queued",ahead:1,elapsed:0};
   else if(route==="/api/cloud/discard")response={ok:true};
   return {ok:true,json:async()=>response};
@@ -256,6 +263,43 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   const prior=im.refs.slice();
   $("imCropSheetRef").click();$("imCropClose").click();
   assert.deepEqual(Array.from(im.refs),Array.from(prior));
+  // Explicit local preview, resume only missing views and manual rear
+  // assembly. No historical images are opened until review is clicked.
+  const checkpoint={job_id:sheet.job_id,accepted:[0,1,2].map(i=>({index:i,file:"panel-"+i+"-"+"a".repeat(24)+".png"})),
+    candidates:[{index:3,file:"candidate-3-"+"b".repeat(24)+".png",reason:"画面有多个人物",seed:49},
+      {index:3,file:"candidate-3-"+"c".repeat(24)+".png",reason:"无法确认全身姿势",seed:53}],remaining:1,layout:[2048,864]};
+  recoverable={...sheet,compute_provider:"hyperstack",sheet_recovery:checkpoint};
+  unfinished=null;
+  await ex.refreshImages();assert.equal($("imReviewRecovery").hidden,false);assert.equal($("imRecoveryDialog").open,false);
+  $("imReviewRecovery").click();assert.equal($("imRecoveryDialog").open,true);
+  const tiles=$("imRecoveryGrid").querySelectorAll("button");assert.equal(tiles.length,5);
+  tiles[3].click();assert.equal($("imManualRearReview").hidden,true,"known multi-person failure not manually adoptable");
+  tiles[4].click();assert.equal($("imManualRearReview").hidden,false);
+  assert.equal($("imManualRearFinish").disabled,true);
+  $("imRecoveryPreview").dispatchEvent(new w.Event("load"));
+  assert.equal($("imManualRearCheck").disabled,false);
+  $("imManualRearCheck").click();assert.equal($("imManualRearFinish").disabled,false);
+  const paidBefore=count("/api/cloud/confirm"),genBefore=count("/api/generate");
+  await $("imManualRearFinish").onclick();
+  assert.equal(count("/api/sheet-recovery/manual-finish"),1);
+  assert.equal(count("/api/cloud/confirm"),paidBefore);assert.equal(count("/api/generate"),genBefore);
+  assert.equal(im.selected.sheet_manual_reviewed,true);assert.match($("imMeta").textContent,/人工核对/);
+  // Old checkpoint remains explicitly accessible after a successful result.
+  assert.equal($("imReviewRecovery").hidden,false);
+  $("imReviewRecovery").click();$("imResumeRecovery").click();
+  assert.equal(im.resume.job_id,sheet.job_id);assert.equal(ex.imReadOptions().sheet_resume,sheet.job_id);
+  assert.equal($("imBatchCount").disabled,true);
+  assert.match($("imRun").textContent,/续生成剩余视角/);
+  const resumedReview=$("imRun").onclick();await tick();
+  assert.equal($("computeReview").open,true);
+  assert.match($("reviewJob").textContent,/3 栏已通过，剩余 1 栏，最多 3 次生成/);
+  assert.equal(calls.filter(c=>c.route==="/api/cloud/prepare").at(-1).body.params.sheet_resume,sheet.job_id);
+  assert.equal(count("/api/cloud/confirm"),paidBefore);
+  $("reviewCancel").click();await resumedReview;
+  assert.equal(count("/api/cloud/confirm"),paidBefore);
+  $("imClearResume").click();assert.equal(im.resume,null);
+  $("imReviewRecovery").click();await $("imDiscardRecovery").onclick();assert.equal(count("/api/sheet-recovery/discard"),1);
+  assert.equal($("imReviewRecovery").hidden,true);
   // Bilingual runtime controls, no prompt mutation.
   ex.restoreImageSettings(sheet);w.setInterfaceLanguage("en");await tick();
   assert.match($("imComputeStatus").textContent,/Qwen and H3 Image sheets support Local Mac or standard Hyperstack CUDA/);

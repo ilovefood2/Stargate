@@ -16,6 +16,21 @@ Object.assign(studioEnglish,{
   "灰色留白 · 未补绘":"Gray margins · no outpainting",
   "宽翅膀、宽裙摆或长道具角色，建议选择宽分栏尺寸。原比例无法完整容纳时不会强行裁掉人体。":"For broad wings, skirts or long props, choose Wide panels. The app will not crop through the person to force a narrow layout.",
   "上次图片任务未完成，可手动恢复参数或查看日志。":"An earlier image task was unfinished. Restore its settings or open its log manually.",
+  "未完成分栏保留在本机，成功后本次临时恢复副本清理。可手动预览失败候选、继续缺失视角或移除恢复数据；不会自动展示历史结果。":"Incomplete panels stay on this Mac; this job's recovery copies are cleared on success. Preview failed candidates, continue missing views or remove recovery data manually. History never opens automatically.",
+  "查看未完成分栏":"Review unfinished panels","未完成设定图":"Unfinished sheet","已通过的视角":"Approved views","待检查的候选":"Unapproved candidates",
+  "续用此前通过的分栏":"Reuse approved views","移除恢复数据…":"Remove recovery data…","取消续用":"Clear resume",
+  "只生成缺失视角 · 不重复已通过分栏":"Generate missing views only · approved views will not be rendered again.",
+  "保留原参考、模型与参数，新云端提交需重新确认上传和费用。":"Keep the original references, model and settings. Cloud resumption requires a new upload and cost review.",
+  "请保持人物设定图模式或取消续用。":"Keep character-sheet mode or clear the resume selection.",
+  "原人物描述、模型、参考图或参数已改变，无法安全续用分栏；请恢复原参数":"Character, model, references or settings changed. Restore the original settings to reuse the approved views safely.",
+  "移除此未完成任务的恢复分栏与失败候选？原参考、任务参数、日志和已有作品保留。":"Remove this unfinished task's recovery panels and failed candidates? Original references, settings, logs and saved work are kept.",
+  "已移除该任务的本机恢复分栏。":"Removed this task's local recovery panels.",
+  "背面双裁窗关键点一致":"Two rear-view inspection crops agree",
+  "仅当姿态识别不确定、没有已知构图错误时，才可人工核对背面候选。":"Manual rear-view review is available only when landmarks are uncertain and no known framing problem is detected.",
+  "我已查看完整候选，确认只有同一人物、完全背对镜头、发顶及双脚完整、无拼接，外观和服装符合要求。":"I inspected the entire candidate: one matching person, fully facing away, complete head and both feet, no collage, desired appearance and clothing.",
+  "采用该背面候选并本机合成":"Accept this rear candidate and assemble locally",
+  "经人工核对背面":"Manually reviewed rear view","未使用新 GPU":"No new GPU render",
+  "背面候选已人工核对并本机合成，无新 GPU 生成。":"Rear candidate manually approved and assembled locally. No new GPU render.",
   "查看上次未完成图片任务日志":"View previous unfinished image task log",
   "脸部、正面、左侧和背面各只能指定一张参考图":"Assign at most one face, front, left and back reference each.",
   "将这张已生成的设定图按实际版式分成四张参考图，并替换当前参考项？原作品与提示词保留。":"Split this generated sheet into its four exact views and replace the current references? The original work and prompt are kept.",
@@ -191,6 +206,7 @@ imageStudio.innerHTML = `
           <p class="im-help sheetOrderTitle">自动生成顺序</p>
           <ol class="sheetLayout" role="list" aria-label="自动生成顺序"><li><span>1</span>脸部特写</li><li><span>2</span>正面</li><li><span>3</span>左侧</li><li><span>4</span>背面</li></ol>
           <p class="im-help">四个视角依次生成，无需逐项选择。完成后可分别预览。</p>
+          <p class="im-help">未完成分栏保留在本机，成功后本次临时恢复副本清理。可手动预览失败候选、继续缺失视角或移除恢复数据；不会自动展示历史结果。</p>
           <p class="im-help">可只写人物描述，或用首图定脸、其余图补充服装。逐栏检查构图、朝向和脚部，不合格的视角最多重试两次。</p>
           <p class="im-help">只描述人物与服装；各栏角度由程序控制。常见多视图排版指令会从单栏提示词移除，原任务文字保留。</p>
           <div class="im-row"><label for="imSheetSize">设定图尺寸</label><select id="imSheetSize">
@@ -311,7 +327,11 @@ imageStudio.innerHTML = `
         <p id="imStatus" role="status"></p>
         <button type="button" id="imageTaskLog" title="查看当前图片的任务日志">查看日志</button>
       </div>
-      <button type="button" id="imRecovery" title="恢复提示词、参数和参考图，不会自动提交" hidden>恢复上次任务参数</button>
+      <div class="im-row" id="imRecoveryActions" hidden>
+        <button type="button" id="imRecovery" title="恢复提示词、参数和参考图，不会自动提交" hidden>恢复上次任务参数</button>
+        <button type="button" id="imReviewRecovery" hidden>查看未完成分栏</button>
+      </div>
+      <div class="im-row" id="imResumeRow" role="status" hidden><span id="imResumeSummary"></span><button type="button" id="imClearResume">取消续用</button></div>
       <progress id="imProgress" aria-label="图片采样进度" hidden></progress>
       <p id="imTiming" hidden></p>
       <button id="imRun">生成图片</button><button id="imStop" hidden>停止任务</button>
@@ -336,7 +356,7 @@ imageStudio.innerHTML = `
   </div>
   </div>`;
 document.body.appendChild(imageStudio);
-const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local", sheetCompute:"local", ideogramCompute:"local", refPick:null };
+const imState = { batch: null, job: null, lastJob: null, unfinished: null, recoverable:null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local", sheetCompute:"local", ideogramCompute:"local", refPick:null, resume:null };
 function imNote(text, bad = false) {
   $("imStatus").textContent = text;
   $("imStatus").classList.toggle("im-error", bad);
@@ -430,6 +450,7 @@ function imComputeMessage(){
   return imRemote()?"云端图片生成 · 提交前确认上传和费用":"本机运行 · 不上传图片和提示词";
 }
 function imBlockReason(submission=true){
+  if(imState.resume&&!$("imSheet").checked)return "请保持人物设定图模式或取消续用。";
   if($("imSheet").checked&&$("imBackend").value==="ideogram")return "Ideogram 不支持人物设定图，请选择 Qwen-Image 2.1 或 MiniMax H3 Image。";
   if($("imSheet").checked&&!["1152x864","1440x1088","1728x1280","2048x864","2048x640"].includes($("imSheetSize").value))return "请选择有效的设定图尺寸。";
   if(imState.refs.some(r=>r.missing))return "参考图已不可用，请移除后重新添加。";
@@ -492,7 +513,7 @@ function imControls() {
   const multi = $("imBatchCount").valueAsNumber > 1;
   $("imBatchHelp").hidden = !multi;
   $("imBatchSeeds").disabled = !multi || busy;
-  $("imBatchCount").disabled = busy;
+  $("imBatchCount").disabled = busy||!!imState.resume;
   $("imStop").textContent = imState.batch?.seeds.length > 1 ? "停止本批" : "停止任务";
   const edit = imEngine() === "edit";
   const count = imState.refs.length;
@@ -501,6 +522,11 @@ function imControls() {
   const enough = $("imSteps").valueAsNumber >= 10;
   const kv = $("imKV").checked;
   $("imRecovery").hidden = busy || imState.loading || !imState.unfinished;
+  $("imReviewRecovery").hidden=busy||imState.loading||!imState.recoverable?.sheet_recovery;
+  $("imRecoveryActions").hidden=$("imRecovery").hidden&&$("imReviewRecovery").hidden;
+  $("imResumeRow").hidden=!imState.resume||busy||imState.loading;
+  if(imState.resume)$("imResumeSummary").textContent=document.documentElement.lang==="en"?
+    `Reuse ${imState.resume.accepted.length}/4 approved views`:`续用已通过 ${imState.resume.accepted.length}/4 栏`;
   $("imageTaskLog").title=!busy&&!imState.lastJob&&!imState.selected&&imState.unfinished?"查看上次未完成图片任务日志":"查看当前图片的任务日志";
   $("imReuse").disabled=busy||imState.loading;
   $("imUseSheetSource").disabled=busy||imState.loading;
@@ -509,7 +535,7 @@ function imControls() {
   const blocked=imBlockReason();
   $("imRun").disabled = imState.loading || !imState.ready || !!blocked;
   $("imRun").title=blocked;
-  $("imRun").textContent = sheet ? (remote?"生成设定图（云端）":"生成设定图") : !count ? (remote?"生成图片（云端）":"生成图片") :
+  $("imRun").textContent = sheet ? (imState.resume?(remote?"续生成剩余视角（云端）":"续生成剩余视角"):(remote?"生成设定图（云端）":"生成设定图")) : !count ? (remote?"生成图片（云端）":"生成图片") :
     edit ? (remote?"按指令编辑（云端）":"按指令编辑") : (remote?"根据底图生成（云端）":"根据底图生成");
   $("imComputeStatus").textContent=sheet?
     imSheetCloud()?(remote?"Hyperstack：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。" :"Qwen 与 H3 Image 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。"):
@@ -886,7 +912,7 @@ function imReadOptions() {
   const [width, height] = custom ? [$("imWidth").valueAsNumber, $("imHeight").valueAsNumber]
     : $(sheet?"imSheetSize":"imFormat").value.split("x").map(Number);
   const params = {
-    ...(sheet?{character_sheet:true,sheet_reference_roles:imState.refs.map(imSheetRole),sheet_auto_fit:$("imSheetAutoFit").checked}:{}), mode: "image", image_engine: imEngine(), prompt: $("imPrompt").value.trim(),
+    ...(sheet?{character_sheet:true,sheet_reference_roles:imState.refs.map(imSheetRole),sheet_auto_fit:$("imSheetAutoFit").checked,...(imState.resume?{sheet_resume:imState.resume.job_id}:{})}:{}), mode: "image", image_engine: imEngine(), prompt: $("imPrompt").value.trim(),
     width, height, steps: $("imSteps").valueAsNumber, seed: $("imSeed").valueAsNumber,
     quantize: $("imQuantize").value === "none" ? "none" : Number($("imQuantize").value),
     compute_precision: $("imPrecision").value, low_ram: $("imLowRam").checked,
@@ -908,7 +934,7 @@ function imReadOptions() {
   }
   if (!edit && count > 1) throw new Error("标准生成只支持一张底图。请移除多余图片或切到指令编辑。");
   if ($("imBackend").value === "h3") {
-    const h3 = {...(sheet?{character_sheet:true,sheet_reference_roles:imState.refs.map(imSheetRole),sheet_auto_fit:$("imSheetAutoFit").checked}:{}),mode:"image",image_engine:"h3",prompt:params.prompt,width,height,steps:6,seed:params.seed};
+    const h3 = {...(sheet?{character_sheet:true,sheet_reference_roles:imState.refs.map(imSheetRole),sheet_auto_fit:$("imSheetAutoFit").checked,...(imState.resume?{sheet_resume:imState.resume.job_id}:{})}:{}),mode:"image",image_engine:"h3",prompt:params.prompt,width,height,steps:6,seed:params.seed};
     for(const id of ["imSeed",...(custom?["imWidth","imHeight"]:[]),...(count && !edit?["imInfluence"]:[])]){
       if(!$(id).checkValidity()){
         $(id).reportValidity();
@@ -1012,6 +1038,7 @@ function selectPicture(pic) {
     if(imageStudio.open && $("imOutput").src!==imageUrl(pic.name))$("imOutput").src=imageUrl(pic.name);
     const steps=pic.image_engine==="h3" && pic.image_strength!=null?"最多 6 步":pic.steps+" 步";
     $("imMeta").textContent = (pic.character_sheet ? (document.documentElement.lang==="en"?"Character sheet":"人物设定图")+" · " : "") + pic.width + " × " + pic.height + " · " + steps + " · " + pic.seed+
+      (pic.sheet_manual_reviewed?" · "+(document.documentElement.lang==="en"?"Manually reviewed rear view":"经人工核对背面"):"")+
       (pic.sheet_layout_adapted?" · "+(document.documentElement.lang==="en"?"Auto-fitted layout":"自动适配尺寸"):"")+
       (pic.sheet_padding?" · "+(document.documentElement.lang==="en"?"Gray margins · no outpainting":"灰色留白 · 未补绘"):pic.sheet_full_frame?" · "+(document.documentElement.lang==="en"?"Full-frame fit":"完整画面适配"):"");
     $("imMeta").title = pic.image_engine === "ideogram" ? "Ideogram 4.6 dev · MPS" : pic.image_engine === "h3" ? "MiniMax H3 Image · Metal" : [pic.image_label, pic.image_engine === "generate" ? "标准生成" : "指令编辑",
@@ -1085,6 +1112,7 @@ async function refreshImages(prefer = null) {
     data.items.find((x) => x.name === (prefer || imState.selected?.name)) || null,
   );
   imState.unfinished = data.unfinished || null;
+  imState.recoverable = data.recoverable || (data.unfinished?.sheet_recovery?data.unfinished:null);
   if (!imState.job && !imState.batch) {
     if (imRemote()) imNote(imComputeMessage());
     else if (!imState.ready && $("imBackend").value === "qwen") imNote(m.error || "请设置图片模型目录", true);
@@ -1236,6 +1264,7 @@ $("imFormat").onchange = () => {
 imageStudio.addEventListener("change", imControls);
 $("imPrompt").oninput = () => { $("imChars").textContent = $("imPrompt").value.length + ($("imSheet").checked?" / 4200":" / 5000"); };
 $("imReset").onclick = () => {
+  imState.resume=null;
   imApplyOptions({});
   imSetManual(null);
   if (!imState.job) imNote("已恢复默认参数");
@@ -1284,6 +1313,8 @@ async function imSubmitNext(batch) {
     if (!data.job_id) throw Error("未收到图片任务编号，请检查图片库再重试");
     batch.ids.push(data.job_id);
     imState.unfinished=null;
+    imState.recoverable=null;
+    imState.resume=null;
     imState.job=data.job_id;
     imState.loading=false;
     imControls();
@@ -1320,7 +1351,7 @@ $("imRun").onclick = async () => {
       params.license_use_confirmed=imComputeConfig()?.tela?.licensed==="yes";
       params.license_use="ideogram_permitted";
     }
-    const seeds=imBatchPlan(params.seed,$("imBatchCount").valueAsNumber,$("imBatchSeeds").value);
+    const seeds=imBatchPlan(params.seed,imState.resume?1:$("imBatchCount").valueAsNumber,$("imBatchSeeds").value);
     const refs = [...imState.refs];
     const mask = !params.character_sheet && refs.length && imState.mask;
     if(mask){
@@ -1369,6 +1400,7 @@ function restoreImageSettings(p, recovery = false) {
     if (($("imPrompt").value || imState.refs.length) && !studioLocale.confirm("用上次任务替换当前的提示词、参考图和参数？不会启动生成。")) return;
     imState.lastJob = p.job_id;
   } else if ((imState.refs.some(r => !r.path) || (imState.mask && !imState.mask.path)) && !studioLocale.confirm("复用时会替换当前选择的参考图，继续吗？")) return;
+  imState.resume=null;
   imH3LicenseClear();
   $("imPrompt").value = p.prompt || "";
   const missing=new Set(p.missing_sources||[]);
@@ -1392,9 +1424,109 @@ function restoreImageSettings(p, recovery = false) {
     p.character_sheet?(imRemote()?"已恢复上次的云端设定图环境和参数 · 尚未提交":"已恢复上次的本机设定图参数 · 不会自动启动"):
     p.compute_provider==="unsupported"?"上次云端环境不支持当前图片工作台，请选择运行环境后再提交。已保留提示词和参数。":
     "已恢复上次的图片环境和参数 · 尚未提交", !!changed||p.compute_provider==="unsupported");
+  return true;
 }
 $("imReuse").onclick = () => restoreImageSettings(imState.selected);
 $("imRecovery").onclick = () => restoreImageSettings(imState.unfinished, true);
+Object.assign(studioEnglish,{"续生成剩余视角":"Continue missing views","续生成剩余视角（云端）":"Continue missing views (cloud)"});
+const imRecoveryDialog=document.createElement("dialog");
+imRecoveryDialog.id="imRecoveryDialog";
+imRecoveryDialog.setAttribute("aria-labelledby","imRecoveryTitle");
+imRecoveryDialog.innerHTML=`<header><h2 id="imRecoveryTitle">未完成设定图</h2><button id="imRecoveryClose" type="button">关闭</button></header>
+  <div id="imRecoveryContent"><p class="im-help">只生成缺失视角 · 不重复已通过分栏</p>
+  <p class="im-help">保留原参考、模型与参数，新云端提交需重新确认上传和费用。</p>
+  <div id="imRecoveryGrid"></div><img id="imRecoveryPreview" alt="预览分栏" hidden><p id="imRecoveryDescription" role="status"></p>
+  <div id="imManualRearReview" hidden><p class="im-help">仅当姿态识别不确定、没有已知构图错误时，才可人工核对背面候选。</p>
+  <label><input type="checkbox" id="imManualRearCheck"><span>我已查看完整候选，确认只有同一人物、完全背对镜头、发顶及双脚完整、无拼接，外观和服装符合要求。</span></label>
+  <button type="button" id="imManualRearFinish" disabled>采用该背面候选并本机合成</button></div></div>
+  <footer><button type="button" id="imDiscardRecovery">移除恢复数据…</button><button type="button" class="generate-btn" id="imResumeRecovery">续用此前通过的分栏</button></footer>`;
+document.body.append(imRecoveryDialog);
+$("imRecoveryClose").onclick=()=>imRecoveryDialog.close();
+$("imClearResume").onclick=()=>{imState.resume=null;imControls()};
+let imReviewRecord=null,imReviewCandidate=null;
+function clearRearReview(){
+  imReviewCandidate=null;
+  $("imManualRearReview").hidden=true;
+  $("imManualRearCheck").checked=false;
+  $("imManualRearCheck").disabled=true;
+  $("imManualRearFinish").disabled=true;
+}
+$("imRecoveryPreview").onload=()=>{
+  const shown=$("imRecoveryPreview");
+  if(imReviewCandidate&&shown.naturalWidth>0&&shown.src.endsWith("/"+encodeURIComponent(imReviewCandidate.file)))
+    $("imManualRearCheck").disabled=false;
+};
+$("imRecoveryPreview").onerror=()=>{
+  $("imManualRearCheck").checked=false;$("imManualRearCheck").disabled=true;$("imManualRearFinish").disabled=true;
+};
+$("imManualRearCheck").onchange=()=>{$("imManualRearFinish").disabled=$("imManualRearCheck").disabled||!$("imManualRearCheck").checked||!imReviewCandidate};
+$("imManualRearFinish").onclick=async()=>{
+  const rec=imReviewRecord,candidate=imReviewCandidate;
+  if(!rec||!candidate||$("imManualRearCheck").disabled||!$("imManualRearCheck").checked||rec.job_id!==imState.recoverable?.job_id)return;
+  $("imManualRearFinish").disabled=true;$("imManualRearCheck").disabled=true;
+  try{
+    const data=await api("/api/sheet-recovery/manual-finish",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({job:rec.job_id,candidate:candidate.file,confirmed:true})});
+    if(!data.image||!data.manual_reviewed)throw Error("未收到本机合成结果");
+    imState.resume=null;imRecoveryDialog.close();await refreshImages(data.image);
+    imNote("背面候选已人工核对并本机合成，无新 GPU 生成。");
+  }catch(e){$("imRecoveryDescription").textContent=e.message}
+  finally{$("imManualRearCheck").disabled=false;$("imManualRearFinish").disabled=!$("imManualRearCheck").checked||!imReviewCandidate}
+};
+function reviewSheetRecovery(){
+  if(imState.loading||imState.job||imState.batch)return;
+  const rec=imState.recoverable, checkpoint=rec?.sheet_recovery;
+  if(!checkpoint||checkpoint.job_id!==rec.job_id)return;
+  imReviewRecord=rec;
+  clearRearReview();
+  $("imRecoveryGrid").replaceChildren();$("imRecoveryPreview").hidden=true;
+  $("imRecoveryPreview").removeAttribute("src");$("imRecoveryDescription").textContent="";
+  const labels=["脸部特写","正面全身","左侧全身","背面全身"];
+  const lang=document.documentElement.lang==="en";
+  for(const [group,rows,approved] of [["已通过的视角",checkpoint.accepted,true],["待检查的候选",checkpoint.candidates,false]]){
+    if(!rows.length)continue;
+    const title=document.createElement("h3");title.textContent=lang?studioEnglish[group]:group;
+    const list=document.createElement("div");list.className="im-recovery-tiles";$("imRecoveryGrid").append(title,list);
+    for(const row of rows){
+      const label=labels[row.index];const url=API+"/api/sheet-recovery/"+encodeURIComponent(checkpoint.job_id)+"/"+encodeURIComponent(row.file);
+      const button=document.createElement("button");button.type="button";button.className="im-recovery-tile";
+      const img=new Image();img.src=url;img.alt=lang?studioEnglish[label]||label:label;
+      const text=document.createElement("span");text.textContent=img.alt+(approved?(lang?" · Approved":" · 已通过"):" · Seed "+row.seed);
+      button.append(img,text);
+      button.onclick=()=>{
+        clearRearReview();
+        $("imRecoveryPreview").src=url;$("imRecoveryPreview").hidden=false;
+        $("imRecoveryDescription").textContent=approved?text.textContent:(lang?studioEnglish[row.reason]||row.reason:row.reason);
+        if(!approved&&checkpoint.accepted.length===3&&row.index===3&&["无法确认全身姿势","无法确认脚踝位置"].includes(row.reason)){
+          imReviewCandidate=row;$("imManualRearReview").hidden=false;
+          if($("imRecoveryPreview").complete)$("imRecoveryPreview").onload();
+        }
+      };
+      list.append(button);
+    }
+  }
+  $("imResumeRecovery").disabled=!checkpoint.accepted.length&&checkpoint.remaining===4&&!checkpoint.candidates.length;
+  imRecoveryDialog.showModal();
+}
+$("imReviewRecovery").onclick=reviewSheetRecovery;
+$("imResumeRecovery").onclick=()=>{
+  const rec=imReviewRecord;
+  if(!rec||rec.job_id!==imState.recoverable?.job_id)return;
+  if(!restoreImageSettings(rec,true))return;
+  imState.resume=rec.sheet_recovery;
+  $("imBatchCount").value="1";
+  imControls();imRecoveryDialog.close();
+  imNote("只生成缺失视角 · 不重复已通过分栏");
+};
+$("imDiscardRecovery").onclick=async()=>{
+  const rec=imReviewRecord;
+  if(!rec||!studioLocale.confirm("移除此未完成任务的恢复分栏与失败候选？原参考、任务参数、日志和已有作品保留。"))return;
+  try{
+    await api("/api/sheet-recovery/discard",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({job:rec.job_id,confirmed:true})});
+    if(imState.resume?.job_id===rec.job_id)imState.resume=null;
+    imRecoveryDialog.close();await refreshImages();imNote("已移除该任务的本机恢复分栏。");
+  }catch(e){$("imRecoveryDescription").textContent=e.message}
+};
 $("imUseSheetSource").onclick=async()=>{
   const picture=imState.selected;
   if(!picture?.character_sheet||imState.job||imState.batch||imState.loading||!studioLocale.confirm("将这张已生成的设定图按实际版式分成四张参考图，并替换当前参考项？原作品与提示词保留。"))return;

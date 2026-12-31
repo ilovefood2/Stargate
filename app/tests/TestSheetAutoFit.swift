@@ -75,6 +75,28 @@ let check="""
       if(imReadOptions().image_engine!=="ideogram")throw Error("Ideogram silently substituted");
       runtime.value="local";runtime.dispatchEvent(new Event("change",{bubbles:true}));
       backend.value="qwen";backend.dispatchEvent(new Event("change",{bubbles:true}));el("imSheet").click();
+      // Explicit recovery chooser must work in the compact native view,
+      // not auto-display history or treat uncertain candidates as accepted.
+      const recovered={job_id:"20261231-005500-00000001",character_sheet:true,image_engine:"generate",width:1440,height:1088,
+        steps:40,seed:42,prompt:"Synthetic character",compute_provider:"local",sources:[],
+        sheet_recovery:{job_id:"20261231-005500-00000001",accepted:[0,1,2].map(i=>({index:i,file:"panel-"+i+"-"+"a".repeat(24)+".png"})),
+          candidates:[{index:3,file:"candidate-3-"+"b".repeat(24)+".png",seed:53,reason:"无法确认全身姿势"}],remaining:1,layout:[2048,864]}};
+      imState.recoverable=recovered;imControls();await tick();
+      if(el("imReviewRecovery").hidden||el("imRecoveryDialog").open)throw Error("Recovery should be explicit");
+      el("imReviewRecovery").click();await tick();
+      if(!el("imRecoveryDialog").open||el("imRecoveryGrid").querySelectorAll("button").length!==4)throw Error("Recovery preview missing");
+      el("imRecoveryGrid").querySelectorAll("button")[3].click();await tick();
+      if(el("imManualRearReview").hidden||!el("imManualRearFinish").disabled)throw Error("Manual confirmation controls incorrect");
+      for(const id of ["imManualRearCheck","imManualRearFinish","imResumeRecovery"]){
+        const e=el(id);e.scrollIntoView({block:"nearest"});await tick();
+        const r=e.getBoundingClientRect(),d=el("imRecoveryDialog").getBoundingClientRect();
+        if(r.width<=0||r.right>d.right+1)throw Error("Recovery control clipped "+id);
+      }
+      // The synthetic native fixture has no live image endpoint, so the
+      // checkbox must stay unavailable until an actual preview loads.
+      if(!el("imManualRearCheck").disabled)throw Error("Manual checkbox enabled without a loaded candidate");
+      // No local manual-finish or GPU submit in the native fixture.
+      el("imRecoveryClose").click();imState.recoverable=null;imControls();
       for(const height of [864,640]){
         const last=imSheetBounds(2048,height,4);
         if(last.join()!==[1536,0,512,height].join())throw Error("Actual wide panel crop is wrong");

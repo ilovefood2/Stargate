@@ -280,6 +280,7 @@ def image_file(name):
 def picture_settings(data):
     fields=("width","height","seed","steps","prompt","image_label","image_path")+IMAGE_FIELDS
     photo={k:data[k] for k in fields if k in data}
+    if data.get("sheet_manual_reviewed") is True:photo["sheet_manual_reviewed"]=True
     # Before the engine selector every job, including text-only, ran the edit CLI.
     photo.setdefault("image_engine","edit")
     sources=data.get("sources",[]) or ([data["source"]] if data.get("source") else [])
@@ -360,8 +361,33 @@ def unfinished():
                     lines=fp.read(8192).decode("utf-8","replace").splitlines()
                 if any(s.startswith("ERROR ") for s in lines):reason=image_failure(lines)
             except OSError:pass
-        return dict(job_id=folder.name,reason=reason,**picture_settings(data))
+        photo=dict(job_id=folder.name,reason=reason,**picture_settings(data))
+        if data.get("character_sheet"):
+            import sheet_recovery
+            checkpoint=sheet_recovery.public(folder.name)
+            if checkpoint:photo["sheet_recovery"]=checkpoint
+        return photo
     return None
+
+def recovery_available():
+    """Explicit access to the newest retained checkpoint, even after a newer
+    successful image. Do not select or display any prior result automatically."""
+    import sheet_recovery
+    for receipt in sorted(HISTORY.glob("*/sheet-recovery/checkpoint.json"),reverse=True)[:32]:
+        folder=receipt.parent.parent
+        try:
+            if folder.is_symlink() or not sheet_recovery.JOB.fullmatch(folder.name) or (folder/"image.png").exists():continue
+            if work_hold.writing(folder) or work_hold.legacy_busy(HISTORY,folder.name):continue
+            with work_hold.hold(folder):
+                checkpoint=sheet_recovery.public(folder.name)
+                meta=folder/"job.json"
+                if not checkpoint or meta.is_symlink():continue
+                data=json_file(meta)
+                if data.get("mode")=="image" and data.get("character_sheet") is True:
+                    return dict(job_id=folder.name,sheet_recovery=checkpoint,**picture_settings(data))
+        except (OSError,ValueError,AttributeError,TypeError):continue
+    return None
+
 
 def actual_sheet_layout(p,photo):
     """Read dimensions from the saved PNG, never infer from requested form.
