@@ -304,59 +304,6 @@ function applyExpertMode() {
   document.body.classList.toggle("simple", !state.expertMode);
   $("expertToggle").checked = state.expertMode;
 }
-let promptLib = null,
-  inspCat = null;
-async function loadPromptLibrary() {
-  try {
-    promptLib = await (await fetch("prompt-library.json")).json();
-  } catch (e) {
-    promptLib = null;
-  }
-}
-function renderInspiration() {
-  if (!promptLib || !promptLib.categories.length) return;
-  const e = promptLib.categories.reduce((e, t) => e + t.items.length, 0);
-  $("inspCount").textContent = `${e} 条 · ${promptLib.categories.length} 个分类`;
-  const t = $("inspCats");
-  ((t.innerHTML = ""),
-    promptLib.categories.forEach((e, a) => {
-      if (!e.items.length) return;
-      const s = document.createElement("button");
-      ((s.type = "button"),
-        (s.className = "insp-cat" + (inspCat === e.id || (!inspCat && 0 === a) ? " active" : "")),
-        (s.textContent = e.name),
-        s.addEventListener("click", () => {
-          ((inspCat = e.id), renderInspiration());
-        }),
-        t.appendChild(s));
-    }));
-  const a =
-      promptLib.categories.find((e) => e.id === inspCat) || promptLib.categories.find((e) => e.items.length),
-    s = $("inspList");
-  ((s.innerHTML = ""),
-    a &&
-      a.items.forEach((e) => {
-        const t = document.createElement("div");
-        t.className = "insp-item";
-        const a = ["seedance", "aiart"].includes(e.source) ? e.source : e.source ? "导入" : "本地";
-        t.innerHTML = '<div class="it-title"><span class="it-src"></span></div><div class="it-prompt"></div>';
-        t.querySelector(".it-title").prepend(document.createTextNode(e.title));
-        t.querySelector(".it-src").textContent = a;
-        (t.querySelector(".it-prompt").textContent = e.prompt,
-          t.addEventListener("click", () => insertPrompt(e.prompt)),
-          s.appendChild(t));
-      }));
-  const n = (promptLib.sources || []).map((e) => (e.url ? `${e.name} (${e.license})` : e.name)).join(" / ");
-  $("inspFoot").textContent = n ? "点击条目插入提示词 · 内容来源：" + n : "点击条目插入提示词";
-}
-function openInspiration() {
-  promptLib
-    ? (renderInspiration(), ($("inspOverlay").style.display = "flex"))
-    : toast("灵感库数据未加载", "error");
-}
-function closeInspiration() {
-  $("inspOverlay").style.display = "none";
-}
 function insertPrompt(e) {
   const t = $("prompt"),
     a = t.selectionStart ?? t.value.length,
@@ -369,16 +316,6 @@ function insertPrompt(e) {
     ($("charCount").textContent = t.value.length + " 字"),
     scheduleTiming(),
     toast("已插入提示词", "success"));
-}
-function bindInspiration() {
-  ($("btnInspiration").addEventListener("click", openInspiration),
-    $("btnInspClose").addEventListener("click", closeInspiration),
-    $("inspOverlay").addEventListener("click", (e) => {
-      e.target === e.currentTarget && closeInspiration();
-    }),
-    document.addEventListener("keydown", (e) => {
-      "Escape" === e.key && "none" !== $("inspOverlay").style.display && closeInspiration();
-    }));
 }
 function bindEvents() {
   ($("expertToggle").addEventListener("change", (e) => {

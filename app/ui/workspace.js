@@ -490,6 +490,7 @@ const workspaceTools=(()=>{
     length();
   }
   return {mode,references,promptImages,apply,restore,progress,dismissPreview,
+    samplingCurve:()=>curve,
     preset:v=>{curve=v==="25"?"25":v==="turbo"?"turbo8":""},
     notify:()=>{if($("woNotify").checked)post("videoDone")}};
 })();

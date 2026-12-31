@@ -15,6 +15,7 @@ import duration
 import cloud
 import colab_lease
 import materials
+import inspiration
 import optional_weights
 import storyboard, model_scan, finishing, mcp_local, refmods
 from glimmer import Assistant
@@ -682,6 +683,10 @@ class Handler(BaseHTTPRequestHandler):
     def api(self,key,params):
         if self.command=="POST":
             size=int(self.headers.get("Content-Length","0"))
+            if key=="inspiration":
+                require(self.headers.get_content_type()=="application/json" and 0<size<=inspiration.LIMIT+4096,
+                        "灵感库请求格式无效或超过 8 MiB")
+                return inspiration.save(RT/"ui",json.loads(self.rfile.read(size)),j.media)
             if key=="upload":
                 group=params.get("group",[""])[0]
                 return assets.receive(self.rfile,size,params.get("ext",[""])[0],
@@ -815,6 +820,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:return dict(items=mp.describe(mp.read()))
                 except ValueError as e:return dict(items=mp.describe({}),error=str(e))
             if key=="health":return dict(colab_runtime=colab_lease.public(),colab_busy=colab_busy(),colab_failed=failed_colab_allocation(),comfy_connected=j.g.BIN.is_file() and (j.BASE/"tokenizer").exists(),active=[k for k in active() if not tasks[k].get("image")])
+            if key=="inspiration":return inspiration.load(RT/"ui")
             if key=="materials":return assets.list()
             if key=="optional-weights":return optional_weights.status()
             if key=="magi2-status":

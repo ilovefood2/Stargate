@@ -52,6 +52,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         add(tools,"长镜头树…",#selector(openTakes),"T")
         add(tools,"成片工具…",#selector(openFinish),"E")
         add(tools,"素材库…",#selector(showMedia),"M")
+        add(tools,"灵感库…",#selector(showInspirations),"I")
         add(tools,"视频另存为…",#selector(saveCurrent),"s")
         add(tools,"图片生成…",#selector(showImages),"i")
         add(tools,"模型路径…",#selector(showModelPaths),",")
@@ -117,6 +118,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         config.userContentController.add(self,name:"folders")
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"modelPicker")
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"videoDraft")
+        config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"inspirationExport")
         config.mediaTypesRequiringUserActionForPlayback=[]
         web=WKWebView(frame:.zero,configuration:config)
         web.uiDelegate=self
@@ -200,6 +202,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     @objc func openTakes(){ web.evaluateJavaScript("document.getElementById('takeOpen')?.click();void 0") }
     @objc func openFinish(){ web.evaluateJavaScript("document.getElementById('sgFinish')?.click();void 0") }
     @objc func reopenVideo(){web.evaluateJavaScript("window.reopenVideo?.(); void 0")}
+    @objc func showInspirations(){web.evaluateJavaScript("document.getElementById('btnInspiration')?.click();void 0")}
     @objc func showMedia(){web.evaluateJavaScript("window.browseMaterials?.(); void 0")}
     @objc func saveCurrent(){web.evaluateJavaScript("window.saveSelectedMovie?.(); void 0")}
     func saveMovie(_ name:String, master:Bool = false) {
@@ -260,6 +263,24 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage,
                                replyHandler:@escaping(Any?,String?)->Void) {
         // Never inject a private draft into document-start scripts or expose it to other pages.
+        if message.name=="inspirationExport" {
+            guard message.frameInfo.isMainFrame, let endpoint=endpoint, web.url==endpoint,
+                  message.frameInfo.request.url==endpoint, let text=message.body as? String,
+                  text.utf8.count <= 8*1024*1024,
+                  let record=(try? JSONSerialization.jsonObject(with:Data(text.utf8))) as? [String:Any],
+                  record["categories"] is [Any] else {
+                replyHandler(nil,"Invalid library");return
+            }
+            let panel=NSSavePanel()
+            panel.allowedContentTypes=[.json]
+            panel.nameFieldStringValue="Stargate-Inspirations.json"
+            panel.beginSheetModal(for:window){ result in
+                guard result == .OK, let url=panel.url else {replyHandler(false,nil);return}
+                do {try Data(text.utf8).write(to:url,options:.atomic);replyHandler(true,nil)}
+                catch {replyHandler(nil,error.localizedDescription)}
+            }
+            return
+        }
         if message.name=="videoDraft" {
             guard message.frameInfo.isMainFrame, let endpoint=endpoint, web.url==endpoint,
                   message.frameInfo.request.url==endpoint, let body=message.body as? [String:String] else {

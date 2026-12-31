@@ -317,19 +317,36 @@
   <!-- Toast -->
   <div class="toast" id="toast" style="display:none"></div>
 
-  <!-- 灵感库 -->
-  <div class="insp-overlay" id="inspOverlay" style="display:none">
-    <div class="insp-panel">
-      <div class="insp-head">
-        <h3>✨ 灵感库 <span id="inspCount"></span></h3>
-        <button class="insp-close" id="btnInspClose" title="关闭">✕</button>
-      </div>
-      <div class="insp-cats" id="inspCats"></div>
-      <div class="insp-list" id="inspList"></div>
-      <div class="insp-foot" id="inspFoot"></div>
-    </div>
-  </div>
 </div>
+  <!-- 灵感库 -->
+  <dialog class="insp-overlay" id="inspOverlay" style="display:none" aria-labelledby="inspTitle">
+    <div class="insp-panel">
+      <header class="insp-head">
+        <h3 id="inspTitle">✨ 灵感库 <span id="inspCount"></span></h3>
+        <button id="inspImport">导入 JSON</button>
+        <input id="inspFiles" type="file" accept=".json,application/json" multiple hidden>
+        <button id="inspExport" title="导出全部分类和提示词。预览只记录本地素材编号。">导出 JSON</button>
+        <button class="insp-close" id="btnInspClose" title="关闭" aria-label="关闭">✕</button>
+      </header>
+      <div id="inspNotice" role="status" hidden></div>
+      <div id="inspBrowse">
+        <aside>
+          <div id="inspCats" class="insp-cats"></div>
+          <button id="inspManage">管理分类</button>
+        </aside>
+        <section>
+          <div class="insp-toolbar">
+            <input type="search" placeholder="搜索标题、提示词、模型…" id="inspQuery" aria-label="搜索灵感">
+            <button id="inspCurrent" title="使用工作台当前提示词和生成参数">保存当前提示词</button>
+            <button class="ip-primary" id="inspAdd">＋ 添加灵感</button>
+          </div>
+          <div class="insp-list" id="inspList"></div>
+        </section>
+      </div>
+      <div id="inspPage" hidden></div>
+      <footer class="insp-foot" id="inspFoot"></footer>
+    </div>
+  </dialog>
 <script src="app.js"></script>
 </body>
 </html>

@@ -894,5 +894,5 @@ const swapStudio = (() => {
   panel.addEventListener("change",e=>{if(e.target.closest(".swControls"))refresh()});
   new MutationObserver(showModel).observe($("modelMeta"),{childList:true});
   new MutationObserver(()=>{if(state.mode==="viggle")refresh()}).observe($("loraSelect"),{childList:true});
-  return {native,prepare,enter,prompt,restore,refresh,fixFace,addOther};
+  return {native,prepare,enter,prompt,restore,refresh,fixFace,addOther,preset};
 })();
