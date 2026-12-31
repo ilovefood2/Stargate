@@ -1,5 +1,28 @@
 // A separate image workspace keeps the video draft and sampler untouched.
 Object.assign(studioEnglish,{
+  "人物设定图":"Character sheet","生成设定图":"Generate sheet","设定图尺寸":"Sheet size","用于参考生成":"Use as reference","用于人物替换":"Use for swap",
+  "脸部特写":"Portrait","正面":"Front","左侧":"Profile","背面":"Back",
+  "可只写人物描述，或用首图定脸、其余图补充服装。逐栏检查构图、朝向和脚部，不合格的视角最多重试两次。":"Describe the character, or use the first photo for identity and others for wardrobe. Framing, direction and feet are checked before assembly. Each failed view gets up to two retries.",
+  "正面特写":"Headshot","正面全身":"Front","左侧全身":"Left profile","背面全身":"Back",
+  "检查人物视角":"Checking view","合成人物设定图":"Assembling character sheet",
+  "脸部过小或未检测到脸":"Face too small or missing","特写需要一张清晰正脸":"Expected one clear face",
+  "特写出现横向拼接":"Split portrait","特写偏移或头部被裁切":"Off-center or cropped head",
+  "特写未正对镜头":"Face not straight on","无法确认全身姿势":"Unclear full-body pose",
+  "头顶或脚部贴边":"Head or feet at the frame edge","人物过小或脚部不完整":"Too small or feet missing",
+  "无法确认脚踝位置":"Ankles unclear","脚踝下方没有完整的脚部轮廓":"Incomplete foot outline",
+  "正面全身未正对镜头":"Not facing the camera","躯干没有完全侧转":"Torso not in profile",
+  "侧身角度不确定":"Unclear profile","未朝画面左侧":"Not facing left","无法确认左侧脸":"Unclear left profile",
+  "未完全背对镜头":"Not facing away","画面有多个人物":"Multiple people detected","脸部过小":"Face too small",
+  "已重试 2 次，未合成设定图":"Two retries failed. No sheet was saved.",
+  "无法启动人物视角检查，请检查 Stargate 安装":"Cannot run the view checker. Check your Stargate installation.",
+  "描述同一个人的五官、发型、身材、衣服、鞋和配饰…":"Describe one character’s face, hair, build, outfit, footwear and accessories…",
+  "人物设定图仅支持本机图片生成":"Switch to local rendering for character sheets.",
+  "人物设定图最多 8 张参考图":"Use up to 8 references for a character sheet.",
+  "人物设定最多 4200 字":"Use up to 4,200 characters for the description.",
+  "四个视角":"Four views",
+  "已有参考图时可留空，默认沿用原人物和服装。":"Optional. Leave blank to keep the person and outfit in the references.",
+  "新建人物设定图":"Create character sheet",
+  "拖动缩略图排序，素材编号同步更新。":"Drag thumbnails to reorder. Media tags update automatically.",
   "生成张数":"Image count",
   "批量种子":"Batch seeds",
   "逐张递增":"Increment by one",
@@ -8,7 +31,7 @@ Object.assign(studioEnglish,{
   "批量进度":"Batch progress",
   "已保存张数":"Images saved",
   "停止本批":"Stop batch",
-  "图片数量应为 1 至 8 张":"Choose 1 to 8 images.",
+  "图片数量应为 1 至 12 张":"Choose 1 to 12 images.",
   "递增种子超出范围，请降低起始值":"Incremental seeds exceed the limit. Lower the starting seed.",
   "未收到图片任务编号，请检查图片库再重试":"Missing image job ID. Check the gallery before retrying.",
   "本批图片已全部保存":"All images in this batch were saved.",
@@ -50,7 +73,7 @@ imageStudio.innerHTML = `
     <div class="im-scroll">
       <div>
         <div class="im-row">
-          <select id="imBackend" aria-label="图片模型"><option value="qwen">Qwen-Image 2.1</option><option value="h3">MiniMax H3 Image</option></select>
+          <select id="imBackend" aria-label="图片模型"><option value="qwen">Qwen-Image 2.1</option><option value="h3">MiniMax H3 Image</option><option value="ideogram">Ideogram 4.6 dev · MPS</option></select>
           <details class="im-model"><summary id="imLabel">图片模型</summary><p id="imPath"></p></details>
           <button id="imSettings">切换模型…</button>
         </div>
@@ -58,6 +81,14 @@ imageStudio.innerHTML = `
           <label><input type="radio" name="imMode" id="imAuto" value="auto" checked><span>自动</span></label>
           <label><input type="radio" name="imMode" id="imGenerate" value="generate"><span>标准生成</span></label>
           <label><input type="radio" name="imMode" id="imEdit" value="edit"><span>指令编辑</span></label>
+          <label><input type="radio" name="imMode" id="imSheet" value="sheet"><span>人物设定图</span></label>
+        </div>
+        <div id="imSheetOptions" hidden>
+          <div class="sheetLayout"><span>脸部特写</span><span>正面</span><span>左侧</span><span>背面</span></div>
+          <p class="im-help">可只写人物描述，或用首图定脸、其余图补充服装。逐栏检查构图、朝向和脚部，不合格的视角最多重试两次。</p>
+          <div class="im-row"><label for="imSheetSize">设定图尺寸</label><select id="imSheetSize">
+            <option value="1152x864">1152 × 864</option><option selected value="1440x1088">1440 × 1088</option><option value="1728x1280">1728 × 1280</option>
+          </select></div>
         </div>
         <div class="im-row im-command"><code id="imCommand"></code><span id="imKind"></span></div>
       </div>
@@ -71,6 +102,7 @@ imageStudio.innerHTML = `
           <input type="file" id="imFile" multiple hidden accept="image/jpeg,image/png,image/webp">
         </div>
         <div id="imRefs" hidden></div>
+        <p class="im-help" id="imDragHint" hidden>拖动缩略图排序，素材编号同步更新。</p>
       </div>
       <div class="im-field" id="imManual" hidden>
         <div class="im-row"><label for="imMaskPick">手动蒙版合成</label>
@@ -79,7 +111,7 @@ imageStudio.innerHTML = `
         </div>
         <div id="imMaskPreview" class="im-field" hidden>
           <div class="im-row">
-            <img width="70" height="55" style="object-fit:contain;background:#111;border-radius:6px" id="imMaskThumb" alt="蒙版预览">
+            <img width="70" height="55" style="object-fit:contain;background:var(--bg);border-radius:6px" id="imMaskThumb" alt="蒙版预览">
             <label class="im-check"><input type="checkbox" id="imMaskInvert">反转黑白</label>
             <button type="button" id="imMaskRemove">移除蒙版</button>
           </div>
@@ -125,7 +157,7 @@ imageStudio.innerHTML = `
           <label>种子 · -1 随机<input id="imSeed" type="number" min="-1" max="2147483647" value="42" required></label>
         </div>
         <div class="im-pair">
-          <label>生成张数<input id="imBatchCount" type="number" min="1" max="8" value="1" required></label>
+          <label>生成张数<input id="imBatchCount" type="number" min="1" max="12" value="1" required></label>
           <label>批量种子<select id="imBatchSeeds" disabled><option value="increment">逐张递增</option><option value="random">逐张随机</option></select></label>
         </div>
         <p id="imBatchHelp" class="im-help" hidden>逐张运行，每张单独保存。种子为 -1 时每张随机。出错或停止后，其余图片不会提交。</p>
@@ -172,7 +204,7 @@ imageStudio.innerHTML = `
   <div class="im-view">
     <div id="imCanvas"><div id="imEmpty"><svg viewBox="0 0 32 32" width="48" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="26" height="26" rx="5"/><circle cx="11" cy="11" r="3"/><path d="m4 25 8-8 4 4 6-8 7 10"/></svg>
       <strong>图片预览</strong><p>输入提示词生成图片，也可以添加参考图进行编辑。</p></div><img alt="生成的图片" id="imOutput" hidden></div>
-    <div class="im-row" id="imActions" hidden><span id="imMeta"></span><button id="imReuse">复用参数</button><button id="imReveal">在访达显示</button><button id="imSend">用作首帧</button></div>
+    <div class="im-row" id="imActions" hidden><span id="imMeta"></span><button id="imReuse">复用参数</button><button id="imReveal">在访达显示</button><button id="imSend">用作首帧</button><button id="imToRef">用于参考生成</button><button id="imToSwap">用于人物替换</button></div>
     <div class="im-library"><strong id="imCount">图片库</strong><div id="imStrip"></div></div>
   </div>
   </div>`;
@@ -204,11 +236,11 @@ function imProgress(job) {
     imNote(queued ? "排队中 · 前方 " + job.ahead + " 项" : job.note || "正在准备");
   }
   const extra = queued ? job.waiting_for : job.sampling_left ? "采样约剩 " + imTime(job.sampling_left) : "";
-  timing.textContent = (queued ? "已等 " : "运行用时 ") + imTime(job.elapsed) + (extra ? " · " + extra : "");
+  timing.textContent = (job.sheet_view ? job.sheet_view+" · " : "") + (queued ? "已等 " : "运行用时 ") + imTime(job.elapsed) + (extra ? " · " + extra : "");
   if (!queued && job.memory) timing.append(document.createElement("br"), job.memory);
 }
 function imEngine() {
-  if ($("imEdit").checked || ($("imAuto").checked && imState.refs.length)) return "edit";
+  if ($("imEdit").checked || (($("imAuto").checked || $("imSheet").checked) && imState.refs.length)) return "edit";
   return "generate";
 }
 function imStrengthControls(h3,redraw){
@@ -221,8 +253,12 @@ function imStrengthControls(h3,redraw){
   $("imStepsTitle").textContent=h3&&redraw?"采样步数上限":"采样步数";
 }
 function imControls() {
+  const sheet=$("imSheet").checked;
+  $("imSheetOptions").hidden=!sheet;
+  $("imFormat").closest(".im-row").hidden=sheet;
   const h3 = $("imBackend").value === "h3";
-  const model = h3 ? imState.h3 : imState.model;
+  const ideo = $("imBackend").value==="ideogram";
+  const model = ideo ? imState.ideogram : h3 ? imState.h3 : imState.model;
   if (model) {
     imState.ready = !!model.bytes;
     $("imLabel").textContent = h3 ? "MiniMax H3 Image" : model.label;
@@ -242,43 +278,55 @@ function imControls() {
   $("imStop").textContent = imState.batch?.seeds.length > 1 ? "停止本批" : "停止任务";
   const edit = imEngine() === "edit";
   const count = imState.refs.length;
-  const limit = $("imGenerate").checked ? 1 : 10;
+  const limit = $("imGenerate").checked ? 1 : $("imSheet").checked ? 8 : 10;
   const quantized = imState.model?.bits;
   const enough = $("imSteps").valueAsNumber >= 10;
   const kv = $("imKV").checked;
   $("imRecovery").hidden = busy || imState.loading || !imState.unfinished;
   $("imRun").hidden = busy;
-  $("imRun").disabled = imState.loading || !imState.ready;
-  $("imRun").textContent = !count ? "生成图片" : edit ? "按指令编辑" : "根据底图生成";
+  $("imRun").disabled = imState.loading || !imState.ready || (sheet && (remote || count>limit));
+  $("imRun").textContent = sheet ? "生成设定图" : !count ? "生成图片" : edit ? "按指令编辑" : "根据底图生成";
   $("imStop").hidden = !busy;
   if (!busy) $("imProgress").hidden = $("imTiming").hidden = true;
   $("imageStudioButton").classList.toggle("running", busy);
   $("imCommand").textContent = remote?(videoCloud.provider()==="deepinfra"?"Qwen Image 3.0 Pro":h3?"MiniMax H3 Image · CUDA":"Qwen Image 2.1 · CUDA"):h3 ? "MiniMax H3 Image · Metal" : "mflux-generate-qwen-2.1" + (edit ? "-edit" : "");
-  $("imKind").textContent = !count ? "文生图" : edit ? "参考图编辑" : "图生图";
-  $("imPrompt").placeholder = count ? "描述要修改的地方，以及希望保留的内容…" : "描述主体、场景、构图和光线…";
-  $("imChars").textContent = $("imPrompt").value.length + " / 5000";
+  const native=window.stargateCompute?.tela?.();
+  if(native){
+    const label=native.image==="ideogram"?"Ideogram 4.6 dev":"H3 Image · "+(["int4","nvfp4"].includes(native.model)?native.model:"INT8");
+    $("imLabel").textContent=label;
+    $("imPath").textContent=$("imPath").title="tela · "+videoCloud.engine();
+    $("imCommand").textContent=label+" · tela"+(native.size==="canvas"?"":" · "+native.size);
+  }
+  if(sheet) $("imCommand").textContent=remote?"人物设定图仅支持本机图片生成":h3?"MiniMax H3 Image · Metal × 4":"Qwen-Image 2.1 · MLX × 4";
+  $("imKind").textContent = sheet ? "四个视角" : !count ? "文生图" : edit ? "参考图编辑" : "图生图";
+  $("imPrompt").placeholder = sheet ? (count?"已有参考图时可留空，默认沿用原人物和服装。":"描述同一个人的五官、发型、身材、衣服、鞋和配饰…") : count ? "描述要修改的地方，以及希望保留的内容…" : "描述主体、场景、构图和光线…";
+  $("imChars").textContent = $("imPrompt").value.length + ($("imSheet").checked?" / 4200":" / 5000");
   $("imFile").multiple = limit > 1;
   $("imChoose").disabled = count >= limit;
   $("imChoose").textContent = limit === 1 ? "添加底图…" : "添加参考图…";
   $("imClear").hidden = $("imRefs").hidden = !count;
-  $("imRefHint").textContent = count > limit ? "多图请选指令编辑" : count ? count + " / " + limit + " 张"
+  $("imDragHint").hidden=count<2;
+  $("imRefHint").textContent = sheet && count>limit ? "人物设定图最多 8 张参考图" : count > limit ? "多图请选指令编辑" : count ? count + " / " + limit + " 张"
     : $("imAuto").checked ? "添加后自动切换到指令编辑" : "最多 " + limit + " 张";
-  $("imManual").hidden = !count;
+  $("imManual").hidden = sheet || !count;
   $("imMaskPreview").hidden = !imState.mask;
   $("imMaskThumb").style.filter = $("imMaskInvert").checked ? "grayscale(1) invert(1)" : "grayscale(1)";
-  $("imEditControls").hidden = h3 || !edit || !count;
-  $("imBaseControls").hidden = edit || !count;
+  $("imEditControls").hidden = sheet || h3 || !edit || !count;
+  $("imBaseControls").hidden = sheet || edit || !count;
   imStrengthControls(h3,!!count && !edit);
-  $("imCustom").hidden = $("imFormat").value !== "custom";
+  $("imCustom").hidden = sheet || $("imFormat").value !== "custom";
   $("imQuantize").disabled = !!quantized;
   if (quantized) $("imQuantize").value = String(quantized);
-  const cuda=["colab","deepinfra_ssh"].includes(window.stargateCompute?.provider());
+  const cuda=["colab","deepinfra_ssh","hyperstack"].includes(window.stargateCompute?.provider());
   const bits=$("imQuantize").value;
   const cudaHint="CUDA · "+(bits==="6"?"6-bit → INT8":bits==="4"?"NF4":bits==="8"?"INT8":
     $("imPrecision").value==="float16"?"FP16":"BF16");
   const warn = cuda?cudaHint:quantized ? "模型已量化为 " + quantized + "-bit，沿用文件精度。"
     : $("imQuantize").value === "none" ? "不量化需要更多内存。达到内存保护阈值时任务会停止。" : "";
-  $("imQuantHint").textContent = warn;
+  if(native){
+    $("imQuantize").closest(".im-pair").hidden=true;
+    $("imQuantHint").textContent=$("imCommand").textContent;
+  }else $("imQuantHint").textContent = warn;
   $("imQuantHint").hidden = h3 || !warn;
   if (h3 && !imState.ready && !busy) imNote("需要独立的 H3 Image 模型目录，请在模型路径中设置。",true);
   $("imCfgHint").textContent = edit ? "负面提示词在 CFG 大于 1 时生效。" : "标准生成需要同时设置 CFG 大于 1 和负面提示词才能启用引导。";
@@ -288,6 +336,20 @@ function imControls() {
   $("imRatio").disabled = !enough;
   if (!enough || !kv) $("imStepCache").checked = false;
   if (!enough) $("imRatio").value = "0";
+  $("imAuto").closest(".im-modes").hidden=ideo;
+  $("imMedia").disabled=ideo;
+  $("imSettings").disabled=ideo;
+  if(ideo){
+    $("imDevice").textContent="Apple Silicon · MPS";
+    $("imCommand").textContent="Ideogram 4.6 dev · INT8 · Euler";
+    $("imKind").textContent="文生图";
+    $("imRun").disabled=!!(remote || count || !imState.ready || imState.loading);
+    $("imRun").textContent="生成图片";
+    $("imChoose").disabled=true;
+    $("imRefHint").textContent=remote?"请切换到本机":count?"请清空参考图":!imState.ready?"模型尚未安装完整":"仅文生图 · CFG 1";
+    $("imQuantize").closest(".im-pair").hidden=$("imAdvanced").hidden=$("imQuantHint").hidden=true;
+    $("imEditControls").hidden=$("imBaseControls").hidden=$("imManual").hidden=true;
+  }
   $("imSummary").textContent = "CFG " + $("imGuidance").value +
     ($("imLowRam").checked ? (cuda?" · CPU offload":" · 低内存") : "");
 }
@@ -298,10 +360,13 @@ function imSetFormat(width, height) {
   if (!$("imFormat").value) $("imFormat").value = "custom";
 }
 function imApplyOptions(p) {
-  if (p.image_engine) $("imBackend").value = p.image_engine==="h3" ? "h3" : "qwen";
+  if (p.image_engine) $("imBackend").value = ["ideogram","h3"].includes(p.image_engine) ? p.image_engine : "qwen";
   if (p.image_engine==="h3") p={...p,image_engine:p.image_strength!=null?"generate":"auto"};
   $(p.image_engine === "edit" ? "imEdit" : p.image_engine === "generate" ? "imGenerate" : "imAuto").checked = true;
-  imSetFormat(p.width ?? 1024, p.height ?? 1024);
+  if(p.character_sheet) {
+    $("imSheet").checked=true;
+    $("imSheetSize").value=p.width+"x"+p.height;
+  } else imSetFormat(p.width ?? 1024, p.height ?? 1024);
   $("imSteps").value = p.steps ?? 40;
   $("imSeed").value = p.seed ?? 42;
   if (!imState.batch) {
@@ -365,6 +430,9 @@ function imReferences(refs) {
     const img = document.createElement("img");
     img.alt = "参考图 " + (index + 1);
     img.src = ref.url;
+    img.draggable=false;
+    thumb.draggable=true;
+    thumb.dataset.idx=index;
     thumb.title = "移除第 " + (index + 1) + " 张图片";
     thumb.setAttribute("aria-label", thumb.title);
     thumb.append(img);
@@ -374,27 +442,40 @@ function imReferences(refs) {
   imControls();
 }
 function imReadOptions() {
+  const sheet=$("imSheet").checked;
+  if(sheet && window.stargateCompute?.usesWorkbench())throw Error("人物设定图仅支持本机图片生成");
+  if(sheet && imState.refs.length>8)throw Error("人物设定图最多 8 张参考图");
+  if(sheet && $("imPrompt").value.trim().length>4200)throw Error("人物设定最多 4200 字");
   const edit = imEngine() === "edit";
   const count = imState.refs.length;
   const guidance = $("imGuidance").valueAsNumber;
   const negative = $("imNegative").value.trim();
-  const custom = $("imFormat").value === "custom";
+  const custom = !sheet && $("imFormat").value === "custom";
   const [width, height] = custom ? [$("imWidth").valueAsNumber, $("imHeight").valueAsNumber]
-    : $("imFormat").value.split("x").map(Number);
+    : $(sheet?"imSheetSize":"imFormat").value.split("x").map(Number);
   const params = {
-    mode: "image", image_engine: imEngine(), prompt: $("imPrompt").value.trim(),
+    ...(sheet?{character_sheet:true}:{}), mode: "image", image_engine: imEngine(), prompt: $("imPrompt").value.trim(),
     width, height, steps: $("imSteps").valueAsNumber, seed: $("imSeed").valueAsNumber,
     quantize: $("imQuantize").value === "none" ? "none" : Number($("imQuantize").value),
     compute_precision: $("imPrecision").value, low_ram: $("imLowRam").checked,
     guidance, negative_prompt: negative,
   };
+  if (sheet && count && !params.prompt) {
+    params.prompt = document.documentElement.lang==="en"
+      ? "Preserve the first subject’s identity, hair and proportions. Match the outfit, footwear and accessories in the references."
+      : "保留第一张参考图中人物的五官、发型和身材比例，沿用参考图中的服装、鞋和配饰。";
+  }
   if (!params.prompt) {
     $("imPrompt").focus();
     throw new Error("请先输入提示词");
   }
+  if ($("imBackend").value==="ideogram"){
+    if(count || sheet || window.stargateCompute?.usesWorkbench()) throw Error("本机 Ideogram 仅支持文生图");
+    return {mode:"image",image_engine:"ideogram",prompt:params.prompt,width,height,steps:params.steps,seed:params.seed};
+  }
   if (!edit && count > 1) throw new Error("标准生成只支持一张底图。请移除多余图片或切到指令编辑。");
   if ($("imBackend").value === "h3") {
-    const h3 = {mode:"image",image_engine:"h3",prompt:params.prompt,width,height,steps:6,seed:params.seed};
+    const h3 = {...(sheet?{character_sheet:true}:{}),mode:"image",image_engine:"h3",prompt:params.prompt,width,height,steps:6,seed:params.seed};
     for(const id of ["imSeed",...(custom?["imWidth","imHeight"]:[]),...(count && !edit?["imInfluence"]:[])]){
       if(!$(id).checkValidity()){
         $(id).reportValidity();
@@ -407,7 +488,7 @@ function imReadOptions() {
   }
   const fields = ["imSteps", "imSeed", "imGuidance"];
   if (custom) fields.push("imWidth", "imHeight");
-  if (count) fields.push(edit ? "imStrength" : "imInfluence");
+  if (!sheet && count) fields.push(edit ? "imStrength" : "imInfluence");
   for (const id of fields) {
     if (!$(id).checkValidity()) {
       if (id === "imGuidance") $("imAdvanced").open = true;
@@ -425,9 +506,9 @@ function imReadOptions() {
     params.use_kv_cache = $("imKV").checked;
     params.use_step_cache = $("imStepCache").checked;
     if (count) {
-      params.edit_strength = $("imStrength").valueAsNumber;
+      params.edit_strength = sheet ? 1 : $("imStrength").valueAsNumber;
       params.reference_resolution = Number($("imResolution").value);
-      params.auto_mask = $("imMask").value.trim();
+      params.auto_mask = sheet ? "" : $("imMask").value.trim();
     }
   } else {
     params.step_cache_ratio = Number($("imRatio").value);
@@ -443,8 +524,8 @@ function selectPicture(pic) {
   if (pic) {
     $("imOutput").src = imageUrl(pic.name);
     const steps=pic.image_engine==="h3" && pic.image_strength!=null?"最多 6 步":pic.steps+" 步";
-    $("imMeta").textContent = pic.width + " × " + pic.height + " · " + steps + " · " + pic.seed;
-    $("imMeta").title = pic.image_engine === "h3" ? "MiniMax H3 Image · Metal" : [pic.image_label, pic.image_engine === "generate" ? "标准生成" : "指令编辑",
+    $("imMeta").textContent = (pic.character_sheet ? (document.documentElement.lang==="en"?"Character sheet":"人物设定图")+" · " : "") + pic.width + " × " + pic.height + " · " + steps + " · " + pic.seed;
+    $("imMeta").title = pic.image_engine === "ideogram" ? "Ideogram 4.6 dev · MPS" : pic.image_engine === "h3" ? "MiniMax H3 Image · Metal" : [pic.image_label, pic.image_engine === "generate" ? "标准生成" : "指令编辑",
       pic.quantize === "none" ? "不量化" : (pic.quantize ?? 4) + "-bit", "CFG " + (pic.guidance ?? 1)].join(" · ");
   } else $("imOutput").removeAttribute("src");
   for (const card of $("imStrip").children)
@@ -498,6 +579,7 @@ async function refreshImages(prefer = null) {
   const data = await api("/api/images");
   const m = data.model;
   if (imState.model?.bits && !m.bits) $("imQuantize").value = "4";
+  imState.ideogram=data.ideogram;
   imState.h3 = data.h3;
   imState.model = m;
   imState.ready = !!m.bytes;
@@ -513,7 +595,7 @@ async function refreshImages(prefer = null) {
   if (!imState.job && !imState.batch) {
     if (imState.unfinished) imState.lastJob = imState.unfinished.job_id;
     if (window.stargateCompute?.usesWorkbench()) imNote("云端生成 · 提交前确认提示词和图片");
-    else if (!imState.ready && $("imBackend").value !== "h3") imNote(m.error || "请设置图片模型目录", true);
+    else if (!imState.ready && $("imBackend").value === "qwen") imNote(m.error || "请设置图片模型目录", true);
     else if (imState.unfinished) imNote(imState.unfinished.reason, true);
     else imNote("本机运行 · 不上传图片和提示词");
   }
@@ -566,9 +648,22 @@ window.showImageStudio = async function () {
   }
 };
 $("imageStudioButton").onclick = window.showImageStudio;
+$("vgRefs")?.insertAdjacentHTML("afterend",'<div class="sgSheetTools"><button type="button" id="vgCreateSheet" class="text-btn">新建人物设定图</button><span class="sgMuted" id="vgDragHint" hidden>拖动缩略图排序，素材编号同步更新。</span></div>');
+$("vgCreateSheet")?.addEventListener("click",()=>{
+  if (imageStudio.open || pathDialog.open) return;
+  if ($("imBackend").value==="ideogram") $("imBackend").value="qwen";
+  $("imSheet").checked=true;
+  imControls();
+  imageStudio.querySelector(".im-scroll").scrollTop=0;
+  window.showImageStudio();
+});
 $("imBackend").onchange = () => {
-  if ($("imBackend").value==="h3") {
-    imState.qwenSteps=$("imSteps").value;
+  if ($("imBackend").value==="ideogram") {
+    $("imAuto").checked=true;
+    if (!$("imSteps").disabled) imState.qwenSteps=$("imSteps").value;
+    $("imSteps").value=16;
+  } else if ($("imBackend").value==="h3") {
+    if (imState.previousEngine!=="ideogram") imState.qwenSteps=$("imSteps").value;
     imState.qwenInfluence=$("imInfluence").value;
     $("imInfluence").value=imState.h3Influence || "0.6";
   } else {
@@ -576,6 +671,7 @@ $("imBackend").onchange = () => {
     $("imSteps").value=imState.qwenSteps || 40;
     $("imInfluence").value=imState.qwenInfluence || "0.6";
   }
+  imState.previousEngine=$("imBackend").value;
   if (!imState.job) imNote(window.stargateCompute?.usesWorkbench()?"云端生成 · 提交前确认提示词和图片":"本机运行 · 不上传图片和提示词");
   imControls();
 };
@@ -591,7 +687,7 @@ $("imFile").onchange = () => {
     imNote("请选择每张 32 MB 以内的 PNG、JPEG 或 WebP 图片", true);
     return;
   }
-  const limit = $("imGenerate").checked ? 1 : 10;
+  const limit = $("imGenerate").checked ? 1 : $("imSheet").checked ? 8 : 10;
   if (files.length + imState.refs.length > limit) {
     imNote("当前模式最多使用 " + limit + " 张图片", true);
     return;
@@ -604,7 +700,7 @@ $("imFormat").onchange = () => {
   imControls();
 };
 imageStudio.addEventListener("change", imControls);
-$("imPrompt").oninput = () => { $("imChars").textContent = $("imPrompt").value.length + " / 5000"; };
+$("imPrompt").oninput = () => { $("imChars").textContent = $("imPrompt").value.length + ($("imSheet").checked?" / 4200":" / 5000"); };
 $("imReset").onclick = () => {
   imApplyOptions({});
   imSetManual(null);
@@ -613,7 +709,7 @@ $("imReset").onclick = () => {
 // The local service admits one active image at a time. Snapshot inputs once,
 // then advance only after a confirmed success. Never retry an uncertain POST.
 function imBatchPlan(seed, count, strategy) {
-  if (!Number.isInteger(count) || count<1 || count>8) throw Error("图片数量应为 1 至 8 张");
+  if (!Number.isInteger(count) || count<1 || count>12) throw Error("图片数量应为 1 至 12 张");
   if (seed===-1 || (count>1 && strategy==="random")) return Array(count).fill(-1);
   if (seed+count-1>2147483647) throw Error("递增种子超出范围，请降低起始值");
   return Array.from({length:count},(_,i)=>seed+i);
@@ -688,7 +784,7 @@ $("imRun").onclick = async () => {
     const params = imReadOptions();
     const seeds=imBatchPlan(params.seed,$("imBatchCount").valueAsNumber,$("imBatchSeeds").value);
     const refs = [...imState.refs];
-    const mask = refs.length && imState.mask;
+    const mask = !params.character_sheet && refs.length && imState.mask;
     if(mask){
       if(!$("imMaskFeather").checkValidity())throw Error("蒙版羽化范围为 0–64 像素");
       params.mask_invert=$("imMaskInvert").checked;
@@ -746,15 +842,30 @@ function restoreImageSettings(p, recovery = false) {
 }
 $("imReuse").onclick = () => restoreImageSettings(imState.selected);
 $("imRecovery").onclick = () => restoreImageSettings(imState.unfinished, true);
-$("imSend").onclick = async () => {
-  try {
-    if (uploaded.first && !studioLocale.confirm("将当前视频首帧换成这张图片？")) return;
-    const picture = imState.selected;
+async function imShare(picture) {
     const response = await fetch(imageUrl(picture.name));
     if (!response.ok) throw new Error("图片已不可用");
     const body = new FormData();
     body.append("file", await response.blob(), picture.name);
-    const data = await api("/api/upload", { method: "POST", body });
+    return api("/api/upload", { method: "POST", body });
+}
+for(const [id,target] of [["imToRef","ref"],["imToSwap","swap"]]){
+  $(id).onclick=async()=>{
+    $(id).disabled=true;
+    try{
+      const picture=imState.selected, data=await imShare(picture);
+      if(await window.sgApplyMedia([{kind:"image",path:data.path,name:picture.name,sheet:!!picture.character_sheet}],target)){
+        imageStudio.close();
+        $(target==="swap"?"vgRefs":"refImages").scrollIntoView({block:"nearest"});
+      }
+    }catch(e){imNote(e.message,true)}
+    finally{$(id).disabled=false}
+  };
+}
+$("imSend").onclick = async () => {
+  try {
+    if (uploaded.first && !studioLocale.confirm("将当前视频首帧换成这张图片？")) return;
+    const picture=imState.selected, data=await imShare(picture);
     imageStudio.close();
     document.querySelector('#modeGroup [data-mode="i2v"]').click();
     uploaded.first = data.path;

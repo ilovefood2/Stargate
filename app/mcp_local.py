@@ -1,4 +1,4 @@
-"""Optional per-launch Stargate MCP bridge. No network socket or generation API."""
+"""Optional per-launch Stargate MCP bridge. Window control requires a separate opt-in."""
 from contextlib import closing
 import json
 import os
@@ -12,7 +12,11 @@ import sys
 import tempfile
 import threading
 
-MAX=65536
+if __name__=="__main__":
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+import mcp_ops
+
+MAX=512*1024
 VERSIONS=("2025-11-25","2025-06-18","2025-03-26","2024-11-05")
 LOCK=threading.RLock()
 SESSION=None
@@ -36,6 +40,8 @@ TOOLS={
     "stage_video":"Request one video draft for the user to review in Stargate. Never starts generation."
 }
 
+
+TOOLS.update({name:spec[0] for name,spec in mcp_ops.OPS.items()})
 
 class InputError(ValueError):
     pass
@@ -147,9 +153,13 @@ class LocalRequest(socketserver.StreamRequestHandler):
                   and secrets.compare_digest(data["token"],session.token),"Session unavailable")
             name,args=data.get("name"),data.get("arguments",{})
             check(isinstance(name,str) and name in TOOLS and isinstance(args,dict))
-            check(name=="stage_video" or not args)
+            check(name in mcp_ops.OPS or name=="stage_video" or not args)
             check(not session.closed,"Session expired")
-            value=draft(session.app,args) if name=="stage_video" else read_tool(session.app,name)
+            if name in mcp_ops.OPS:
+                try:value=mcp_ops.execute(session,name,args,read_tool,indexed)
+                except ValueError as exc:raise InputError(str(exc)) from exc
+            else:
+                value=draft(session.app,args) if name=="stage_video" else read_tool(session.app,name)
             with session.guard:
                 check(not session.closed,"Session expired")
                 if name=="stage_video":
@@ -167,6 +177,9 @@ class LocalRequest(socketserver.StreamRequestHandler):
         except OSError:pass
 
 
+class Server(socketserver.ThreadingUnixStreamServer):
+    daemon_threads=True
+
 class Session:
     def __init__(self,app):
         self.app=app
@@ -174,12 +187,14 @@ class Session:
         self.guard=threading.Lock()
         self.closed=False
         self.pending=None
+        self.control=False
+        self.command=None
         self.calls=0
         self.last=""
         self.temp=tempfile.TemporaryDirectory(prefix="stargate-",dir="/tmp")
         self.path=self.temp.name+"/mcp"
         try:
-            self.server=socketserver.UnixStreamServer(self.path,LocalRequest)
+            self.server=Server(self.path,LocalRequest)
             self.server.session=self
             os.chmod(self.path,0o600)
             threading.Thread(target=self.server.serve_forever,args=(0.1,),daemon=True).start()
@@ -191,6 +206,7 @@ class Session:
     def close(self):
         with self.guard:
             self.closed=True
+            mcp_ops.revoke(self)
             self.pending=None
         self.server.shutdown()
         self.server.server_close()
@@ -210,7 +226,7 @@ def panel(body,app):
     global SESSION
     action=body.get("action","status")
     with LOCK:
-        check(action in ("status","enable","disable","config","accept","reject"))
+        check(action in ("status","enable","disable","config","accept","reject","control","take","reply"))
         if action=="enable" and SESSION is None:SESSION=Session(app)
         if action=="disable":shutdown()
         session=SESSION
@@ -218,7 +234,25 @@ def panel(body,app):
             check(action in ("status","disable"),"MCP 已关闭")
             return {"enabled":False}
         with session.guard:
-            result=dict(enabled=True,calls=session.calls,last=session.last)
+            if action=="control":
+                check(type(body.get("on")) is bool)
+                if body["on"]:session.control=True
+                else:mcp_ops.revoke(session)
+            control=getattr(session,"control",False)
+            if action=="take":
+                if not control or not session.command or session.command[0].get("claimed"):return {}
+                command=session.command[0]
+                command["claimed"]=True
+                return dict(command=command)
+            if action=="reply":
+                check(control and session.command and session.command[0]["id"]==body.get("id")
+                      and isinstance(body.get("response"),dict),"Window request expired")
+                call,event=session.command
+                call["result"]=body["response"]
+                session.command=None
+                event.set()
+                return {"ok":True}
+            result=dict(enabled=True,calls=session.calls,last=session.last,control=control)
             if action=="config":
                 result["config"]={"mcpServers":{"stargate":{
                     "command":sys.executable,"args":["-ISBu",str(Path(__file__).resolve())],
@@ -264,8 +298,13 @@ def rpc(request,initialized):
             write=name=="stage_video"
             schema=dict(type="object",properties=FIELDS if write else {},additionalProperties=False)
             if write:schema["required"]=["mode","prompt"]
+            if name in mcp_ops.OPS:
+                _,props,required,readonly=mcp_ops.OPS[name]
+                schema["properties"]=props
+                if required:schema["required"]=required
+                write=not readonly
             tools.append(dict(name=name,description=desc,inputSchema=schema,
-                              annotations=dict(readOnlyHint=not write,destructiveHint=False,openWorldHint=False)))
+                              annotations=dict(readOnlyHint=not write,destructiveHint=name in ("cancel_job","cancel_all","engine_stop","library_remove","delete_history","cache_clean"),openWorldHint=False)))
         result=dict(tools=tools)
     elif method=="tools/call":
         if not isinstance(params,dict) or not isinstance(params.get("name"),str) or params.get("name") not in TOOLS or not isinstance(params.get("arguments",{}),dict):

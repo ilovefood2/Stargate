@@ -266,15 +266,41 @@ def configure(spec, params):
         spec["quality"]="native"
     else:
         overlap = int(params.get("overlap", 39))
-        require(spec["mode"] in ("t2v","ref2v") and overlap in (22,39,56)
+        if params.get("extend_only"):
+            require(params["extend_only"] is True and not params.get("extend_source_size") and
+                    abs(info["width"]/info["height"]/(spec["width"]/spec["height"])-1)<.04,
+                    "逐镜衔接请保持与上一镜相同的画幅")
+            spec["extend_only"]=True
+        require(spec["mode"] in ("t2v","ref2v") and overlap in (22,39,56,90)
                 and info["seconds"]*24 >= overlap+1, "请缩短衔接帧数，或选择更长的原片")
         total = round(spec["seconds"]*24)+overlap
-        require(total<=362, "续写时长加衔接部分不能超过 362 帧")
-        spec.update(overlap=overlap, frames=total+(5-total)%17)
+        require(.5<=spec["seconds"]<=20, "续写时长需在 0.5–20 秒之间")
+        if params.get("extend_source_size"):
+            w,h=info["width"],info["height"]
+            require(w%2==h%2==0 and max(w,h)<=4096 and w*h<=4096*2160,
+                    "原片尺寸须为偶数且不超过 4K，请取消保留原片尺寸")
+            spec["join_size"]=(w,h)
+        if total>362:
+            require(not spec.get("refine") and not params.get("longform"),"分窗续写不能叠加二采或长视频")
+            spec["extend_windows"]=total
+        spec.update(overlap=overlap, frames=min(362,total+(5-total)%17))
+
+
+def extend_windows(spec, dest, tmp, metal):
+    """Include the source overlap in the first window only. Stitch once at the end."""
+    import longform
+    count=spec["extend_windows"]
+    overlap=spec["overlap"]
+    parts=list(longform.windows(count,362,overlap))
+    batch=dict(spec,frames=count,seconds=count/24,
+               longform=dict(parts=parts,prompts=[spec["prompt"]],follow=False))
+    batch.pop("finish_op")
+    longform.render(batch,dest,tmp,metal)
+    complete(spec,dest,tmp)
 
 
 def prepare(spec, model, tmp, env):
-    if spec.get("finish_op")!="extend":
+    if spec.get("finish_op")!="extend" and not spec.get("pin_source"):
         return
     say("STAGE 编码上个镜头的画面与声音")
     target=tmp/"tail.safetensors"
@@ -296,21 +322,37 @@ def complete(spec, dest, tmp):
         (tmp/"dub.mp4").replace(new)
         spec.update(seconds=duration, dub_copy=True)
         return
+    if spec.get("extend_only"):
+        n=round(spec["seconds"]*24)
+        skip=spec["overlap"]
+        say(f"STAGE 承接 {skip} 帧 · 仅保存新增 {n} 帧")
+        jobs.g.ff("-i",new,"-map","0:v:0","-map","0:a:0",
+                  "-vf",f"fps=24,trim=start_frame={skip}:end_frame={skip+n},setpts=PTS-STARTPTS",
+                  "-af",f"aresample=48000,apad,atrim=start_sample={skip*2000}:end_sample={(skip+n)*2000},asetpts=PTS-STARTPTS",
+                  "-threads","3","-c:v","libx264","-crf","13","-c:a","aac","-b:a","256k",tmp/"shot.mp4")
+        v,d,a=probe(tmp/"shot.mp4")
+        require(v and a and int(v["nb_frames"])==n and abs(d-n/24)<.045,"分镜衔接帧数或音轨校验失败")
+        (tmp/"shot.mp4").replace(new)
+        return
     say("STAGE 去除重叠帧，衔接原片与续写")
-    w,h=spec["width"],spec["height"]
+    w,h=spec.get("join_size",(spec["width"],spec["height"]))
+    say(f"STAGE 续写画布 {spec['width']} × {spec['height']} · 拼接 {w} × {h}")
     start=spec["overlap"]/24
     seconds=spec["seconds"]
     base=round(duration*24)/24
-    scale=f"fps=24,scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,format=yuv420p"
+    scale=f"fps=24,scale={w}:{h}:flags=lanczos:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,format=yuv420p"
+    original="fps=24,setsar=1,format=yuv420p" if spec.get("join_size") else scale
     def audio(path, idx, t, length):
         channel=f"[{idx}:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,apad" if probe(path)[2] else "anullsrc=r=48000:cl=stereo"
         return f"{channel},atrim=start={t}:duration={length},asetpts=PTS-STARTPTS[a{idx}]"
-    graph=";".join([f"[0:v]{scale},trim=duration={base},setpts=PTS-STARTPTS[v0]",
+    graph=";".join([f"[0:v]{original},trim=duration={base},setpts=PTS-STARTPTS[v0]",
                     f"[1:v]{scale},trim=start_frame={spec['overlap']}:end_frame={spec['overlap']+round(seconds*24)},setpts=PTS-STARTPTS[v1]",
                     audio(src,0,0,base), audio(new,1,start,seconds),
                     "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"])
     jobs.g.ff("-i",src,"-i",new,"-filter_complex",graph,"-map","[v]","-map","[a]",
               "-threads","3","-c:v","libx264","-crf","14","-c:a","aac","-b:a","256k",tmp/"join.mp4")
-    require(abs(probe(tmp/"join.mp4")[1]-base-seconds)<.045,"续写时长校验失败")
+    video,duration,has_audio=probe(tmp/"join.mp4")
+    require(video and (video["width"],video["height"])==(w,h) and has_audio
+            and abs(duration-base-seconds)<.045,"续写尺寸、音轨或时长校验失败")
     (tmp/"join.mp4").replace(new)
     spec.update(seconds=base+seconds)

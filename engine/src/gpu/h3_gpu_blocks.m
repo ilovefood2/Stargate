@@ -367,6 +367,18 @@ int h3_gpu_cast_bf16_to_f32_bias(h3_gpu *opaque, h3_gpu_tensor *output,
         });
 }
 
+int sg_clear_rows(h3_gpu *opaque,h3_gpu_tensor *dst,size_t offset,size_t count) {
+    H3GPU *gpu=GPU(opaque);
+    if (!h3_gpu_require_command(gpu) || !dst || TENSOR(dst).dtype!=H3_GPU_BF16 ||
+        offset>TENSOR(dst).elements || count>TENSOR(dst).elements-offset) return 0;
+    @autoreleasepool {
+        id<MTLBlitCommandEncoder> encoder=[gpu.command blitCommandEncoder];
+        [encoder fillBuffer:TENSOR(dst).buffer range:NSMakeRange(2*offset,2*count) value:0];
+        [encoder endEncoding];
+    }
+    return 1;
+}
+
 int h3_gpu_copy_bf16(h3_gpu *opaque, h3_gpu_tensor *destination,
                      size_t destination_offset,
                      const h3_gpu_tensor *source, size_t source_offset,

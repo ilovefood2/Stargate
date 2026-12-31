@@ -11,11 +11,14 @@ import zipfile
 
 import cuda_optim
 import pipeline as g
+import ssh_node
 import model_paths as mp
 from pipeline import require
 
 RES = Path(__file__).resolve().parent
 CATALOG = json.loads((RES/"colab_models.json").read_text())
+from optional_weights import SINGULARITY,SINGULAR_ROW
+CATALOG[SINGULARITY]=SINGULAR_ROW
 VIRTUAL = Path("/__stargate_colab__")
 DEFAULTS = {"clip":"default_clip","video":"minimax_h3_video_vae_fp16.safetensors",
             "audio":"minimax_h3_audio_vae_fp32.safetensors","viggle":"viggle","relay":"relay","decoder":"decoder"}
@@ -40,9 +43,9 @@ def size(path):
 
 def supplement(models,clips,vaes,loras):
     import jobs as j
-    for k in [j.FL,j.REF,j.FL_INT8,j.REMIX_REF,*[name for name in CATALOG if "hyperflow" in name]]:
+    for k in [j.FL,j.REF,j.FL_INT8,j.REMIX_REF,SINGULARITY,*[name for name in CATALOG if "hyperflow" in name]]:
         models.setdefault(k,virtual(k))
-    for k in [j.PI2,j.PI4,mp.T4,mp.T8,j.REF_TURBO,mp.PIKA,*[name for name in CATALOG
+    for k in [j.PI2,j.PI4,mp.T4,mp.T8,j.REF_TURBO,j.FUSION8,mp.PIKA,*[name for name in CATALOG
             if "motion_transfer" in name or "character_swap" in name]]:
         loras.setdefault(k,virtual(k))
     clips.setdefault(j.CLIP,default_file("clip"))
@@ -168,7 +171,7 @@ def resolve(data,cfg):
             if weights["adapter"]["sha256"]==CATALOG[pi]["sha256"]:
                 s["pi"]=2 if pi==jobs.PI2 else 4
                 names["adapter"]=pi
-    if cfg["provider"] in ("colab","deepinfra_ssh"):
+    if cfg["provider"]=="colab" or cfg["provider"] in ssh_node.PROVIDERS:
         s["cuda"]=cuda_optim.for_gpu(cuda_optim.plan(s,p,weights,count),cfg["gpu"])
     return dict(s,backend="cloud",local_backend=local,cloud=cfg,workbench=True,weights=weights,
                 weight_names=names,local_files=local_files,windows=count,auto_relay=bool(data.get("auto_relay")))
@@ -194,20 +197,42 @@ def stamp(s):
     for item in s.get("guides",[])+s.get("dials",[]):add(item["path"])
     for p,_,_ in s.get("refmods",[]):add(p)
     add((s.get("composite") or {}).get("path"))
-    return dict(files=seen,weights=s["weights"],cuda=s.get("cuda"))
+    if s.get("state") and s["tela"]["phase"]=="resume":add(s["state"])
+    return dict(files=seen,weights=s["weights"],cuda=s.get("cuda"),tela=s.get("tela"))
 
 
 def review(s):
+    if s.get("magi"):
+        extra=s["settings"]
+        return dict(workbench=True,model=s["weight_names"]["base"],weights=s["weight_names"],seed=s["seed"],
+                    seconds=s["seconds"],mode=s["mode"],width=s["width"],height=s["height"],steps=s["steps"],
+                    windows=1,sampler="Euler",prompt=s["prompt"],negative="",download=157.64,loras=[extra["lora"]],
+                    photos=[Path(p).name for p in s["images"]],
+                    uploads=[f'图片 {len(s["images"])} · 参考视频 {len(s["videos"])} · 音频 {len(s["sounds"])}'],
+                    notes=[f'MAGI-2 · {s["fps"]} fps · LoRA {extra["lora"]} · '+("二采 1.5×" if extra["second"] else "单次采样"),
+                           "确认后云端从 Hugging Face 按需直下，首次最多 157.64 GB。不会传送 Mac 权重或关闭实例。",
+                           "校验并复用 /ephemeral/data/models/MAGI-2，临时盘随实例释放。" if s["cloud"]["cache"]
+                           else "模型缓存关闭，在 /ephemeral/data 的任务目录临时下载，用后清理。",
+                           "参考视频含音轨" if extra["video_audio"] and s["videos"] else "不传参考视频内嵌音轨"])
     swap=s.get("swap")
     photos=[Path(p).name for p in [s.get("first"),s.get("last"),*s.get("images",[]),
             *s.get("sources",[]),*[i["path"] for i in s.get("guides",[])]] if p]
     uploads=[]
+    notes=[]
     if swap:
         uploads.append(f"源片选区 / Source · {swap['start']:.3f}–{swap['start']+swap['count']/24:.3f} s")
         if swap.get("face_crop"):uploads.append("仅跟踪裁切画面 / Tracked crop only")
         if swap["audio"]=="source":uploads.append("选区原声用于模型同步 / Selected audio for sync")
     if s.get("source") and not swap:uploads.append("待放大视频（无声） / Video without audio")
-    if s.get("finish_op")=="extend":uploads.append("衔接片尾和声音 / Tail video and audio")
+    if s.get("magi_refine"):
+        uploads.append("MAGI-2 原片画面 · 不上传原声 / Silent source footage")
+        notes.append(f'H3 精修 · {s["magi_refine"]:.2f} · 24 fps · 原声在本机合入 / Original audio restored locally')
+    if s.get("finish_op")=="extend":
+        uploads.append("衔接片尾和声音 / Tail video and audio")
+        if s.get("extend_only"):notes.append(f"承接 {s['overlap']} 帧，只保留新增画面和声音 / Save new footage only")
+        if s.get("join_size"):
+            jw,jh=s["join_size"]
+            notes.append(f"本机拼接 {jw} × {jh} / Joined on Mac at {jw} × {jh}")
     vids=s.get("videos",[])[1 if swap else 0:]
     if vids:uploads.append("参考视频 / Video × "+str(len(vids)))
     tracks=len(s.get("sounds",[]))+sum(bool(a) for _,a in vids)+bool(s.get("soundtrack"))
@@ -218,11 +243,28 @@ def review(s):
     if s.get("auto_relay"):uploads.append("另运行一次 RelayVSR，上传生成视频 / Additional RelayVSR job to upscale the result")
     labels=s["weight_names"]
     title=labels.get("base",labels.get("qwen",labels.get("swift")))
-    notes=[]
     acceleration=None
+    if s.get("tela"):
+        t=s["tela"]
+        title="tela 0.6.3 · "+title
+        notes.append("Linux CUDA · "+t["quant"]+" · "+t["text"]+" · Spark "+t["spark"]+
+                     " · DnA "+t["refs"]+" · "+t["tokens"]+" · Step "+t["steps"]+" · Spectral "+t["spectral"])
+        if s["cloud"]["gpu"] in ("A100","H100","H200"):
+            notes.append(s["cloud"]["gpu"]+" 实验版 · 编译与自检占用计费时间，失败也可能收费 / Experimental build and tests use billed time, even on failure")
+        else:notes.append("首次下载引擎 / Engine download ≤ 640 MB · GPU "+s["cloud"]["gpu"])
+        if t.get("warm")=="90":
+            notes.append("专用节点 · 模型和任务数据可能在显存或内存保留至空闲 90 秒 / Dedicated node · weights and job data may stay in memory for 90s idle")
+        if t.get("window"):notes.append(f'{t["window"]} f · {t["overlap"]} overlap · {t["blend"]} · {t["rope"]}')
+        if s.get("composite"):uploads.append("手动蒙版 / Manual mask")
+        if t["facefix"]=="on" or t["diffusion"]!="auto":
+            notes.append("FaceFix "+t["facefix"]+" · Differential diffusion "+t["diffusion"])
+        if t["checkpoint"]:
+            if t["phase"]=="resume":uploads.append("本机断点 / Local checkpoint · step "+str(t["checkpoint"]))
+            else:notes.append("仅计算至断点并保存预览 / Preview only · step "+str(t["checkpoint"]))
     if "cuda" in s:
         acceleration={lang:cuda_optim.describe(s["cuda"],s.get("steps"),lang=="en") for lang in ("en","zh")}
-    if s["mode"]=="metal_scale" and s["slot"]=="seedvr2":notes.append("SeedVR2 3B · CUDA FP16")
+    if s["mode"]=="metal_scale" and s["slot"]=="seedvr2":
+        notes.append("SeedVR2 7B Sharp" if s.get("tela",{}).get("upscale")=="seed7" else "SeedVR2 3B")
     if s.get("live_preview") and s["cloud"]["provider"]=="colab":
         notes.append("逐步预览将通过 Colab 日志回传缩略图 / Previews appear in Colab session logs")
     return dict(workbench=True,acceleration=acceleration,model=title,weights=labels,seconds=s.get("seconds"),seed=s.get("seed"),
@@ -260,6 +302,22 @@ def verify_weights(s):
     except OSError:pass
 
 
+def comparison(job,assets,tmp,quality):
+    # Local-only matching. The engines may use different encoders and
+    # optimizations even when the supplied inputs are identical.
+    parts=[{k:v for k,v in p.items() if k!="cuda"} for p in job["parts"]]
+    fingerprint=hashlib.sha256(json.dumps([parts,quality],sort_keys=True,allow_nan=False).encode())
+    for name in sorted(assets):
+        src=tmp/name
+        fingerprint.update(json.dumps([name,src.stat().st_size]).encode())
+        with src.open("rb") as data:
+            while block:=data.read(4<<20):
+                g.check_stop()
+                fingerprint.update(block)
+    weights=hashlib.sha256(json.dumps(job["weights"],sort_keys=True).encode()).hexdigest()
+    return dict(inputs=fingerprint.hexdigest(),weights=weights)
+
+
 class Packet:
     """Only normalized assets, pinned download descriptors and bundled worker code."""
     def __init__(self,s,tmp,expected):
@@ -275,13 +333,16 @@ class Packet:
         if key in self.assets:return self.assets[key]
         name=f"input{len(self.assets)}"
         if kind=="auto":kind="image" if Path(src).suffix.lower() in (".jpg",".jpeg",".png",".webp",".bmp") else "video"
-        name+=dict(image=".png",video=".mp4",clip=".mp4",source=".mp4",audio=".wav",force=".wav",tail=".mp4")[kind]
+        name+=dict(image=".png",video=".mp4",clip=".mp4",source=".mp4",audio=".wav",force=".wav",tail=".mp4",
+                   movie=".mp4",movie_audio=".mp4",sound=".wav",refine_source=".mp4")[kind]
         out=self.tmp/name
         args=["-protocol_whitelist","file,pipe"]
         if kind=="tail":args+=["-sseof",str(-limit/24)]
         args+=["-i",src,"-map_metadata","-1","-map_chapters","-1","-sn","-dn"]
         if kind=="image":
             args+=["-map","0:v:0","-frames:v","1","-an","-vf","format=rgba"]
+        elif kind=="sound":
+            args+=["-map","0:a:0","-vn","-ac","2","-ar","44100","-c:a","pcm_s16le"]
         elif kind in ("force","audio"):
             args+=["-map","0:a:0","-vn","-ac","2","-ar","32000","-c:a","pcm_s16le"]
             if kind=="audio":
@@ -298,7 +359,12 @@ class Packet:
                 if self.s["mode"]=="viggle_2x":
                     args+=["-vf","fps=24,tpad=stop_mode=clone:stop=2","-frames:v",str(self.s["frames"])]
                 else:args+=["-fps_mode","passthrough"]
-            if kind=="tail":
+            if kind=="refine_source":
+                w,h=self.s["width"],self.s["height"]
+                args+=["-vf",f"fps=24,scale={w}:{h}:flags=lanczos:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,tpad=stop_mode=clone:stop=22","-frames:v",str(limit)]
+            if kind=="movie_audio":
+                args+=["-map","0:a:0?","-c:a","aac","-b:a","192k","-ar","44100"]
+            elif kind=="tail":
                 args+=["-vf","fps=24,tpad=stop_mode=clone:stop=2","-frames:v",str(limit),"-t",str(limit/24),
                        "-map","0:a:0?","-c:a","aac","-ar","48000"]
             else:args+=["-an"]
@@ -335,9 +401,11 @@ class Packet:
               "sampler","strength","full_ref","prompt_only_images","pi","flash","pika","sigmas",
               "audio_shift","short_edge","overlap","slot","fps","window","live_preview")
         part={k:s[k] for k in keys if k in s}
-        part["cuda"]=s["cuda"]
+        if "cuda" in s:part["cuda"]=s["cuda"]
         part["images"]=[self.asset(v,"image") for v in s.get("sources",s.get("images",[]))]
         n=s.get("frames")
+        if s.get("magi_refine"):
+            part.update(magi_refine=s["magi_refine"],magi_input=self.asset(s["source_movie"],"refine_source",n))
         if s["mode"]=="image":
             part.update({k:s[k] for k in im.IMAGE_FIELDS if k in s})
         elif s["mode"] in ("metal_scale","viggle_2x"):
@@ -378,31 +446,49 @@ class Packet:
 
     def write(self):
         job=dict(schema=2,gpu=self.s["cloud"]["gpu"],weights=self.s["weights"],parts=self.parts)
+        if self.s.get("magi"):job["magi2"]=True
+        if self.s.get("tela"):
+            job["tela"]=self.s["tela"]
+            job["resume"]=bool(self.s.get("state") and job["tela"]["phase"]=="resume")
+            if job["resume"]:self.assets["resume"]="state.safetensors"
         if self.s["cloud"].get("backups"):
             job["backups"]=self.s["cloud"]["backups"]
         require(self.parts and len(self.parts)==self.s["windows"],"窗口计数不一致")
         require(stamp(self.s)==self.expected,"素材或权重在准备期间改变，请重新确认")
         with zipfile.ZipFile(self.tmp/"input.zip","x",allowZip64=True) as z:
             z.writestr("job.json",json.dumps(job,ensure_ascii=False,allow_nan=False))
-            for filename in ("cuda_worker.py","cuda_workbench.py","cuda_media.py","cuda_weights.py","cuda_optim.py","cuda_reuse.py","encoder_merge.py"):
-                z.write(RES/filename,"worker.py" if filename=="cuda_worker.py" else filename)
+            if "tela" in job:
+                z.write(RES/"tela_worker.py","tela_worker.py")
+                if job["tela"].get("warm")=="90":z.write(RES/"tela_session.py","tela_session.py")
+                if job["gpu"] in ("A100","H100","H200"):z.write(RES/"tela_sm80.py","tela_sm80.py")
+            if self.s.get("magi"):
+                z.write(RES/"magi_worker.py","worker.py")
+                for filename in ("magi_fetch.py","magi_files.json","magi_install.sh"):
+                    z.write(RES/filename,filename)
+            else:
+                for filename in ("cuda_worker.py","cuda_workbench.py","cuda_media.py","cuda_weights.py","cuda_optim.py","cuda_reuse.py","encoder_merge.py"):
+                    z.write(RES/filename,"worker.py" if filename=="cuda_worker.py" else filename)
             for name in self.assets.values():
                 g.check_stop()
-                z.write(self.tmp/name,name)
+                z.write(self.s["state"] if name=="state.safetensors" else self.tmp/name,name)
         settings=self.s["cloud"].copy()
-        if settings["provider"]=="deepinfra_ssh":
-            import ssh_node
+        if settings["provider"] in ssh_node.PROVIDERS:
             settings["link"]=ssh_node.lookup(settings)
+            if (job["gpu"] in ("H100","H200") and self.s["mode"] in ("t2v","ref2v","i2v","flf2v","viggle")
+                    and not self.s.get("state") and not self.s.get("finish_op")):
+                settings["comparison"]=comparison(job,self.assets.values(),self.tmp,self.s.get("quality"))
         (self.tmp/"options.json").write_text(json.dumps(settings))
 
     def finish(self):
         import cloud
         self.write()
-        platform="DeepInfra SSH" if self.s["cloud"]["provider"]=="deepinfra_ssh" else "Colab"
+        provider=self.s["cloud"]["provider"]
+        platform=ssh_node.LABELS.get(provider,provider)
         g.say(f"STAGE {platform} · {len(self.parts)} 个窗口 · {(self.tmp/'input.zip').stat().st_size/1024**2:.1f} MiB")
         g.run([cloud.BIN/"python","-IBu",RES/"cloud_bridge.py",self.tmp])
         with zipfile.ZipFile(self.tmp/"result.zip") as z:
-            require(len(z.infolist())==len(self.parts),"云端返回窗口数量不符")
+            preview=self.s.get("state") and self.s["tela"]["phase"]=="preview"
+            require(len(z.infolist())==len(self.parts)+int(bool(preview)),"云端返回窗口数量不符")
             for i,(part,target) in enumerate(zip(self.parts,self.outputs)):
                 g.check_stop()
                 file=z.getinfo(f"result{i}"+target.suffix)
@@ -418,7 +504,21 @@ class Packet:
                 from fractions import Fraction
                 require(int(video["nb_frames"])==part["frames"] and
                         Fraction(video["avg_frame_rate"])==Fraction(part.get("fps",24)),"云端视频的帧数或帧率不符")
-                if part["mode"] not in ("metal_scale","viggle_2x"):require(sound,"缺少云端音轨")
+                if part["mode"] not in ("metal_scale","viggle_2x","viggle") and not preview:require(sound,"缺少云端音轨")
+            if preview:
+                state=Path(self.s["state"])
+                state.parent.mkdir(mode=0o700,exist_ok=True)
+                require(not state.parent.is_symlink(),"断点目录无效")
+                entry=z.getinfo("state.safetensors")
+                require(8<entry.file_size<2*g.GIB and entry.compress_type==zipfile.ZIP_STORED,"断点格式无效")
+                import tela
+                with tempfile.TemporaryDirectory(dir=state.parent) as temp:
+                    pending=Path(temp)/"state"
+                    with z.open(entry) as src,pending.open("xb") as dst:
+                        shutil.copyfileobj(src,dst)
+                    tela.validate_state(pending)
+                    os.replace(pending,state)
+                g.say("STAGE tela · 已保存本机断点 · "+str(self.s["tela"]["checkpoint"]))
 
 
 def render(s,expected,dest):
@@ -434,6 +534,10 @@ def render(s,expected,dest):
         if mode=="image":
             mask=im.prepare_mask(s,tmp)
             batch(s,tmp,tmp)
+            if mask and s.get("tela"):
+                png=tmp/"tela-mask.png"
+                g.ff("-f","rawvideo","-pixel_format","gray","-video_size",f'{s["width"]}x{s["height"]}',"-i",mask[1],"-frames:v","1",png)
+                batch.parts[0]["mask"]=batch.asset(png,"image")
             batch.finish()
             im.composite_mask(tmp/"generated.png",s,mask).replace(dest/"image.png")
             g.say("RESULT "+str(dest/"image.png"))
@@ -464,5 +568,5 @@ def render(s,expected,dest):
         finishing.complete(s,dest,tmp)
         src=dest/"native.mp4"
         if s.get("dub_copy"):os.link(src,dest/"video.mp4")
-        else:g.export(src,dest/"video.mp4",s["quality"],s["seconds"],s.get("soundtrack"),
+        else:g.export(src,dest/"video.mp4",s["quality"],s["seconds"],s["source_movie"] if s.get("magi_refine") else s.get("soundtrack"),
                       mute=s.get("mute",False),crf=s["crf"],keep_end=mode=="flf2v" and not s.get("longform"))

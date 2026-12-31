@@ -527,8 +527,8 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
     size_t qwen35_picture_count = 0;
     double **presentation_timestamps = NULL;
     h3_layout_ref *layout_references = NULL;
-    int keyframes[2 + 17] = {0};
-    h3_continuation continuation;
+    int keyframes[2 + H3_MAX_GUIDES + 2 * H3_MAX_PINNED_STEPS] = {0};
+    h3_continuation continuation, suffix;
     memset(&continuation, 0, sizeof(continuation));
     size_t keyframe_count = 0;
     float *condition_video_rows = NULL;
@@ -633,7 +633,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                       "fitted on (H3_TEXT_PROJECTION_ENCODER)";
         else if (text_projection_lora && !text_projection_qwen35)
             problem = "takes a LoRA only on a Qwen3.5 encoder";
-        else if (params->forced_audio_path || params->continue_latent_path ||
+        else if (params->forced_audio_path || params->continue_latent_path || params->suffix_latent_path ||
                  params->initial_latent_path)
             problem = "takes pictures (a first or last frame, image "
                       "references) but no given audio and no earlier clip or "
@@ -682,7 +682,9 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
     }
     size_t text_dumped_images = 0;
     char plan_error[512];
-    if (!h3_continuation_plan(params, latent_h, latent_w, temporal,
+    if (!h3_continuation_plan(params, 1, latent_h, latent_w, temporal,
+                              &suffix, plan_error, sizeof(plan_error)) ||
+        !h3_continuation_plan(params, 0, latent_h, latent_w, temporal,
                               &continuation, plan_error, sizeof(plan_error)) ||
         !h3_initial_latent_check(params, latent_h, latent_w, temporal,
                                  plan_error, sizeof(plan_error))) {
@@ -743,9 +745,13 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             if (params->last_frame)
                 keyframes[keyframe_count++] = temporal.frame_count - 1;
         }
+        for (size_t i = 0; i < params->guide_count; ++i)
+            keyframes[keyframe_count++] = params->guides[i].frame;
         for (int step = 0; continuation.active &&
                            step < continuation.steps; step++)
             keyframes[keyframe_count++] = continuation.keyframes[step];
+        for (int step = 0; step < suffix.steps; step++)
+            keyframes[keyframe_count++] = suffix.keyframes[step];
         fprintf(stderr, "h3: conditioning cache hit\n");
     } else {
     if (visual_capacity) {
@@ -1177,6 +1183,8 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                     goto cleanup;
                 }
             }
+            h3_progress_emit(&progress, "VAE input", (int)image+1, (int)visual_count);
+            if (progress.cancelled) goto cleanup;
             int image_latent_w, image_latent_h;
             h3_latent_canvas(condition_widths[image], condition_heights[image],
                              &image_latent_w, &image_latent_h);
@@ -1258,6 +1266,8 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             }
         }
         for (size_t image = 0; image < visual_count; image++) {
+            h3_progress_emit(&progress, "vision input", (int)image+1, (int)visual_count);
+            if (progress.cancelled) goto cleanup;
             size_t reference_index = visual_reference_indices[image];
             if (!ref2va ||
                 params->references[reference_index].kind == H3_REFERENCE_IMAGE) {
@@ -1441,17 +1451,63 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         h3_set_error(ctx, "%s", detail);
         goto cleanup;
     }
-    if (continuation.active) {
+    /* MiniMaxH3AddGuide adds VAE rows only. Keep reference numbers and
+     * Qwen tokens unchanged. Layout places guides before Ref2VA rows and
+     * after FL2VA's first/last rows. */
+    if (params->guide_count) {
+        size_t span = (size_t)latent_h * latent_w * 24;
+        float *guides = calloc(params->guide_count * span, sizeof(float));
+        if (!guides) {
+            h3_set_error(ctx, "out of memory encoding guide frames");
+            goto cleanup;
+        }
+        for (size_t i = 0; i < params->guide_count; ++i) {
+            const h3_image_guide *guide = &params->guides[i];
+            h3_progress_emit(&progress, "guide input", (int)i+1, (int)params->guide_count);
+            float *pixels = NULL;
+            h3_video_latent latent = {0};
+            detail[0] = 0;
+            int ok = !progress.cancelled &&
+                h3_av_read_image_f32(guide->path, render_width, render_height,
+                    H3_IMAGE_FIT_COVER, &pixels, detail, sizeof(detail)) &&
+                h3_pooled_video_encode(vae_path, pixels, 1, render_height, render_width,
+                    h3_video_encoder_progress_bridge, &progress, &latent, detail, sizeof(detail)) &&
+                latent.time == 1 && latent.height == latent_h && latent.width == latent_w &&
+                h3_dit_patchify_video(latent.values, 24, 1, latent_h, latent_w,
+                                      guides + i*span, span);
+            free(pixels);
+            h3_video_latent_free(&latent);
+            if (!ok || progress.cancelled) {
+                free(guides);
+                if (!progress.cancelled) h3_set_error(ctx, "guide at frame %d: %s",
+                    guide->frame, *detail ? detail : "unexpected VAE output");
+                goto cleanup;
+            }
+            keyframes[keyframe_count++] = guide->frame;
+        }
+        int joined = h3_join_rows(&condition_video_rows, &condition_video_elements,
+                                   guides, span * params->guide_count, ref2va);
+        free(guides);
+        if (!joined) {
+            h3_set_error(ctx, "out of memory packing guide frames");
+            goto cleanup;
+        }
+    }
+    if (continuation.active || suffix.active) {
         /* With Ref2VA references the pinned steps go before the reference
          * rows; otherwise after a last frame's - the order the keyframes
          * (and h3_layout_build) have them in. */
         float *pinned_video = NULL, *pinned_audio = NULL;
         size_t pinned_video_elements = 0, pinned_audio_elements = 0;
         detail[0] = '\0';
-        if (!h3_continuation_rows(params, &continuation,
+        if ((continuation.active && !h3_continuation_rows(params, &continuation,
                                   &pinned_video, &pinned_video_elements,
                                   &pinned_audio, &pinned_audio_elements,
-                                  detail, sizeof(detail)) ||
+                                  detail, sizeof(detail))) ||
+            (suffix.active && !h3_continuation_rows(params, &suffix,
+                                  &pinned_video, &pinned_video_elements,
+                                  &pinned_audio, &pinned_audio_elements,
+                                  detail, sizeof(detail))) ||
             !h3_join_rows(&condition_video_rows, &condition_video_elements,
                           pinned_video, pinned_video_elements, ref2va) ||
             !h3_join_rows(&condition_audio_rows, &condition_audio_elements,
@@ -1466,7 +1522,11 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         free(pinned_audio);
         for (int step = 0; step < continuation.steps; step++)
             keyframes[keyframe_count++] = continuation.keyframes[step];
-        fprintf(stderr, "h3: continuing a %d-frame clip: %d frames pinned "
+        for (int step = 0; step < suffix.steps; step++)
+            keyframes[keyframe_count++] = suffix.keyframes[step];
+        if (suffix.active) fprintf(stderr, "h3: end anchor: %d video steps, %d audio steps\n",
+                                   suffix.steps, suffix.audio_t);
+        if (continuation.active) fprintf(stderr, "h3: continuing a %d-frame clip: %d frames pinned "
                 "(%d latent steps), %d audio steps\n",
                 continuation.file_frames, params->continue_frames,
                 continuation.steps, continuation.audio_t);
@@ -1494,7 +1554,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
     if (conditioned && !h3_augment_conditions(
             params, ref2va, render_width, render_height, layout_references,
             keyframe_count,
-            continuation.active ? (size_t)continuation.audio_t * 2 * 32 : 0,
+            (size_t)(continuation.audio_t + suffix.audio_t) * 2 * 32,
             condition_video_rows, condition_video_elements,
             condition_audio_rows, condition_audio_elements)) {
         h3_set_error(ctx, "cannot apply seeded condition augmentation");
@@ -1545,7 +1605,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                            keyframes, keyframe_count,
                            layout_references,
                            ref2va ? h3_pack_dit_references(params, layout_references) : 0,
-                           continuation.audio_t, continuation.audio_start};
+                           continuation.audio_t, continuation.audio_start, suffix.audio_t, suffix.audio_start};
     if (!h3_layout_build(&spec, &layout, detail, sizeof(detail))) {
         h3_set_error(ctx, "%s", detail);
         goto cleanup;
@@ -1618,6 +1678,24 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             sigmas.video[step] = params->video_sigmas[step];
         fprintf(stderr, "h3: custom video sigmas, starting at %.6g\n",
                 (double)sigmas.video[0]);
+    }
+    const char *sg_sigma_file=getenv("STARGATE_RENDER_SIGMA_FILE");
+    if (sg_sigma_file) {
+        int stop=atoi(getenv("STARGATE_RENDER_END_STEP") ? getenv("STARGATE_RENDER_END_STEP") : "0");
+        FILE *sf=stop>0 && stop<sigmas.steps ? fopen(sg_sigma_file,"w") : NULL;
+        if (!sf) {h3_set_error(ctx,"invalid spectral boundary"); goto cleanup;}
+        fprintf(sf,"%.9g",sigmas.video[stop]);
+        fclose(sf);
+    }
+    const char *sg_scale=getenv("STARGATE_RENDER_SPECTRAL_SCALE");
+    if (sg_scale) {
+        int start=atoi(getenv("STARGATE_RENDER_START_STEP") ? getenv("STARGATE_RENDER_START_STEP") : "0");
+        double r=atof(sg_scale);
+        if (!(r>=1 && r<=3 && start>0 && start<sigmas.steps)) {
+            h3_set_error(ctx,"invalid spectral expansion"); goto cleanup;
+        }
+        double t=sigmas.video[start];
+        sigmas.video[start]=(float)(t*r/(1+(r-1)*t));
     }
     if (h3_forced_audio_clean(params)) {
         for (int step = 0; step <= sigmas.steps; step++) sigmas.audio[step] = 0.0f;
@@ -1745,6 +1823,21 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
     h3_rng_fill_normal(&audio_rng, audio, audio_count);
     h3_debug_hash("noise video", video, video_count * sizeof(*video));
     h3_debug_hash("noise audio", audio, audio_count * sizeof(*audio));
+    const char *sg_state=getenv("STARGATE_RENDER_FROM_STATE");
+    if (sg_state) {
+        h3_params read_params=*params;
+        read_params.initial_latent_path=sg_state;
+        float *loaded=NULL;
+        if (forced_latent || params->initial_latent_path ||
+            video_count!=(size_t)24*temporal.video_t*latent_h*latent_w ||
+            audio_count!=(size_t)64*temporal.audio_t ||
+            !h3_initial_latent_check(&read_params,latent_h,latent_w,temporal,detail,sizeof detail) ||
+            !h3_initial_latent_apply(sg_state,video,video_count,0,audio_count,&loaded,detail,sizeof detail)) {
+            h3_set_error(ctx,"invalid intermediate H3LT state"); goto cleanup;
+        }
+        memcpy(audio,loaded,audio_count*sizeof(*audio));
+        free(loaded);
+    }
     if (params->initial_latent_path) {
         float *initial_audio = NULL;
         if (video_count != (size_t)24 * temporal.video_t * latent_h * latent_w ||
@@ -1845,6 +1938,18 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
     if (!dit_is_cached) h3_dit_free(dit);
     dit = NULL;
     if (progress.cancelled) goto cleanup;
+    if (params->latent_only) {
+        result = calloc(1, sizeof(*result));
+        if (!result) h3_set_error(ctx, "cannot allocate latent result");
+        else {
+            result->frames = temporal.frame_count;
+            result->width = render_width;
+            result->height = render_height;
+            result->fps = H3_FPS;
+            result->seed = params->seed;
+        }
+        goto cleanup;
+    }
     h3_video_vae_set_cancel(params->cancel_requested);
     const char *decode_forced = h3_option("H3_FORCED_AUDIO_DECODE");
     if (forced_pcm && !(decode_forced && *decode_forced &&

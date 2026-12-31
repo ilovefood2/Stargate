@@ -14,7 +14,28 @@ def configure(p,s,cfg,media,*,remote=False):
     require(not negative.strip() or scale>1,"视频负面提示词需要 CFG 大于 1")
     hints=p.get("guides",[])
     require(isinstance(hints,list) and len(hints)<=9,"最多 9 个指定帧")
-    if not (scale!=1 or hints or p.get("control") or p.get("dials")):return False
+    guide=p.get("guidance_mode","")
+    mount=p.get("lora_mount","")
+    slg=p.get("slg")
+    require(guide in ("","zero_star","tcfg","norm","apg") and (not guide or scale>1),"替代引导需要 CFG 大于 1")
+    require(mount in ("","merge","bypass") and (not mount or s.get("lora")),"请先选择主 LoRA")
+    if mount=="merge":
+        require(str(s.get("model","")).lower().endswith(".safetensors"),"融合需要 safetensors 模型")
+    if guide or slg is not None or mount:
+        require(not remote,"扩展引导和手动挂载仅限本机 MPS")
+    if guide:s["guidance_mode"]=guide
+    if mount:s["lora_mount"]=mount
+    if slg is not None:
+        reason="请检查 SLG 层号、强度和起止区间"
+        require(isinstance(slg,dict),reason)
+        layers=slg.get("layers")
+        require(isinstance(layers,list) and 1<=len(layers)<=49 and all(type(x) is int and 0<=x<50 for x in layers)
+                and len(set(layers))==len(layers),reason)
+        start,end,strength=[slg.get(k) for k in ("start","end","strength")]
+        require(all(type(x) in (int,float) for x in (start,end,strength)) and
+                0<=start<end<=1 and 0<strength<=5,reason)
+        s["slg"]=dict(layers=layers,start=start,end=end,strength=strength)
+    if not (guide or mount or slg or scale!=1 or hints or p.get("control") or p.get("dials")):return False
     require(not s.get("swap") and not s.get("pika") and not s.get("flash") and not p.get("finish_op"),
             "额外引导需要普通 H3 模型，请取消 Pika、换人或续写")
     if p.get("dials"):
@@ -46,7 +67,9 @@ def configure(p,s,cfg,media,*,remote=False):
             require(content_type(Path(path).name).startswith(("video/","image/")), "需要控制图、视频或对应蒙版")
             control[key]=path
         s["control"]=control
-    return True
+    # Independent target-frame guides go through Metal. Keep the remote
+    # request contract, CFG family, control and Dial workflows unchanged.
+    return bool(remote or guide or mount or slg or scale!=1 or p.get("control") or p.get("dials"))
 
 def reuse(p,s,*,remote=False):
     if not p.get("reuse"):return

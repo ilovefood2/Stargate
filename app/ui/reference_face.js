@@ -165,7 +165,7 @@
         if(!unchanged())throw Error(tr("已存入素材库。参考图已变化，未替换。","Saved to library. References changed and were left intact."));
         const before=refs().slice();
         if(keep)refs()[1]=before[0];
-        refs()[slot]={path:result.path,url:API+"/api/asset/"+encodeURIComponent(result.path),promptOnly:!!before[slot].promptOnly};
+        refs()[slot]={...before[slot],path:result.path,url:API+"/api/asset/"+encodeURIComponent(result.path),promptOnly:!!before[slot].promptOnly};
         undo={before,after:signature()};
         renderViggleRefs();
         sync();

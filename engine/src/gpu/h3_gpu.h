@@ -240,6 +240,11 @@ int h3_gpu_cast_bf16_to_f32_bias(h3_gpu *gpu, h3_gpu_tensor *output,
                                  const h3_gpu_tensor *input,
                                  const h3_gpu_tensor *bias, uint32_t rows,
                                  uint32_t width);
+int sg_sparse(h3_gpu *opaque,h3_gpu_tensor *out,const h3_gpu_tensor *q,
+              const h3_gpu_tensor *k,const h3_gpu_tensor *v,h3_gpu_tensor *scratch,
+              uint32_t rows,uint32_t heads,uint32_t prefix,uint32_t keep,
+              uint32_t skip0,uint32_t skip1);
+int sg_clear_rows(h3_gpu *gpu,h3_gpu_tensor *dst,size_t offset,size_t count);
 int h3_gpu_copy_bf16(h3_gpu *gpu, h3_gpu_tensor *destination,
                      size_t destination_offset,
                      const h3_gpu_tensor *source, size_t source_offset,

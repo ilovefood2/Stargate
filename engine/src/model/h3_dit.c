@@ -1,4 +1,5 @@
 #include "h3_dit_private.h"
+#include "h3_step_state.h"
 void h3_dit_fail(char *error, size_t error_size, const char *format, ...) {
     if (!error || !error_size) return;
     va_list arguments;
@@ -655,7 +656,8 @@ static int denoise_euler_gpu(h3_dit *dit, float *video_latent,
     if (reuse_interval > 1 && h3_option("H3_PROFILE"))
         fprintf(stderr, "h3: %s GPU reuse schedule has %d evaluations\n",
                 custom_count > 0 ? "custom" : "selected", selected_count);
-    unsigned window = gpu_sampler_window();
+    const char *checkpoint=getenv("STARGATE_RENDER_CHECKPOINT");
+    unsigned window = checkpoint ? 1 : gpu_sampler_window();
     int disable_command_split = window == 1 &&
                                 h3_option("H3_DIT_COMMAND_BLOCKS") == NULL;
     if (h3_option("H3_PROFILE"))
@@ -717,8 +719,9 @@ static int denoise_euler_gpu(h3_dit *dit, float *video_latent,
     int ok = h3_dit_patchify_video(video_latent, VIDEO_CHANNELS,
         dit->latent_t, dit->latent_h, dit->latent_w, video_rows, video_count) &&
         h3_dit_pack_audio(audio_latent, AUDIO_CHANNELS, dit->audio_t,
-                          audio_rows, audio_count) &&
-        h3_gpu_tensor_write_f32_range(dit->video_input, video_offset,
+                          audio_rows, audio_count);
+    int resume=ok?sg_load_step(checkpoint,1,dit->sigmas.steps,video_rows,video_count,audio_rows,audio_count):0;
+    ok=ok && resume>=0 && h3_gpu_tensor_write_f32_range(dit->video_input, video_offset,
                                       video_rows, video_count) &&
         h3_gpu_tensor_write_f32_range(dit->audio_input, audio_offset,
                                       audio_rows, audio_count);
@@ -728,7 +731,7 @@ static int denoise_euler_gpu(h3_dit *dit, float *video_latent,
     int previous_evaluated = -1;
     unsigned pending_evaluations = 0;
     int command_active = 0;
-    for (int step = 0; step < dit->sigmas.steps && ok; step++) {
+    for (int step = resume; step < dit->sigmas.steps && ok; step++) {
         if (h3_dit_stop_if_cancelled(dit, error, error_size)) {
             ok = 0;
             break;
@@ -881,6 +884,13 @@ static int denoise_euler_gpu(h3_dit *dit, float *video_latent,
                 pending_evaluations = 0;
             }
         }
+        if (ok && checkpoint && step+1<dit->sigmas.steps) {
+            ok = !command_active && h3_gpu_tensor_read_f32_range(
+                     dit->video_input,video_offset,video_rows,video_count) &&
+                 h3_gpu_tensor_read_f32_range(dit->audio_input,audio_offset,audio_rows,audio_count) &&
+                 sg_save_step(checkpoint,1,dit->sigmas.steps,step+1,video_rows,video_count,audio_rows,audio_count);
+            if (!ok) h3_dit_fail(error,error_size,"cannot save Metal checkpoint");
+        }
         if (ok && preview) {
             ok = h3_gpu_tensor_read_f32_range(
                      dit->video_input, video_offset, video_rows, video_count) &&
@@ -1004,6 +1014,8 @@ int h3_dit_denoise(h3_dit *dit, float *video_latent, float *audio_latent,
     return ok;
 }
 
+static void sg_clear_attention(h3_dit *dit);
+
 int h3_dit_denoise_euler_preview(
                          h3_dit *dit, float *video_latent,
                          float *audio_latent, int reuse_interval,
@@ -1022,11 +1034,35 @@ int h3_dit_denoise_euler_preview(
              "the re-noise sampler cannot be combined with denoiser reuse");
         return 0;
     }
-    if (gpu_sampler_requested(dit))
-        return denoise_euler_gpu(dit, video_latent, audio_latent,
-                                 reuse_interval, progress, progress_opaque,
-                                 preview, preview_opaque,
-                                 error, error_size);
+    sg_clear_attention(dit);
+    if (getenv("STARGATE_RENDER_DNA") && dit->audio_target_start>dit->text_rows) {
+        uint32_t refs=dit->audio_target_start-dit->text_rows;
+        size_t bytes=(size_t)refs*INNER*4*H3_DIT_BLOCKS;
+        if (bytes<=(2ull<<30) && !dit->stream.head_major) {
+            dit->sg_ref_start=dit->text_rows;
+            dit->sg_ref_rows=refs;
+            fprintf(stderr,"DnA: %u reference rows, %.1f MiB, refresh every 4 steps\n",refs,(double)bytes/1048576.);
+        } else fprintf(stderr,"DnA: reference KV exceeds budget or incompatible layout, dense fallback\n");
+    }
+    const char *spark=getenv("STARGATE_RENDER_SPARK");
+    if (spark && !dit->stream.head_major && dit->sequence>dit->video_target_start) {
+        uint32_t blocks=(dit->sequence-dit->video_target_start+127)/128;
+        int percent=atoi(spark);
+        if (blocks>=4 && blocks<=512 && percent>0 && percent<=100) {
+            dit->sg_keep=(blocks*percent+99)/100;
+            dit->sg_scratch=h3_gpu_tensor_new_f32(dit->gpu,(size_t)blocks*HEADS*(256+dit->sg_keep));
+            if (!dit->sg_scratch) {h3_dit_fail(error,error_size,"Spark allocation failed");return 0;}
+            fprintf(stderr,"Spark: %u/%u blocks per head, dense prefix\n",dit->sg_keep,blocks);
+        } else fprintf(stderr,"Spark: unsupported block count, dense fallback\n");
+    }
+    if (gpu_sampler_requested(dit) && !getenv("STARGATE_RENDER_END_STEP")) {
+        int result=denoise_euler_gpu(dit, video_latent, audio_latent,
+                                    reuse_interval, progress, progress_opaque,
+                                    preview, preview_opaque,
+                                    error, error_size);
+        sg_clear_attention(dit);
+        return result;
+    }
     uint8_t selected[H3_MAX_STEPS] = {0};
     int selected_count = h3_dit_reuse_schedule(
         dit->sigmas.steps, reuse_interval, selected, sizeof(selected));
@@ -1080,7 +1116,20 @@ int h3_dit_denoise_euler_preview(
     }
     int last_evaluated = -1;
     int previous_evaluated = -1;
-    for (int step = 0; step < dit->sigmas.steps && ok; step++) {
+    const char *checkpoint=getenv("STARGATE_RENDER_CHECKPOINT");
+    int resume=ok?sg_load_step(checkpoint,0,dit->sigmas.steps,video_latent,video_count,audio_latent,audio_count):0;
+    int stop=dit->sigmas.steps;
+    if (getenv("STARGATE_RENDER_END_STEP")) {
+        stop=atoi(getenv("STARGATE_RENDER_END_STEP"));
+        resume=atoi(getenv("STARGATE_RENDER_START_STEP") ? getenv("STARGATE_RENDER_START_STEP") : "0");
+        if (stop>dit->sigmas.steps || resume>stop || checkpoint ||
+            (resume && !getenv("STARGATE_RENDER_FROM_STATE"))) resume=-1;
+    }
+    if (resume<0) {
+        h3_dit_fail(error,error_size,"invalid Metal checkpoint");
+        ok=0;
+    }
+    for (int step = resume; step < stop && ok; step++) {
         if (h3_dit_stop_if_cancelled(dit, error, error_size)) {
             ok = 0;
             break;
@@ -1177,6 +1226,10 @@ int h3_dit_denoise_euler_preview(
             if (!ok) h3_dit_fail(error, error_size,
                           "Euler solver rejected step %d", step);
         }
+        if (ok && checkpoint && step+1<dit->sigmas.steps) {
+            ok=sg_save_step(checkpoint,0,dit->sigmas.steps,step+1,video_latent,video_count,audio_latent,audio_count);
+            if (!ok) h3_dit_fail(error,error_size,"cannot save Metal checkpoint");
+        }
         if (ok && preview &&
             preview(step + 1, dit->sigmas.steps, video_latent, video_count,
                     preview_opaque)) {
@@ -1194,6 +1247,7 @@ int h3_dit_denoise_euler_preview(
     free(last_audio);
     free(previous_audio);
     free(forced_velocity);
+    sg_clear_attention(dit);
     h3_gpu_profile_mark(dit->gpu, "Euler denoise");
     return ok;
 }
@@ -1346,8 +1400,19 @@ static void trace_activation_arena(const h3_dit *dit) {
             (double)touched_total / 1024.0 / sequence);
 }
 
+static void sg_clear_attention(h3_dit *dit) {
+    for (unsigned i=0;i<H3_DIT_BLOCKS;i++) {
+        if (dit->sg_kv[i]) h3_gpu_tensor_free(dit->sg_kv[i]);
+        dit->sg_kv[i]=NULL;
+    }
+    if (dit->sg_scratch) h3_gpu_tensor_free(dit->sg_scratch);
+    dit->sg_scratch=NULL;
+    dit->sg_ref_rows=dit->sg_keep=0;
+}
+
 void h3_dit_free(h3_dit *dit) {
     if (!dit) return;
+    sg_clear_attention(dit);
     trace_activation_arena(dit);
     h3_dit_fbc_log_write(dit);
     h3_dit_fbc_log_free(dit->fbc_log);

@@ -94,7 +94,6 @@ final class TaskLog: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed=false
         window.minSize=NSSize(width:600,height:380)
         window.setFrameAutosaveName("StargateTaskLog")
-        window.appearance=NSAppearance(named:.darkAqua)
         window.delegate=self
         if !window.setFrameUsingName("StargateTaskLog") {window.center()}
         stage.font=NSFont.systemFont(ofSize:20,weight:.semibold)
@@ -108,8 +107,8 @@ final class TaskLog: NSObject, NSWindowDelegate {
         bar.minValue=0;bar.maxValue=1;bar.isIndeterminate=false
         text.isEditable=false;text.isSelectable=true;text.isRichText=false
         text.font=NSFont.monospacedSystemFont(ofSize:12,weight:.regular)
-        text.backgroundColor=NSColor(srgbRed:0.045,green:0.055,blue:0.085,alpha:1)
-        text.textColor=NSColor(srgbRed:0.81,green:0.85,blue:0.95,alpha:1)
+        text.backgroundColor = .textBackgroundColor
+        text.textColor = .textColor
         text.textContainerInset=NSSize(width:10,height:12)
         text.isVerticallyResizable=true;text.isHorizontallyResizable=false
         text.autoresizingMask=[.width]

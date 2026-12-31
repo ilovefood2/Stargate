@@ -64,6 +64,11 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                  "planning needs a context, a prompt and parameters");
         return 0;
     }
+    const char *guide_error = h3_guide_error(params);
+    if (guide_error) {
+        snprintf(message, message_size, "%s", guide_error);
+        return 0;
+    }
     int render_width = params->render_width ? params->render_width :
                                                params->width;
     int render_height = params->render_height ? params->render_height :
@@ -80,8 +85,10 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
     h3_temporal_shape temporal = h3_temporal(params->frames);
     int latent_w, latent_h;
     h3_latent_canvas(render_width, render_height, &latent_w, &latent_h);
-    h3_continuation continuation;
-    if (!h3_continuation_plan(params, latent_h, latent_w, temporal,
+    h3_continuation continuation, suffix;
+    if (!h3_continuation_plan(params, 1, latent_h, latent_w, temporal,
+                              &suffix, message, message_size) ||
+        !h3_continuation_plan(params, 0, latent_h, latent_w, temporal,
                               &continuation, message, message_size))
         return 0;
 
@@ -92,7 +99,7 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
     /* At most this many Qwen vision calls: one per image, one per
      * two-frame block of a video (362 frames: 31 samples, 16 blocks). */
     size_t vision_capacity = visual_capacity * 16 + 1;
-    h3_plan_visual *visuals = calloc(visual_capacity + 1, sizeof(*visuals));
+    h3_plan_visual *visuals = calloc(visual_capacity + params->guide_count + 1, sizeof(*visuals));
     h3_vision_output *visions = calloc(vision_capacity, sizeof(*visions));
     double *timestamps = calloc(vision_capacity, sizeof(*timestamps));
     h3_reference_presentation *presentations =
@@ -249,7 +256,7 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
         !h3_reference_limits(params, layout_references, message, message_size))
         goto done;
 
-    int keyframes[2 + 17] = {0};
+    int keyframes[2 + H3_MAX_GUIDES + 2 * H3_MAX_PINNED_STEPS] = {0};
     size_t keyframe_count = 0;
     if (!ref2va) {
         const char *anchors[2] = {params->first_frame, params->last_frame};
@@ -273,8 +280,19 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                 (h3_plan_visual){render_width, render_height, 1};
         }
     }
+    for (size_t i = 0; i < params->guide_count; i++) {
+        int w, h;
+        if (!h3_av_visual_size(params->guides[i].path, &w, &h, detail, sizeof(detail))) {
+            snprintf(message, message_size, "guide %zu: %s", i + 1, detail);
+            goto done;
+        }
+        keyframes[keyframe_count++] = params->guides[i].frame;
+        visuals[visual_count++] = (h3_plan_visual){render_width, render_height, 1};
+    }
     for (int step = 0; continuation.active && step < continuation.steps; step++)
         keyframes[keyframe_count++] = continuation.keyframes[step];
+    for (int step = 0; step < suffix.steps; step++)
+        keyframes[keyframe_count++] = suffix.keyframes[step];
 
     tokenizer = h3_tokenizer_load(tokenizer_path, detail, sizeof(detail));
     if (!tokenizer) {
@@ -342,7 +360,7 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                            keyframes, keyframe_count, layout_references,
                            reference_count ? h3_pack_dit_references(params, layout_references) : 0,
                            continuation.audio_t,
-                           continuation.audio_start};
+                           continuation.audio_start, suffix.audio_t, suffix.audio_start};
     if (!h3_layout_build(&spec, &layout, detail, sizeof(detail))) {
         snprintf(message, message_size, "%s", detail);
         goto done;

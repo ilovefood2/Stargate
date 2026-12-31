@@ -1,7 +1,8 @@
 // Mock only loopback API requests. Never dispatch a provider job.
+let savedSSHNode=null;
 const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
 (async()=>{
-  const dom=new JSDOM('<html lang="en"><body><section><button id="btnGenerate"></button><p class="disclaimer">Local</p></section></body></html>',
+  const dom=new JSDOM('<html lang="en"><body><span id="histCount"></span><section><button id="btnGenerate"></button><p class="disclaimer">Local</p></section></body></html>',
     {runScripts:"outside-only"});
   let retained=null,confirmRelease=false,webA100Only=false,webAvailable=false;
   let probeReply=null,failedJob=null,signedIn=true;
@@ -38,13 +39,18 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
         retained=null;
         return {ok:true};
       }
-      if(url==="/api/cloud")return {colab_runtime:retained,colab_failed:failedJob,installed:{colab:true,runpod:true,modal:true,deepinfra:true,deepinfra_ssh:true},ssh:{key:true,rates:{H200:27.92,B200:39.12,B300:47.12}},tools:"/path with spaces",
-        colab_high_ram:["A100"],gpus:{colab:["A100","H100","G4","L4"],runpod:["H100","H200","A100"],modal:["H100","H200","A100"]}};
+      if(url==="/api/cloud")return {colab_runtime:retained,colab_failed:failedJob,installed:{colab:true,runpod:true,modal:true,deepinfra:true,deepinfra_ssh:true,hyperstack:true},
+        hyperstack:{key:true,rates:{},node:{id:"h100",target:{address:"ubuntu@vm.example",port:22,fingerprint:"SHA256:example"},
+          python:"3.12.1",venv:false,disk:100*1024**3,cards:[{gpu:"H100",index:0,total:80000,free:79000}]}},ssh:{key:true,node:savedSSHNode,rates:{H200:27.92,B200:39.12,B300:47.12}},tools:"/path with spaces",
+        tela_gpus:{hyperstack:["A100","L40","H100","H200"],deepinfra_ssh:["4090"],colab:["G4","L4","A100"],modal:["L4","L40S"],runpod:["4090"]},colab_high_ram:["A100"],gpus:{colab:["A100","H100","G4","L4"],runpod:["H100","H200","A100"],modal:["H100","H200","A100"]}};
       if(url==="/api/cloud/ssh-probe"){
         if(!body.fingerprint)return {challenge:{...body,fingerprint:"SHA256:example"}};
-        return {node:{id:"verified",target:body,python:"3.12.1",disk:100*1024**3,
-          cards:[{gpu:"H200",index:0,total:141000,free:31000},{gpu:"H200",index:1,total:141000,free:140000}]}};
+        return {node:savedSSHNode={id:"verified",target:body,python:"3.12.1",disk:100*1024**3,
+          cards:[{gpu:"4090",index:0,total:141000,free:31000},{gpu:"H200",index:1,total:141000,free:140000}]}};
       }
+      if(url==="/api/cloud/prepare"&&body.cloud.provider==="hyperstack")return {
+        ticket:"hyper",cloud:body.cloud,workbench:true,sshTarget:"ubuntu@vm.example:22",model:"Remix",
+        prompt:"Synthetic",photos:[],width:640,height:384,sampler:"euler",steps:6,windows:1};
       if(url==="/api/cloud/prepare"&&body.cloud.provider==="deepinfra_ssh")return {
         ticket:"ssh-only",cloud:body.cloud,workbench:true,sshTarget:"user@render.example:22",model:"Remix",
         prompt:"Synthetic",photos:[],width:640,height:384,sampler:"euler",steps:6,windows:2};
@@ -62,7 +68,20 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
         photos:["first"],model:"pi-H3 1.5",width:768,height:1344,seconds:4,seed:21};
       return {job_id:"mock"};
     }});
-  w.eval(["ssh_gpu.js","cloud.js"].map(name=>fs.readFileSync(path.join(__dirname,"..","ui",name),"utf8")).join("\n;\n")+";window.compute=videoCloud");
+  w.HTMLMediaElement.prototype.pause=w.HTMLMediaElement.prototype.load=()=>{};
+  w.eval(fs.readFileSync(path.join(__dirname,"..","ui","cloud_compare.js"),"utf8"));
+  w.syncCloudCompare([]);
+  assert.equal($("cloudCompare").hidden,true);
+  const left={name:"left.mp4",timing:{engine:"CUDA",gpu:"H100",provider:"hyperstack",inputs:"abc",weights:"same",elapsed_sec:12.2}};
+  const right={name:"right.mp4",timing:{...left.timing,engine:"tela",cached:true,build_sec:1,window_sec:4.2}};
+  w.syncCloudCompare([left,{...right,timing:{...right.timing,inputs:"other"}},right]);
+  $("cloudCompare").click();
+  const pair=$("cloudComparison");
+  assert.equal(pair.querySelectorAll("video").length,2);
+  assert.match(pair.textContent,/Cached build/);
+  assert.match(pair.textContent,/Same inputs/);
+  pair.close();
+  w.eval(["ssh_gpu.js","tela.js","cloud.js"].map(name=>fs.readFileSync(path.join(__dirname,"..","ui",name),"utf8")).join("\n;\n")+";window.compute=videoCloud");
   const data={params:{mode:"i2v",prompt:"<img src=x>",image_path:"a.png",cloud_render:{provider:"modal"}}};
   await w.compute.submit(data);
   assert.equal(calls[0].url,"/api/generate");
@@ -82,6 +101,14 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.equal($("computeGPU").value,"A100");
   assert.equal($("colabRAM").hidden,false);
   assert.equal($("computeMinutes").value,"120");
+  $("nativeTela").click();
+  assert.equal($("tela-sm80").value,"off");
+  $("computeApply").click();
+  assert.match($("computeEligibility").textContent,/A100/);
+  change("tela-sm80","build");
+  assert.equal(w.stargateTela.read().sm80,"build");
+  $("nativeTela").click();
+  $("computeFallback").checked=true;
   $("computeMinutes").value="37";
   $("computeWeb").click();await tick();
   assert.equal($("computeMinutes").value,"37");
@@ -459,6 +486,46 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   $("reviewApprove").click();await hosted;
   assert.deepEqual(calls.at(-1).body,{ticket:"only"});
   $("computeButton").click();await tick();
+  change("computeProvider","hyperstack");
+  assert.equal($("sshAddress").value,"ubuntu@vm.example");
+  assert.match($("sshStatus").textContent,/ensurepip/);
+  assert.equal($("computeRate").value,"");
+  assert.equal($("nativeTela").disabled,false);
+  assert.match($("computeEligibility").textContent,/H100.*CUDA.*SM90/);
+  $("nativeTela").click();
+  assert.equal($("tela-sm90").value,"off");
+  $("computeApply").click();
+  assert.match($("computeEligibility").textContent,/SM90/);
+  change("tela-sm80","build");
+  change("tela-sm90","build");
+  assert.equal(w.stargateTela.read().sm80,"off");
+  assert.equal(w.stargateTela.read().sm90,"build");
+  change("tela-warm","90");
+  assert.equal(w.stargateTela.read().residency,"keep");
+  assert.equal($("tela-residency").disabled,true);
+  $("computeCache").checked=false;
+  $("computeApply").click();
+  assert.match($("computeEligibility").textContent,/caching/);
+  change("tela-warm","off");
+  assert.equal($("tela-residency").disabled,false);
+  change("tela-model","nvfp4");
+  $("computeApply").click();
+  assert.match($("computeEligibility").textContent,/NVFP4/);
+  change("tela-model","workbench");
+  $("computeCache").checked=true;
+  $("computeApply").click();
+  assert.match(w.compute.engine(),/tela.*H100/);
+  const hyper=w.compute.submit(data);await tick();
+  const confirmed=calls.at(-1).body.cloud;
+  assert.equal(confirmed.tela.sm90,"build");
+  assert.equal(confirmed.tela.warm,"off");
+  assert.equal(confirmed.gpu,"H100");
+  assert.match($("reviewGPU").textContent,/ubuntu@vm.example:22/);
+  $("reviewCancel").click();await assert.rejects(hyper,/cancelled/);
+  $("computeButton").click();await tick();
+  assert.equal($("tela-sm90").value,"build");
+  $("nativeTela").click();
+  assert.equal($("computeApply").disabled,false);
   change("computeProvider","deepinfra_ssh");
   assert.equal($("computeProfile").parentElement.hidden,true);
   assert.equal($("computeApply").disabled,true);
@@ -485,6 +552,36 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.match($("reviewPrice").textContent,/18.00 USD/);
   assert.doesNotMatch($("computeReview").textContent,/release request/);
   $("reviewCancel").click();await assert.rejects(ssh,/cancelled/);
+  $("computeButton").click();await tick();
+  assert.equal($("nativeTela").disabled,true);
+  assert.match($("computeEligibility").textContent,/H200.*CUDA/);
+  change("computeGPU","0");
+  assert.equal($("nativeTela").disabled,false);
+  $("nativeTela").click();
+  $("computeApply").click();
+  assert.match(w.compute.engine(),/tela.*4090/);
+  $("computeButton").click();await tick();
+  change("computeProvider","modal");
+  $("nativeTela").click();
+  assert.equal($("computeGPU").value,"L4");
+  change("computeGPU","L40S");
+  change("tela-model","singularity_v3");
+  change("tela-refs","dna");
+  $("computeApply").click();
+  assert.match(w.compute.engine(),/tela.*L40S/);
+  assert.ok(w.compute.usesWorkbench());
+  const telaJob=w.compute.submit(data);await tick();
+  const choice=calls.at(-1).body.cloud;
+  assert.equal(choice.profile,"workbench");
+  assert.equal(choice.tela.model,"singularity_v3");
+  assert.equal(choice.tela.refs,"dna");
+  assert.equal(choice.fallback,undefined);
+  $("reviewCancel").click();await assert.rejects(telaJob,/cancelled/);
+  $("computeButton").click();await tick();
+  assert.equal($("computeGPU").value,"L40S");
+  assert.equal($("tela-model").value,"singularity_v3");
+  change("computeProvider","local");$("computeApply").click();
+  assert.equal(w.compute.usesWorkbench(),false);
   dom.window.close();
   console.log("Cloud review UI passed");
 })().catch(err=>{console.error(err);process.exitCode=1});

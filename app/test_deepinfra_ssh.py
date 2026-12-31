@@ -254,6 +254,52 @@ class SSHTransport(unittest.TestCase):
         finally:os.chdir(before)
 
 
+class MinimalUbuntu(unittest.TestCase):
+    def test_h100_probe_without_ensurepip(self):
+        row=f"0, NVIDIA H100 80GB HBM3, {UUID}, 81559, 81000, 580.82.07"
+        with patch.object(ssh_runner.sys,"platform","linux"),patch.object(ssh_runner.platform,"machine",return_value="x86_64"), \
+             patch.dict(sys.modules,{"ensurepip":None}),patch.object(ssh_runner.sp,"check_output",return_value=row):
+            inventory=ssh_runner.inventory()
+        target=profile.endpoint({"address":"192.0.2.1","fingerprint":FP},"hyperstack")
+        info=profile.normalize(dict(inventory,target=target),"hyperstack")
+        self.assertEqual(info["cards"][0]["gpu"],"H100")
+        self.assertIs(info["venv"],False)
+        self.assertEqual(info["target"]["address"],"ubuntu@192.0.2.1")
+        self.assertNotEqual(info["id"],profile.normalize(info)["id"])
+
+    def test_isolated_fallback(self):
+        for tool in (None,"/usr/local/bin/uv"):
+            with tempfile.TemporaryDirectory() as tmp,patch.object(ssh_runner,"has_venv",return_value=False), \
+                 patch.object(ssh_runner.shutil,"which",return_value=tool):
+                work=Path(tmp)
+                calls=[]
+                ssh_runner.create_environment(lambda argv,phase:calls.append((argv,phase)),work,work/"env")
+                self.assertEqual([phase for _,phase in calls],["uv_venv"] if tool else ["uv_download","uv_venv"])
+                args=calls[-1][0]
+                self.assertEqual(args[0],tool or str(work/"sg-uv"))
+                self.assertIn("--seed",args)
+                self.assertEqual(args[-1],str(work/"env"))
+                if not tool:compile(calls[0][0][-1],"uv_download","exec")
+
+    def test_wheel_checksum_before_unpack(self):
+        with tempfile.TemporaryDirectory() as tmp,patch("urllib.request.urlopen",return_value=io.BytesIO(b"incorrect")):
+            with self.assertRaisesRegex(ValueError,"checksum"):
+                exec(ssh_runner.UV_DOWNLOAD,{})
+
+    def test_fallback_does_not_swallow_cancellation(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(ssh_runner,"has_venv",return_value=True):
+            def cancel(*args):raise ssh_runner.Stop("disconnect")
+            with self.assertRaisesRegex(ssh_runner.Stop,"disconnect"):
+                ssh_runner.create_environment(cancel,Path(tmp),Path(tmp)/"env")
+
+    def test_native_tela_needs_no_environment(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(ssh_runner.threading.Thread,"start"), \
+             patch.object(ssh_runner,"create_environment") as create,patch.object(ssh_runner,"launch") as run:
+            ssh_runner.render({},dict(weights={},tela={"model":"workbench"}),Path(tmp),Path(tmp),dict(driver=580,uuid=UUID))
+            create.assert_not_called()
+            self.assertEqual(run.call_args.args[0],[sys.executable,"-Iu","worker.py"])
+
+
 class Runner(unittest.TestCase):
     """Run the real remote lifecycle with a local Python executable and a fake GPU inventory."""
     def setUp(self):

@@ -69,7 +69,17 @@ int h3_lora_parse_key(const char *name, h3_lora_key *key) {
             blocks_at = index;
             break;
         }
-    if (blocks_at < 0) return 0;
+    int final = 0;
+    if (blocks_at < 0) {
+        static const char *const target[] = {"final","layer","adaln","proj","linear"};
+        for (int i = 0; i + 5 < count; ++i) {
+            if (!tokens_match(tokens, count, i, target, 5)) continue;
+            blocks_at = i;
+            final = 1;
+            break;
+        }
+        if (!final) return 0;
+    }
 
     h3_lora_key result;
     memset(&result, 0, sizeof(result));
@@ -82,9 +92,9 @@ int h3_lora_parse_key(const char *name, h3_lora_key *key) {
             result.style == H3_LORA_STYLE_NATIVE)
             result.style = H3_LORA_STYLE_DIFFUSERS;
     }
-    result.block = atoi(tokens[blocks_at + 1]);
-    if (result.block < 0 || result.block >= (result.refiner ?
-            H3_LORA_REFINER_BLOCKS : H3_LORA_DIT_BLOCKS)) return 0;
+    result.block = final ? H3_LORA_FINAL : atoi(tokens[blocks_at + 1]);
+    if (!final && (result.block < 0 || result.block >= (result.refiner ?
+            H3_LORA_REFINER_BLOCKS : H3_LORA_DIT_BLOCKS))) return 0;
 
     static const char *const qkv[] = {"attn", "qkv", "proj"};
     static const char *const to_q[] = {"attn", "to", "q"};
@@ -135,6 +145,9 @@ int h3_lora_parse_key(const char *name, h3_lora_key *key) {
     if (suffix_at < count && !strcmp(tokens[count - 1], "alpha") &&
         suffix_at == count - 1) {
         result.role = H3_LORA_ROLE_ALPHA;
+    } else if (result.projection == H3_LORA_ADALN && count == suffix_at + 2 &&
+               !strcmp(tokens[suffix_at], "diff") && !strcmp(tokens[suffix_at+1], "b")) {
+        result.role = H3_LORA_ROLE_DIFF_B;
     } else {
         for (int index = suffix_at; index + 1 < count; index++) {
             /* NVIDIA's sharp_curve_branches file names the AdaLN curve
@@ -190,7 +203,7 @@ uint32_t h3_lora_engine_row(int projection, int group, uint32_t row) {
 /* --- adapter index ----------------------------------------------------- */
 
 typedef struct {
-    int a, b, alpha;   /* tensor indices, -1 when absent */
+    int a, b, alpha, diff_b;   /* tensor indices, -1 when absent */
 } module_slot;
 
 typedef struct {
@@ -200,7 +213,7 @@ typedef struct {
     float metadata_alpha;   /* <= 0 when the file records none */
     module_slot main[H3_LORA_DIT_BLOCKS][H3_LORA_PROJECTIONS][PARTS];
     module_slot refiner[H3_LORA_REFINER_BLOCKS][H3_LORA_PROJECTIONS][PARTS];
-    module_slot adaln[H3_LORA_DIT_BLOCKS];   /* curve-branch factors */
+    module_slot adaln[H3_LORA_CURVES];   /* curve-branch factors */
     int unsupported;
     int style_counts[4];
 } adapter_index;
@@ -244,6 +257,7 @@ static int index_adapter(const char *path, adapter_index *adapter,
         module_slot *slot = slot_for(adapter, &key);
         if (key.role == H3_LORA_ROLE_A) slot->a = (int)index;
         else if (key.role == H3_LORA_ROLE_B) slot->b = (int)index;
+        else if (key.role == H3_LORA_ROLE_DIFF_B) slot->diff_b = (int)index;
         else slot->alpha = (int)index;
     }
     return 1;
@@ -471,7 +485,8 @@ struct h3_lora_set {
     h3_gpu_tensor *delta;
     size_t delta_elements;
     /* AdaLN curve-branch deltas, [ADALN_ROWS, adaln_rank] F32 per block. */
-    float *adaln[H3_LORA_DIT_BLOCKS];
+    float *adaln[H3_LORA_CURVES];
+    float *adaln_bias[H3_LORA_CURVES];
     uint32_t adaln_rank;
 };
 #define ADALN_ROWS 96768u   /* 3 modalities x 6 slots x 5376 (h3_dit_schedule.h) */
@@ -646,21 +661,28 @@ void h3_lora_set_free(h3_lora_set *set) {
         for (int projection = 0; projection < H3_LORA_PROJECTIONS; projection++)
             free_target(&set->refiner[block][projection]);
     h3_gpu_tensor_free(set->delta);
-    for (int block = 0; block < H3_LORA_DIT_BLOCKS; block++) free(set->adaln[block]);
+    for (int block = 0; block < H3_LORA_CURVES; block++) {
+        free(set->adaln[block]);
+        free(set->adaln_bias[block]);
+    }
     free(set);
 }
 
 const float *h3_lora_set_adaln_delta(const h3_lora_set *set, unsigned block,
                                      uint32_t *rank) {
     if (rank) *rank = set ? set->adaln_rank : 0;
-    if (!set || block >= H3_LORA_DIT_BLOCKS) return NULL;
+    if (!set || block >= H3_LORA_CURVES) return NULL;
     return set->adaln[block];
+}
+
+const float *h3_lora_set_adaln_bias(const h3_lora_set *set, unsigned block) {
+    return set && block < H3_LORA_CURVES ? set->adaln_bias[block] : NULL;
 }
 
 int h3_lora_set_has_adaln(const h3_lora_set *set) {
     if (!set) return 0;
-    for (int block = 0; block < H3_LORA_DIT_BLOCKS; block++)
-        if (set->adaln[block]) return 1;
+    for (int block = 0; block < H3_LORA_CURVES; block++)
+        if (set->adaln[block] || set->adaln_bias[block]) return 1;
     return 0;
 }
 
@@ -669,21 +691,44 @@ int h3_lora_set_has_adaln(const h3_lora_set *set) {
 static int load_adaln(h3_lora_set *set, adapter_index *adapters,
                       const h3_lora *loras, size_t count, int block,
                       char *error, size_t error_size) {
+    const uint32_t outputs = block == H3_LORA_FINAL ? 2u * HIDDEN : ADALN_ROWS;
     const char *off = h3_option("H3_LORA_NO_ADALN");
     if (off && *off && strcmp(off, "0")) return 1;
     for (size_t index = 0; index < count; index++) {
         adapter_index *adapter = &adapters[index];
         module_slot slot = adapter->adaln[block];
-        if (slot.a < 0 || slot.b < 0) continue;
+        if (slot.diff_b >= 0) {
+            const h3_st_tensor *bias = &adapter->header.tensors[slot.diff_b];
+            if (bias->ndim != 1 || bias->shape[0] != outputs) {
+                fail(error, error_size, "invalid AdaLN bias shape for %s", bias->name);
+                return 0;
+            }
+            if (!set->adaln_bias[block])
+                set->adaln_bias[block] = calloc(outputs, sizeof(float));
+            if (!set->adaln_bias[block]) {
+                fail(error, error_size, "out of memory for AdaLN bias");
+                return 0;
+            }
+            float *diff = read_f32(adapter, slot.diff_b, error, error_size);
+            if (!diff) return 0;
+            for (uint32_t i = 0; i < outputs; ++i)
+                set->adaln_bias[block][i] += loras[index].strength * diff[i];
+            free(diff);
+        }
+        if (slot.a < 0 && slot.b < 0) continue;
+        if (slot.a < 0 || slot.b < 0) {
+            fail(error, error_size, "missing AdaLN factor at projection %d", block);
+            return 0;
+        }
         const h3_st_tensor *a = &adapter->header.tensors[slot.a];
         const h3_st_tensor *b = &adapter->header.tensors[slot.b];
-        if (a->ndim != 2 || b->ndim != 2 || b->shape[0] != ADALN_ROWS ||
+        if (a->ndim != 2 || b->ndim != 2 || b->shape[0] != outputs ||
             b->shape[1] != a->shape[0] || a->shape[0] == 0 ||
             a->shape[0] > 4096 || a->shape[1] == 0 ||
             a->shape[1] > ADALN_MAX_RANK) {
             fail(error, error_size, "%s: %s / %s are not AdaLN curve-branch "
                  "factors ([%u, rank] / [rank, curve dim <= %u] expected)",
-                 loras[index].path, b->name, a->name, ADALN_ROWS,
+                 loras[index].path, b->name, a->name, outputs,
                  ADALN_MAX_RANK);
             return 0;
         }
@@ -706,7 +751,7 @@ static int load_adaln(h3_lora_set *set, adapter_index *adapters,
         float *fa = read_f32(adapter, slot.a, error, error_size);
         float *fb = fa ? read_f32(adapter, slot.b, error, error_size) : NULL;
         if (!set->adaln[block])
-            set->adaln[block] = calloc((size_t)ADALN_ROWS * k, sizeof(float));
+            set->adaln[block] = calloc((size_t)outputs * k, sizeof(float));
         if (!fa || !fb || !set->adaln[block]) {
             free(fa); free(fb);
             if (!error || !*error)
@@ -714,7 +759,7 @@ static int load_adaln(h3_lora_set *set, adapter_index *adapters,
             return 0;
         }
         float *delta = set->adaln[block];
-        for (uint32_t row = 0; row < ADALN_ROWS; row++) {
+        for (uint32_t row = 0; row < outputs; row++) {
             const float *brow = fb + (size_t)row * r;
             float *drow = delta + (size_t)row * k;
             for (uint32_t j = 0; j < r; j++) {
@@ -799,12 +844,12 @@ h3_lora_set *h3_lora_set_load(h3_gpu *gpu, const h3_lora *loras,
                 }
             }
     }
-    for (int block = 0; block < H3_LORA_DIT_BLOCKS && ok; block++)
+    for (int block = 0; block < H3_LORA_CURVES && ok; block++)
         ok = load_adaln(set, adapters, loras, count, block, error, error_size);
     if (ok && h3_lora_set_has_adaln(set)) {
         int blocks = 0;
-        for (int block = 0; block < H3_LORA_DIT_BLOCKS; block++) blocks += set->adaln[block] != NULL;
-        fprintf(stderr, "h3: LoRA AdaLN curve branches on %d blocks (%u-dim curve)\n",
+        for (int block = 0; block < H3_LORA_CURVES; block++) blocks += set->adaln[block] != NULL;
+        fprintf(stderr, "h3: LoRA AdaLN curve branches on %d projections (%u-dim curve)\n",
                 blocks, set->adaln_rank);
     }
     for (size_t index = 0; index < count; index++) free_adapter(&adapters[index]);

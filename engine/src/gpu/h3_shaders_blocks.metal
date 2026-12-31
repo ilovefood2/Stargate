@@ -2200,3 +2200,87 @@ kernel void h3_dequantize(device const uchar *raw [[buffer(0)]],
         break;
     }
 }
+
+#ifdef SG_USE_SPARK
+// H3 video-only block routing. Prefix rows remain globally visible.
+// 128 components per head, four per SIMD lane. No quadratic score tensor.
+struct sg_route { uint rows, heads, prefix, blocks, keep, skip0, skip1; };
+inline float4 sg_unpack(ushort4 x) {
+    return as_type<float4>(uint4(x) << 16u);
+}
+kernel void sg_pool(device const ushort4 *q [[buffer(0)]], device const ushort4 *k [[buffer(1)]],
+                    device float4 *means [[buffer(2)]], constant sg_route &a [[buffer(3)]],
+                    uint gid [[thread_position_in_grid]]) {
+    uint head=gid/32%a.heads, block=gid/(32*a.heads);
+    uint first=a.prefix+block*128, last=min(first+128,a.rows);
+    float4 x=0, y=0;
+    for(uint r=first;r<last;r++){
+        uint offset=(r*a.heads+head)*32+(gid%32);
+        x+=sg_unpack(q[offset]); y+=sg_unpack(k[offset]);
+    }
+    means[gid]=x/float(last-first);
+    means[gid+a.blocks*a.heads*32]=y/float(last-first);
+}
+
+kernel void sg_select(device const float4 *means [[buffer(0)]], device uint *order [[buffer(1)]],
+                      constant sg_route &a [[buffer(2)]], uint tile [[threadgroup_position_in_grid]],
+                      uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup float score[512];
+    threadgroup uint id[512];
+    uint head=tile%a.heads;
+    for(uint i=lane;i<512;i+=256) {
+        float dotprod=-INFINITY;
+        if(i<a.blocks) {
+            dotprod=0;
+            for(uint j=0;j<32;j++)
+                dotprod+=dot(means[tile*32+j],means[((a.blocks+i)*a.heads+head)*32+j]);
+            if(!isfinite(dotprod)) dotprod=-1.e30f;
+            if(i==tile/a.heads)dotprod=INFINITY;
+        }
+        score[i]=dotprod; id[i]=i;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint span=2;span<=512;span*=2) {
+        for(uint stride=span/2;stride;stride>>=1) {
+            uint lo=(lane/stride)*2*stride+lane%stride, hi=lo+stride;
+            if(((lo&span)==0) ? score[lo]<score[hi] : score[lo]>score[hi]) {
+                float x=score[hi]; score[hi]=score[lo]; score[lo]=x;
+                uint v=id[hi]; id[hi]=id[lo]; id[lo]=v;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+    for(uint i=lane;i<a.keep;i+=256) order[tile*a.keep+i]=id[i];
+}
+
+kernel void sg_attend(device const ushort4 *q [[buffer(0)]],device const ushort4 *k [[buffer(1)]],
+                      device const ushort4 *v [[buffer(2)]],device ushort4 *out [[buffer(3)]],
+                      device const uint *order [[buffer(4)]],constant sg_route &a [[buffer(5)]],
+                      uint gid [[thread_position_in_grid]]) {
+    uint lane=gid%32, row=gid/32/a.heads, head=gid/32%a.heads;
+    if(row>=a.skip0 && row<a.skip1){out[gid]=ushort4(0);return;}
+    float4 query=sg_unpack(q[gid]), acc=0;
+    float peak=-INFINITY, z=0;
+    uint chunks=row<a.prefix?0u:a.keep;
+    for(uint part=0;part<=chunks;part++) {
+        uint begin=0, end=chunks?a.prefix:a.rows;
+        if(part) {
+            uint tile=(row-a.prefix)/128*a.heads+head;
+            begin=a.prefix+128*order[tile*a.keep+part-1];
+            end=min(begin+128,a.rows);
+        }
+        for(uint r=begin;r<end;r++) {
+            uint slot=(r*a.heads+head)*32+lane;
+            float x=simd_sum(dot(query,sg_unpack(k[slot])))*0.08838834765f;
+            float top=max(peak,x), old=exp(peak-top), weight=exp(x-top);
+            acc=acc*old+weight*sg_unpack(v[slot]);
+            z=z*old+weight;
+            peak=top;
+        }
+    }
+    float4 value=acc/z;
+    out[gid]=ushort4(h3_f32_to_bf16(value.x),h3_f32_to_bf16(value.y),
+                     h3_f32_to_bf16(value.z),h3_f32_to_bf16(value.w));
+}
+
+#endif

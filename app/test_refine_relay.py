@@ -74,6 +74,24 @@ class Relay(unittest.TestCase):
         self.assertEqual(server.active(),others)
         self.assertEqual((self.root/parent/"video.mp4").read_bytes(),b"original")
 
+    def test_automatic_face_repair_only_once(self):
+        with patch.object(server.j,"resolve",return_value=dict(mode="ref2v",backend="metal",seconds=3)), \
+             patch.object(server.assets,"receive",return_value=dict(path="guide.mp4")) as upload:
+            body=dict(model="ref2va",auto_face=True,params=dict(mode="ref2v",refs=dict(images=["id.png"]),seed=42))
+            parent=server.submit(body)["job_id"]
+            self.assertNotIn("face_plan",server.job_status(parent))
+            self.work()
+            child=server.job_status(parent)["face_job"]
+            server.queue_face(parent)
+            upload.assert_called_once()
+            self.assertEqual(server.active(),[child])
+            record=json.loads((self.root/child/"job.json").read_text())
+            self.assertEqual(record["ref_images"],["id.png"])
+            self.assertEqual(record["face_target"],"largest")
+            self.assertTrue(record["face_crop"])
+            self.assertFalse("auto_face" in record)
+            self.assertEqual((self.root/parent/"video.mp4").read_bytes(),b"original")
+
     def test_opt_in_required(self):
         k=self.submit(None)
         self.work()

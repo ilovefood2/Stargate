@@ -288,6 +288,8 @@ struct h3_dit {
     uint32_t video_rows;
     uint32_t video_total_rows;
     uint32_t audio_total_rows;
+    h3_gpu_tensor *sg_kv[H3_DIT_BLOCKS], *sg_scratch;
+    uint32_t sg_ref_start, sg_ref_rows, sg_keep;
     uint32_t audio_target_start;
     uint32_t video_target_start;
     uint32_t sequence;

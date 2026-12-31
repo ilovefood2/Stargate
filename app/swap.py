@@ -60,7 +60,8 @@ def plan(p, media, *, preview_only=False):
     src = media(p["source_video"])
     refs = p.get("ref_images")
     if not preview_only:
-        require(isinstance(refs,list) and 1 <= len(refs) <= 4, "换人需要 1–4 张参考图")
+        require(isinstance(refs,list) and 1 <= len(refs) <= (9 if native else 4),
+                "换人需要 1–9 张参考图" if native else "换人需要 1–4 张参考图")
     se = int(p.get("short_edge", 480))
     require(se in (480, 576, 736), "请选择换人清晰度")
     vid, duration, has_audio = probe(src)

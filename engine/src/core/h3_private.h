@@ -45,12 +45,14 @@ typedef struct {
 /* What a continuation pins, worked out from the earlier clip's latent file
  * header and the params: one condition step per pinned latent step, at its
  * own pixel frame, and an audio window that ends where those frames end. */
+enum { H3_MAX_PINNED_STEPS = 27 }; /* 90 frames */
 typedef struct {
     int active;
     int steps;              /* pinned latent steps */
-    int keyframes[17];      /* their pixel frames in this clip */
+    int keyframes[H3_MAX_PINNED_STEPS];      /* their pixel frames in this clip */
     int audio_t;            /* pinned audio steps (0: none) */
     double audio_start;     /* first one's place, in audio steps */
+    int suffix;
     int file_t, file_h, file_w, file_audio_t, file_frames;
 } h3_continuation;
 
@@ -94,7 +96,7 @@ int h3_latent_file_write(const char *path, const float *video,
                                 int latent_t, int latent_h, int latent_w,
                                 const float *audio, int audio_t, int frames,
                                 char *error, size_t error_size);
-int h3_continuation_plan(const h3_params *params, int latent_h,
+int h3_continuation_plan(const h3_params *params, int suffix, int latent_h,
                                 int latent_w, h3_temporal_shape temporal,
                                 h3_continuation *plan,
                                 char *error, size_t error_size);
@@ -166,6 +168,7 @@ int h3_text_projection_choose(const h3_params *params,
                               char *error, size_t error_size);
 
 int h3_dir_has_gguf(const char *root, const char *component);
+const char *h3_guide_error(const h3_params *params);
 int h3_valid_params(h3_ctx *ctx, const h3_params *params);
 void h3_debug_hash_frames(h3_debug_video_hash *state,
                                  const uint8_t *rgb, size_t frames,

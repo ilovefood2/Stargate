@@ -1,12 +1,12 @@
-#sgBoardOpen,#sgHistoryOpen { color:#bdb6ff }
+#sgBoardOpen,#sgHistoryOpen { color:var(--accent-text) }
 #sgHistoryOpen { margin-left:auto; padding:2px 4px }
 #sgBoard {
  margin:auto; width:min(1060px,95vw); height:min(800px,91vh); padding:0;
  color:var(--text); border:1px solid var(--border-light); border-radius:16px;
- background:var(--panel); box-shadow:0 24px 80px #0009;
+ background:var(--panel); box-shadow:0 24px 80px var(--shadow);
 }
 #sgBoard[open] { display:grid; grid-template-rows:auto auto minmax(0,1fr) auto }
-#sgBoard::backdrop { background:#030610b8; backdrop-filter:blur(7px) }
+#sgBoard::backdrop { background:var(--backdrop); backdrop-filter:blur(7px) }
 #sgBoard :is(header,footer,nav,label),#sbTools,#sbActions,.sbLine {
  display:flex; align-items:center; flex-wrap:wrap; gap:9px; min-width:0
 }
@@ -20,9 +20,10 @@
  color:var(--text); padding:7px 10px; border:1px solid var(--border-light); border-radius:8px
 }
 #sgBoard button { cursor:pointer; background:var(--panel-2); white-space:nowrap }
-#sgBoard button:hover:not(:disabled) { border-color:var(--accent-2); background:#2a2e48 }
-#sgBoard button[aria-pressed=true] { color:#d7d1ff; background:#302d60; border-color:#56509a }
-#sgBoard button.sbPrimary { background:var(--accent); font-weight:600 }
+#sgBoard button:hover:not(:disabled) { border-color:var(--accent-2); background:var(--hover) }
+#sgBoard button[aria-pressed=true] { color:var(--selected-text); background:var(--selected); border-color:var(--accent-2) }
+#sgBoard button.sbPrimary { color:white; background:var(--accent); font-weight:600 }
+#sgBoard button.sbPrimary:hover:not(:disabled) { background:var(--accent-hover); color:white }
 #sgBoard button:disabled, #sbTools[inert] { opacity:.5; cursor:default }
 #sgBoard :is(select,input,textarea,button):focus-visible { outline:2px solid var(--accent-2); outline-offset:1px }
 #sgBoard input[type=checkbox] { accent-color:var(--accent-2); cursor:pointer; width:15px; height:15px; flex:none }
@@ -30,7 +31,7 @@
 #sbTools { padding:13px 18px; max-height:24vh; overflow:auto }
 #sbTools details { flex:1; min-width:120px; margin-left:auto }
 #sbTools details[open] { flex-basis:100% }
-#sbTools summary { color:#bdb6ff; cursor:pointer }
+#sbTools summary { color:var(--accent-text); cursor:pointer }
 #sbTools pre { font-size:11px; line-height:1.5; margin:6px 0; white-space:pre-wrap }
 #sbTools :is(p,strong),#sbList :is(p,small),#sbNote {
  color:var(--muted); font-size:12px; line-height:1.6; overflow-wrap:anywhere
@@ -47,11 +48,11 @@
  display:flex; align-items:center; gap:14px; margin-top:10px; background:var(--panel); padding:13px;
  border:1px solid var(--border); border-radius:11px
 }
-#sbList article:has(input:checked) { border-color:#4b4779 }
+#sbList article:has(input:checked) { border-color:var(--accent-2) }
 #sbList article:has(input:not(:checked)[type=checkbox]) { opacity:.68 }
 #sbList section { flex:1; min-width:0; overflow-wrap:anywhere }
 #sbList b { font-weight:600 }
-#sbList p { white-space:pre-wrap; max-height:100px; overflow:auto; margin-top:6px; color:#bdc3d5 }
+#sbList p { white-space:pre-wrap; max-height:100px; overflow:auto; margin-top:6px; color:var(--hint) }
 #sbList small { display:block; font-size:11px; margin-top:4px }
 #sbList video { width:min(21vw,225px); aspect-ratio:16/9; border-radius:8px; background:#090c14 }
 #sbList aside { display:grid; gap:6px; min-width:112px }
@@ -61,7 +62,7 @@
 #sbList aside label { justify-content:space-between }
 #sbList aside .sbLine { justify-content:flex-end }
 #sbList aside .sbLine button { width:32px; padding:5px }
-#sbList .sbStage { margin-left:auto; color:#b5acf8; font-size:11px }
+#sbList .sbStage { margin-left:auto; color:var(--accent-text); font-size:11px }
 @media (max-width:760px) {
  #sbList article { flex-wrap:wrap }
  #sbList section { min-width:180px }

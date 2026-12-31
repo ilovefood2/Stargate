@@ -1,4 +1,11 @@
 {
+  "minimax_h3_ref2v_turbo_fusion_8step_v1.0_pruned_comfyui.safetensors": {
+    "repo": "lightx2v/Minimax-H3-Turbo-Fusion",
+    "revision": "660ce29d8082a504bc14bf6b7299e60441c05633",
+    "file": "pruned/minimax_h3_ref2v_turbo_fusion_8step_v1.0_pruned_comfyui.safetensors",
+    "size": 5220193444,
+    "sha256": "8208de8caabf9f26d3b29f5897afc747a8c817ddf2c1ac43dab865d3c8ca5fb7"
+  },
   "minimax_h3_fl2va_Q4_K.gguf": {
     "repo": "unsloth/MiniMax-H3-GGUF",
     "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",

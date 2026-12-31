@@ -1,4 +1,4 @@
-"""One pinned SSH connection per job, using only Stargate's DeepInfra key."""
+"""One pinned SSH connection per job, using a fixed local key per SSH provider."""
 import asyncio
 import contextlib
 import hashlib
@@ -16,11 +16,19 @@ import ssh_node
 BLOCK=1<<20
 LIMIT=16<<30
 ERRORS={
+    "magi_setup":"MAGI-2 云端环境安装失败，请检查 Python、CUDA 12.8 和临时盘。",
+    "magi_disk":"MAGI-2 需挂载 /ephemeral，且当前用户能写入专用目录 /ephemeral/data。",
+    "magi_fetch":"MAGI-2 权重下载或校验失败。请检查节点网络和临时盘空间，开启缓存可断点续传。",
+    "sm90":"H100 / H200 源码编译需要 SM90、CUDA Toolkit 12.8+、G++ 13/14、CMake ≥3.28、Ninja 或 Make 和 10 GiB 空间。未上传素材。",
+    "sm80":"A100 需要 CUDA 12.8+、G++ 13/14、CMake ≥3.28 和 10 GiB 编译空间。未上传素材。",
     "python":"远端需要支持安全解压的 Python 3.10+，建议 Python 3.12",
-    "venv":"远端 Python 无法创建独立环境，请检查 python3-venv",
+    "venv":"远端无法创建 Python 环境，请检查用户目录权限和剩余空间",
+    "uv_download":"远端下载或校验 uv 失败，请检查 files.pythonhosted.org 连通性，或在虚拟机安装 python3-venv",
+    "uv_venv":"远端 uv 建立独立环境失败，请检查 PyPI 连接、目录权限和磁盘空间，或安装 python3-venv",
+    "isolated_pip":"远端独立环境的 pip 未就绪，已停止安装以保护系统 Python",
     "linux":"需要 x86-64 Linux GPU 节点",
     "driver":"请检查节点的 NVIDIA 驱动及 nvidia-smi",
-    "gpu":"节点没有可用的 H200、B200、B300、H100 或 A100",
+    "gpu":"节点没有可用的兼容 NVIDIA GPU",
     "changed":"远端 GPU 编号、型号或设备标识已变化，请重新验证",
     "busy":"同一远端账号已有 Stargate 任务，请稍后重试",
     "disk":"远端磁盘空间不足，请检查模型缓存和工作目录",
@@ -43,6 +51,9 @@ def command(operation):
     # All source is part of the signed app. Endpoint, prompt and job data
     # are never interpolated into the remote shell command.
     code=Path(__file__).with_name("ssh_runner.py").read_text()
+    if operation=="render":
+        tool=Path(__file__).with_name("tela_sm80.py").read_text()
+        code=tool.split("def patch_source(")[0].replace("def preflight(","def native_preflight(")+"\n"+code
     return "python3 -IBu -c "+shlex.quote(code)+" "+operation
 
 
@@ -62,7 +73,10 @@ def digest(path):
 
 
 class Connection:
-    def __init__(self):
+    def __init__(self,provider="deepinfra_ssh"):
+        if provider not in ssh_node.PROVIDERS:raise Error("未知 SSH 平台")
+        self.provider=provider
+        self.label=ssh_node.LABELS[provider]
         self.transport=None
         self.channel=None
         self.cancel=threading.Event()
@@ -95,10 +109,10 @@ class Connection:
                     yield fingerprint
                     return
                 if fingerprint!=endpoint["fingerprint"]:
-                    raise Error("SSH 主机指纹不匹配。已停止连接，请向 DeepInfra 核对服务器身份")
+                    raise Error("SSH 主机指纹不匹配。已停止连接，请通过可信渠道核对服务器身份")
                 if self.cancel.is_set():raise Error("SSH 已取消")
-                if not ssh_node.key_ready():raise Error("DeepInfra 密钥不可用或权限过宽")
-                key=paramiko.Ed25519Key.from_private_key_file(str(ssh_node.IDENTITY))
+                if not ssh_node.key_ready(self.provider):raise Error(self.label+" 密钥不可用或权限过宽")
+                key=paramiko.Ed25519Key.from_private_key_file(str(ssh_node.identity(self.provider)))
                 conn.auth_publickey(user,key)
                 if not conn.is_authenticated():raise Error("节点未接受公钥，请检查 SSH 用户名")
                 conn.set_keepalive(15)
@@ -119,7 +133,7 @@ class Connection:
                 line=message(stream.readline(32768))
                 if not line.startswith(b"SG_INFO "):raise Error("无法读取节点信息")
                 info=json.loads(line[8:])
-                return ssh_node.normalize(dict(info,target=endpoint))
+                return ssh_node.normalize(dict(info,target=endpoint),self.provider)
 
     def transfer(self,cfg,stage,event,report):
         link=cfg["link"]
@@ -129,9 +143,12 @@ class Connection:
         if not 0<size<=LIMIT:raise Error("SSH 传输包须在 16 GiB 以内")
         req=dict(size=size,digest=digest(src),cache=cfg["cache"],seconds=cfg["minutes"]*60,
                  index=cfg["index"],uuid=link["uuid"],gpu=cfg["gpu"])
+        if cfg.get("tela"):
+            req["tela"]=True
+            if cfg["tela"].get("warm")=="90":req["warm"]=True
         if self.cancel.is_set():raise Error("已取消")
         with self.connect(link["target"]):
-            stage(f"DeepInfra SSH · 检查 {cfg['gpu']} #{cfg['index']}")
+            stage(f"{self.label} · 检查 {cfg['gpu']} #{cfg['index']}")
             self.channel.exec_command(command("render"))
             self.channel.sendall(json.dumps(req).encode()+b"\n")
             with self.channel.makefile("rb") as stream:
@@ -146,13 +163,13 @@ class Connection:
                 self.channel.sendall(buf)
                 pct=int(100*f.tell()/size)
                 if pct//10!=step:
-                    stage(f"DeepInfra SSH · 上传 {pct}%")
+                    stage(f"{self.label} · 上传 {pct}%")
                     step=pct//10
         while True:
             line=message(stream.readline(65552))
             if line==b"SG_PING":
                 self.channel.sendall(b"+")
-            elif line.startswith((b"SG_STAGE ",b"SG_PREVIEW ")):event(line,"DeepInfra SSH")
+            elif line.startswith((b"SG_STAGE ",b"SG_PREVIEW ")):event(line,self.label)
             else:break
         match=re.fullmatch(rb"SG_RESULT ([0-9]{1,11}) ([0-9a-f]{64})",line)
         if not match or not 0<int(match[1])<=LIMIT:raise Error("SSH 返回的文件清单无效")
@@ -169,7 +186,7 @@ class Connection:
                 left-=len(buf)
                 pct=int(100*(size-left)/size)
                 if pct//10!=step:
-                    stage(f"DeepInfra SSH · 下载 {pct}%")
+                    stage(f"{self.label} · 下载 {pct}%")
                     step=pct//10
         if sha.hexdigest()!=match[2].decode("ascii"):raise Error("SSH 返回文件校验失败")
         if message(stream.readline(256))!=b"SG_DONE":raise Error("未收到远端清理确认")
@@ -177,7 +194,7 @@ class Connection:
 
 
 async def render(cfg,stage,event,report,failure):
-    client=Connection()
+    client=Connection(cfg["provider"])
     report.update(remote_cleanup="unknown",gpu_index=cfg["index"],rental_managed=False)
     work=asyncio.create_task(asyncio.to_thread(client.transfer,cfg,stage,event,report))
     try:
@@ -195,7 +212,8 @@ async def render(cfg,stage,event,report,failure):
 
 if __name__=="__main__":
     try:
-        if sys.argv[1:]!=["probe"]:raise Error("SSH 操作无效")
-        print(json.dumps(Connection().probe(ssh_node.endpoint(json.load(sys.stdin)))))
+        if len(sys.argv) not in (2,3) or sys.argv[1]!="probe":raise Error("SSH 操作无效")
+        client=Connection(sys.argv[2] if len(sys.argv)==3 else "deepinfra_ssh")
+        print(json.dumps(client.probe(ssh_node.endpoint(json.load(sys.stdin)))))
     except Error as exc:print(json.dumps(dict(error=str(exc))))
     except Exception:print(json.dumps(dict(error="验证失败，请检查云端客户端和 SSH 节点配置")))

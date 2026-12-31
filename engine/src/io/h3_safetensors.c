@@ -529,6 +529,29 @@ int h3_st_read_header(const char *path, h3_st_header *header,
         h3_json_fail(&cursor, "trailing data in safetensors header");
         goto fail;
     }
+    /* ComfyUI video checkpoints, including Singularity V3, may wrap the
+     * entire H3 DiT in model.diffusion_model.  Normalize names only in
+     * memory, never change the file/offsets or strip a mixed state dict. */
+    const char model_prefix[] = "model.diffusion_model.";
+    const size_t prefix_len = sizeof(model_prefix) - 1;
+    if (h3_st_find(header, "model.diffusion_model.adaln_t_table") &&
+        h3_st_find(header, "model.diffusion_model.video_patch_proj.weight") &&
+        h3_st_find(header, "model.diffusion_model.blocks.0.attn.qkv_proj.weight")) {
+        int wrapped = 1;
+        for (size_t i = 0; i < header->tensor_count; ++i) {
+            const char *key = header->tensors[i].name;
+            if (strncmp(key, model_prefix, prefix_len) || !key[prefix_len]) {
+                wrapped = 0;
+                break;
+            }
+        }
+        if (wrapped) {
+            for (size_t i = 0; i < header->tensor_count; ++i) {
+                char *key = header->tensors[i].name;
+                memmove(key, key + prefix_len, strlen(key + prefix_len) + 1);
+            }
+        }
+    }
     free(json);
     return 1;
 

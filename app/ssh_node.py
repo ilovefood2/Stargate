@@ -1,4 +1,4 @@
-"""Local profile for an already-rented DeepInfra node. No cloud API or provisioning."""
+"""Local profiles for already-rented SSH nodes. No cloud API or provisioning."""
 import hashlib
 import ipaddress
 import json
@@ -13,25 +13,58 @@ from pipeline import require
 
 PROFILE=g.RUNTIME/"deepinfra-ssh.json"
 IDENTITY=Path.home()/".ssh/id_ed25519_deepinfra"
+HYPERSTACK_PROFILE=g.RUNTIME/"hyperstack-ssh.json"
+HYPERSTACK_IDENTITY=g.RUNTIME/"ssh/id_ed25519_hyperstack"
+PROVIDERS=("deepinfra_ssh","hyperstack")
+LABELS={"deepinfra_ssh":"DeepInfra SSH","hyperstack":"Hyperstack SSH"}
 # Public starting prices for the ENTIRE eight-GPU SSH node, not model deployments.
 # https://deepinfra.com/gpu-instances. Always allow a quote override.
 RATES={"H200":27.92,"B200":39.12,"B300":47.12}
-FAMILIES=(*RATES,"A100","H100")
+FAMILIES=(*RATES,"A100","H100","L4","L40","L40S","A4000","RTX PRO 6000","3090","4090","5090","A6000")
 FP_PATTERN=r"SHA256:[A-Za-z0-9+/]{43}"
 
 
-def key_ready():
+def identity(provider):
+    require(provider in PROVIDERS,"未知 SSH 平台")
+    return HYPERSTACK_IDENTITY if provider=="hyperstack" else IDENTITY
+
+
+def profile_path(provider):
+    require(provider in PROVIDERS,"未知 SSH 平台")
+    return HYPERSTACK_PROFILE if provider=="hyperstack" else PROFILE
+
+
+def key_ready(provider="deepinfra_ssh"):
+    key=identity(provider)
     try:
-        st=IDENTITY.stat()
-        return (IDENTITY.is_file() and not IDENTITY.is_symlink() and st.st_uid==os.getuid()
+        st=key.stat()
+        return (key.is_file() and not key.is_symlink() and st.st_uid==os.getuid()
                 and not st.st_mode & 0o077)
     except OSError:return False
 
 
-def endpoint(body):
+def hyperstack_public_key():
+    # Only expose an Ed25519 public key, never arbitrary contents of a sidecar file.
+    pub=HYPERSTACK_IDENTITY.with_suffix(".pub")
+    try:
+        if pub.is_file() and not pub.is_symlink() and pub.stat().st_size<1024:
+            parts=pub.read_text().strip().split()
+            if len(parts)>=2 and parts[0]=="ssh-ed25519" and re.fullmatch(r"AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}",parts[1]):
+                return "ssh-ed25519 "+parts[1]+" stargate-hyperstack"
+    except (OSError,UnicodeError):pass
+    return ""
+
+
+def endpoint(body,provider="deepinfra_ssh"):
     require(type(body) is dict and set(body)<={"address","port","fingerprint"},"请只填写 SSH 地址、端口和主机指纹")
     value=body.get("address","")
     require(isinstance(value,str) and len(value)<=350 and not re.search(r"[\r\n\x00]",value),"SSH 登录地址无效")
+    if provider=="hyperstack" and "@" not in value:
+        try:
+            host=ipaddress.ip_address(value.strip())
+        except ValueError:
+            raise ValueError("请填虚拟机公网 IP 或 user@host") from None
+        value="ubuntu@"+(f"[{host}]" if host.version==6 else str(host))
     # Parse data only. Never hand the pasted login command to a shell.
     m=re.fullmatch(r"(?:ssh +(?:-p *([0-9]{1,5}) +)?)?([A-Za-z_][A-Za-z0-9_.-]{0,63})@"
                    r"(\[[A-Fa-f0-9:]+\]|[A-Za-z0-9.-]+)(?: +-p *([0-9]{1,5}))?",value.strip())
@@ -50,7 +83,7 @@ def endpoint(body):
     return dict(address=m[2]+"@"+host,port=port,fingerprint=fp)
 
 
-def normalize(info):
+def normalize(info,provider="deepinfra_ssh"):
     target=endpoint(info["target"])
     cards=info["cards"]
     require(target["fingerprint"] and type(cards) is list and 1<=len(cards)<=64,"未检测到可用 GPU")
@@ -65,29 +98,42 @@ def normalize(info):
     require(len(set(v["index"] for v in devices))==len(cards),"GPU 编号重复")
     require(type(info["disk"]) is int and info["disk"]>=0 and re.fullmatch(r"\d+\.\d+\.\d+",info["python"]),
             "节点 Python 或磁盘信息无效")
-    identity=json.dumps([target,devices],sort_keys=True).encode()
-    return dict(id=hashlib.sha256(identity).hexdigest(),target=target,cards=cards,
-                python=info["python"],disk=info["disk"])
+    # Preserve identifiers for existing DeepInfra profiles.
+    fields=[target,devices]
+    if provider!="deepinfra_ssh":fields.insert(0,provider)
+    identity=json.dumps(fields,sort_keys=True).encode()
+    node=dict(id=hashlib.sha256(identity).hexdigest(),target=target,cards=cards,
+              python=info["python"],disk=info["disk"])
+    if type(info.get("venv")) is bool:node["venv"]=info["venv"]
+    return node
 
 
-def saved():
+def saved(provider="deepinfra_ssh"):
+    path=profile_path(provider)
     try:
-        if PROFILE.is_file() and not PROFILE.is_symlink() and PROFILE.stat().st_size<32768:
-            return normalize(json.loads(PROFILE.read_text()))
+        if path.is_file() and not path.is_symlink() and path.stat().st_size<32768:
+            return normalize(json.loads(path.read_text()),provider)
     except (OSError,TypeError,ValueError,KeyError,AttributeError):pass
     return None
 
 
-def status():
-    return dict(key=key_ready(),node=saved(),rates=RATES)
+def status(provider="deepinfra_ssh"):
+    ready=key_ready(provider)
+    info=dict(key=ready,node=saved(provider),rates=RATES if provider=="deepinfra_ssh" else {})
+    if provider=="hyperstack":info["public_key"]=hyperstack_public_key() if ready else ""
+    return info
 
 
 def probe(body):
     import cloud
-    target=endpoint(body)
-    require(key_ready(),"请检查 ~/.ssh/id_ed25519_deepinfra 及文件权限")
+    require(type(body) is dict,"SSH 参数无效")
+    body=body.copy()
+    provider=body.pop("provider","deepinfra_ssh")
+    path=profile_path(provider)
+    target=endpoint(body,provider)
+    require(key_ready(provider),"请检查 "+LABELS[provider]+" 专用密钥及文件权限")
     try:
-        p=subprocess.run([cloud.BIN/"python","-IB",Path(__file__).with_name("deepinfra_ssh.py"),"probe"],
+        p=subprocess.run([cloud.BIN/"python","-IB",Path(__file__).with_name("deepinfra_ssh.py"),"probe",provider],
                          input=json.dumps(target),text=True,env=g.CLEAN,capture_output=True,timeout=45)
         data=json.loads(p.stdout)
     except (OSError,subprocess.TimeoutExpired,ValueError):
@@ -96,17 +142,17 @@ def probe(body):
     if not target["fingerprint"]:
         require(re.fullmatch(FP_PATTERN,data["fingerprint"]),"节点未返回有效主机指纹")
         return dict(challenge=dict(target,fingerprint=data["fingerprint"]))
-    node=normalize(dict(data,target=target))
+    node=normalize(dict(data,target=target),provider)
     # Only a successful key login and inventory can replace the last saved target.
-    PROFILE.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.NamedTemporaryFile("w",dir=PROFILE.parent,delete=False) as f:
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile("w",dir=path.parent,delete=False) as f:
         json.dump(node,f)
-    os.replace(f.name,PROFILE)
+    os.replace(f.name,path)
     return dict(node=node)
 
 
 def lookup(cfg):
-    node=saved()
+    node=saved(cfg["provider"])
     require(node and node["id"]==cfg.get("node_id"),"SSH 节点未验证或已更换，请重新验证连接")
     card=next((i for i in node["cards"] if i["index"]==cfg.get("index") and i["gpu"]==cfg.get("gpu")),None)
     require(card and type(cfg.get("index")) is int,"所选 GPU 与已验证的节点不匹配")
@@ -114,13 +160,14 @@ def lookup(cfg):
 
 
 def options(raw):
-    require(set(raw)<={"provider","gpu","profile","minutes","rate","cache","index","node_id"}
-            and raw.get("profile","workbench")=="workbench","DeepInfra SSH 参数无效")
-    require(key_ready(),"请检查 DeepInfra 专用 SSH 密钥权限")
+    provider=raw.get("provider")
+    require(provider in PROVIDERS and set(raw)<={"provider","gpu","profile","minutes","rate","cache","index","node_id"}
+            and raw.get("profile","workbench")=="workbench","SSH 参数无效")
+    require(key_ready(provider),"请检查 "+LABELS[provider]+" 专用密钥权限")
     lookup(raw)
     timeout=raw.get("minutes",45)
-    price=raw.get("rate",RATES.get(raw["gpu"],0))
+    price=raw.get("rate",RATES.get(raw["gpu"],0) if provider=="deepinfra_ssh" else 0)
     require(type(timeout) is int and 5<=timeout<=120 and type(raw.get("cache",False)) is bool
             and type(price) in (float,int) and 0<=price<=10000,"请检查 SSH 时限或整机时价")
-    return dict(provider="deepinfra_ssh",profile="workbench",node_id=raw["node_id"],gpu=raw["gpu"],
+    return dict(provider=provider,profile="workbench",node_id=raw["node_id"],gpu=raw["gpu"],
                 index=raw["index"],minutes=timeout,rate=price,cache=raw.get("cache",False))

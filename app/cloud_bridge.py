@@ -14,6 +14,8 @@ import uuid
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from cloud_payload import render_packet
+# Resolve local credentials from the project root before changing to the job directory.
+import ssh_node
 import colab_account
 import colab_allocate
 import colab_lease
@@ -49,6 +51,12 @@ def worker_event(line,provider):
     event = re.search(rb"SG_STAGE ([a-zA-Z0-9 /_.-]{1,60})",line)
     if event:
         label=event[1].decode().strip()
+        if m:=re.fullmatch(r"tela window (\d+) ([0-9]+\.[0-9]+)s",label):
+            REPORT.setdefault("windows",[]).append(dict(index=int(m[1]),seconds=float(m[2])))
+        if m:=re.fullmatch(r"tela (H100|H200|A100) (SM80|SM90) (cache ready|checks passed) (\d+)s",label):
+            REPORT.update(native_arch=m[2],build_cache_hit=m[3]=="cache ready",build_check_sec=int(m[4]))
+        if label in ("tela engine warm","tela engine cold"):
+            REPORT.setdefault("engine_sessions",[]).append(label.split()[-1])
         if label.startswith("CUDA "):
             record_compute(label)
         if re.fullmatch(r"step [0-9]+/[0-9]+",label):
@@ -275,6 +283,24 @@ async def check_gpu(call,cfg):
     device=re.search(r"SG_GPU ([^\r\n]+)",check)
     if not device or not matches_gpu(gpu,device[1]):
         raise Failure("Colab 显卡型号与请求不符，已停止上传")
+    if cfg.get("tela"):
+        from tela_worker import runtime
+        spec=await call("exec","--timeout","120",code=
+            "import subprocess\nprint('SG_CUDA',subprocess.check_output(['nvidia-smi','--query-gpu=compute_cap,driver_version','--format=csv,noheader','-i','0'],text=True).strip())\n")
+        match=re.search(r"SG_CUDA (\d+\.\d+),\s*(\d+)\b",spec)
+        try:
+            if not match or (cfg["tela"].get("model")=="nvfp4" and match[1]!="12.0"):
+                raise ValueError
+            variant=runtime(match[1],int(match[2]),gpu=="A100" and cfg["tela"].get("sm80")=="build",
+                            gpu in ("H100","H200") and cfg["tela"].get("sm90")=="build")
+        except ValueError:
+            raise Failure("tela 需要 SM 8.6、8.9、12.0 或 A100 / H100 / H200 实验编译 和 570 以上驱动，NVFP4 需 SM 12.0。未上传素材")
+        if variant in ("sm80","sm90"):
+            probe=Path(__file__).with_name("tela_sm80.py").read_text()+"\ntry:\n    preflight()\n    print('SG_SM80_READY')\nexcept Exception:\n    print('SG_SM80_FAILED')\n"
+            probe=probe.replace("SG_SM80_","SG_"+variant.upper()+"_")
+            if "SG_"+variant.upper()+"_READY" not in (await call("exec","--timeout","120",code=probe)).splitlines():
+                raise Failure(gpu+" 编译环境未就绪，需要 CUDA 12.8+、CMake 3.28+、G++ 13/14、make 或 ninja 和 10 GiB 空间。未上传素材")
+        stage(f"Colab · tela {variant} · SM {match[1]}")
     memory=re.search(r"SG_MEMORY (\d{1,8}) (\d{1,8})\b",check)
     if memory:
         vram,ram=map(int,memory.groups())
@@ -511,7 +537,18 @@ def save(response):
     if "failed" in response:
         phase = re.sub("[^a-zA-Z0-9 ]","",str(response["failed"]))[:48]
         raise Failure("CUDA 生成失败 · "+phase)
+    if "bundle" in response:
+        Path("result.zip").write_bytes(base64.b64decode(response["bundle"],validate=True))
+        return
     Path("result.mp4").write_bytes(base64.b64decode(response["result"],validate=True))
+
+
+SOURCE_BASE="nvidia/cuda:12.8.1-devel-ubuntu24.04"
+SOURCE_TOOLS=("gcc-13","g++-13","cmake","ninja-build","ffmpeg","ca-certificates","python3")
+
+def source_requested(cfg):
+    key={"A100":"sm80","H100":"sm90","H200":"sm90"}.get(cfg.get("gpu"))
+    return bool(key and (cfg.get("tela") or {}).get(key)=="build")
 
 
 def pod_task(cfg):
@@ -520,7 +557,8 @@ def pod_task(cfg):
     if cfg["cache"]:
         mounts["/sg-models"] = runpod.NetworkVolume(CACHE,size=120)
     app = runpod.App("stargate-video")
-    return app.task(gpu=cfg["gpu"],mounts=mounts,container_disk_gb=120)(render_packet)
+    build=dict(image=SOURCE_BASE,min_cuda_version="12.8",system_dependencies=list(SOURCE_TOOLS)) if source_requested(cfg) else {}
+    return app.task(gpu=cfg["gpu"],mounts=mounts,container_disk_gb=120,**build)(render_packet)
 
 
 async def runpod_job(cfg):
@@ -544,10 +582,14 @@ async def runpod_job(cfg):
 def modal_task(cfg):
     import modal
     app = modal.App("stargate-video")
-    image = (modal.Image.debian_slim(python_version="3.12")
-             .apt_install("libglib2.0-0","libgl1")
-             .pip_install("torch==2.9.1","torchvision==0.24.1")
-             .add_local_python_source("cloud_payload"))
+    if source_requested(cfg):
+        image=modal.Image.from_registry(SOURCE_BASE,add_python="3.12").apt_install(*SOURCE_TOOLS)
+    else:
+        image = (modal.Image.debian_slim(python_version="3.12")
+                 .apt_install("libglib2.0-0","libgl1","ffmpeg","ca-certificates"))
+    if not cfg.get("tela"):
+        image=image.pip_install("torch==2.9.1","torchvision==0.24.1")
+    image=image.add_local_python_source("cloud_payload")
     volumes = {}
     if cfg["cache"]:
         volumes["/sg-models"] = modal.Volume.from_name(CACHE,create_if_missing=True)
@@ -586,11 +628,13 @@ async def dispatch(cfg):
         task.cancel()
     loop.add_signal_handler(signal.SIGTERM,cancel)
     start = time.monotonic()
-    REPORT.update(provider=provider,gpu=cfg["gpu"])
-    if provider!="deepinfra_ssh":REPORT["released"]=False
+    REPORT.update(provider=provider,gpu=cfg["gpu"],engine="tela" if cfg.get("tela") else "CUDA")
+    if provider in ssh_node.PROVIDERS and cfg.get("comparison"):
+        REPORT["comparison"]=cfg["comparison"]
+    if provider not in ssh_node.PROVIDERS:REPORT["released"]=False
     stage(provider+" · "+cfg["gpu"]+" · "+str(cfg["minutes"])+" min")
     try:
-        if provider=="deepinfra_ssh":
+        if provider in ssh_node.PROVIDERS:
             import deepinfra_ssh
             return await asyncio.wait_for(deepinfra_ssh.render(cfg,stage,worker_event,REPORT,Failure),cfg["minutes"]*60)
         run = {"colab":colab,"runpod":runpod_job,"modal":modal_job}[provider]
@@ -606,10 +650,10 @@ async def dispatch(cfg):
             REPORT["unit"] = unit
             line += f" · 按输入费率估算 {REPORT['estimate']} {unit}"
         stage(line)
-        if provider=="deepinfra_ssh":
+        if provider in ssh_node.PROVIDERS:
             REPORT["node_rate_usd_h"]=cfg["rate"]
             if REPORT.get("remote_cleanup")!="confirmed":stage("远端任务清理未确认，请检查节点")
-            stage("DeepInfra SSH · 节点仍在租用，费用按整机租期计算")
+            stage(ssh_node.LABELS[provider]+" · 节点仍在租用，费用按整机租期计算")
         elif provider=="colab" and cfg.get("web"):
             if REPORT.get("allocation")=="web_attached" and not REPORT.get("remote_cleanup"):
                 stage("Colab · 任务或文件清理未确认，请在网页检查并终止本次运行时")

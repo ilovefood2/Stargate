@@ -191,7 +191,10 @@ def main():
     if job.get("schema")==2:
         sys.path.insert(0,str(Path.cwd()))
         sys.modules["cuda_worker"]=sys.modules[__name__]
-        from cuda_workbench import run
+        if job.get("tela"):
+            from tela_worker import run
+        else:
+            from cuda_workbench import run
         try:run(job)
         except Exception as exc:
             stage("failed "+type(exc).__name__)

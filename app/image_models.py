@@ -18,7 +18,7 @@ MFLUX = Path.home()/".local/share/uv/tools/mflux/bin"
 ENTRY = MFLUX/"mflux-generate-qwen-2.1"
 EDIT_ENTRY = MFLUX/"mflux-generate-qwen-2.1-edit"
 ENGINES = {"generate": ENTRY, "edit": EDIT_ENTRY}
-IMAGE_FIELDS = ("image_engine","quantize","compute_precision","low_ram","guidance","negative_prompt",
+IMAGE_FIELDS = ("image_engine","character_sheet","quantize","compute_precision","low_ram","guidance","negative_prompt",
                 "image_strength","step_cache_ratio","edit_strength","reference_resolution",
                 "auto_mask","use_kv_cache","use_step_cache")
 STOCK = Path.home()/".cache/huggingface/hub/models--Qwen--Qwen-Image-2.1/snapshots/d26bb61231c349cf6b7896fa83353113880e1ba3"

@@ -164,20 +164,22 @@ int h3_latent_file_write(const char *path, const float *video,
     return ok;
 }
 
-int h3_continuation_plan(const h3_params *params, int latent_h,
+int h3_continuation_plan(const h3_params *params, int suffix, int latent_h,
                                 int latent_w, h3_temporal_shape temporal,
                                 h3_continuation *plan,
                                 char *error, size_t error_size) {
     memset(plan, 0, sizeof(*plan));
-    if (!params->continue_latent_path) return 1;
+    const char *path = suffix ? params->suffix_latent_path : params->continue_latent_path;
+    if (!path) return 1;
+    plan->suffix = suffix;
     int32_t header[9];
-    FILE *file = fopen(params->continue_latent_path, "rb");
+    FILE *file = fopen(path, "rb");
     int read = file && fread(header, sizeof(header), 1, file) == 1;
     if (file) fclose(file);
     if (!read || header[0] != (int32_t)H3_LATENT_FILE_MAGIC ||
         header[1] != 1 || header[2] != 24 || header[6] != 32) {
         snprintf(error, error_size, "%s is not an H3 clip latent file",
-                 params->continue_latent_path);
+                 path);
         return 0;
     }
     plan->file_t = header[3];
@@ -185,6 +187,11 @@ int h3_continuation_plan(const h3_params *params, int latent_h,
     plan->file_w = header[5];
     plan->file_audio_t = header[7];
     plan->file_frames = header[8];
+    if (plan->file_t < 2 || plan->file_t > h3_video_latent_t(362) ||
+        plan->file_audio_t < 1 || plan->file_audio_t > 1024) {
+        snprintf(error, error_size, "invalid H3 clip latent dimensions");
+        return 0;
+    }
     if (plan->file_h != latent_h || plan->file_w != latent_w) {
         snprintf(error, error_size,
                  "the clip to continue was made at another size "
@@ -192,9 +199,14 @@ int h3_continuation_plan(const h3_params *params, int latent_h,
                  plan->file_h, latent_w, latent_h);
         return 0;
     }
-    int frames = params->continue_frames;
+    int frames = suffix ? params->suffix_frames : params->continue_frames;
+    if (suffix && params->continue_latent_path &&
+        params->continue_frames + frames > temporal.frame_count) {
+        snprintf(error, error_size, "start and end anchors overlap");
+        return 0;
+    }
     plan->steps = h3_video_latent_t(frames);
-    if (plan->steps < 1 || plan->steps > 17 ||
+    if (plan->steps < 1 || plan->steps > H3_MAX_PINNED_STEPS ||
         h3_video_step_frame(plan->steps) != frames ||
         plan->steps > plan->file_t || frames >= temporal.frame_count ||
         plan->file_frames != h3_video_step_frame(plan->file_t)) {
@@ -205,9 +217,10 @@ int h3_continuation_plan(const h3_params *params, int latent_h,
         return 0;
     }
     for (int step = 0; step < plan->steps; step++)
-        plan->keyframes[step] = h3_video_step_frame(step);
+        plan->keyframes[step] = h3_video_step_frame(step) +
+            (suffix ? temporal.frame_count - frames : 0);
     if (!params->forced_audio_path) {
-        int audio_frames = params->continue_audio_frames > 0
+        int audio_frames = !suffix && params->continue_audio_frames > 0
             ? params->continue_audio_frames : frames;
         plan->audio_t = (int)llround((double)audio_frames *
                                      H3_AUDIO_LATENT_FPS / H3_FPS);
@@ -215,6 +228,12 @@ int h3_continuation_plan(const h3_params *params, int latent_h,
             snprintf(error, error_size, "cannot pin %d frames of sound",
                      audio_frames);
             return 0;
+        }
+        if (suffix) {
+            plan->audio_start = (double)(temporal.frame_count - frames) *
+                                H3_AUDIO_LATENT_FPS / H3_FPS;
+            plan->active = 1;
+            return 1;
         }
         /* The earlier clip's audio step s lies at s - rescale * (its frame
          * count - pinned frames) on this clip's timeline. Its window ends
@@ -240,7 +259,8 @@ int h3_continuation_rows(const h3_params *params,
     size_t audio_count = (size_t)32 * 2 * plan->file_audio_t;
     float *video = malloc(video_count * sizeof(*video));
     float *audio = malloc(audio_count * sizeof(*audio));
-    FILE *file = fopen(params->continue_latent_path, "rb");
+    const char *path = plan->suffix ? params->suffix_latent_path : params->continue_latent_path;
+    FILE *file = fopen(path, "rb");
     int ok = video && audio && file &&
         fseek(file, 9 * sizeof(int32_t), SEEK_SET) == 0 &&
         fread(video, sizeof(*video), video_count, file) == video_count &&
@@ -248,7 +268,7 @@ int h3_continuation_rows(const h3_params *params,
     if (file) fclose(file);
     if (!ok) {
         snprintf(error, error_size, "cannot read %s",
-                 params->continue_latent_path);
+                 path);
         free(video); free(audio);
         return 0;
     }
@@ -264,7 +284,7 @@ int h3_continuation_rows(const h3_params *params,
     }
     *video_rows = grown;
     for (int index = 0; ok && index < plan->steps; index++) {
-        int time = plan->file_t - plan->steps + index;
+        int time = plan->suffix ? index : plan->file_t - plan->steps + index;
         for (int channel = 0; channel < 24; channel++)
             memcpy(step + (size_t)channel * plane,
                    video + ((size_t)channel * plan->file_t + (size_t)time) * plane,
@@ -283,7 +303,7 @@ int h3_continuation_rows(const h3_params *params,
         } else {
             *audio_rows = more;
             float *rows = more + *audio_elements;
-            int first = plan->file_audio_t - plan->audio_t;
+            int first = plan->suffix ? 0 : plan->file_audio_t - plan->audio_t;
             for (int stereo = 0; stereo < 2; stereo++)
                 for (int time = 0; time < plan->audio_t; time++)
                     for (int channel = 0; channel < 32; channel++)
@@ -397,8 +417,14 @@ char *h3_conditioning_key(const char *prompt, const h3_params *params,
     const char *rows_file = h3_option("H3_TEXT_ROWS_FILE");
     if (rows_file && rows_file[0] &&
         !h3_key_file(&key, "text-rows", rows_file)) goto failed;
-    if (!ref2va && !params->first_frame && !params->last_frame &&
-        !params->continue_latent_path) return key.text;
+    for (size_t i = 0; i < params->guide_count; i++) {
+        if (!h3_key_append(&key, "|guide=%d", params->guides[i].frame) ||
+            !h3_key_file(&key, "guide-image", params->guides[i].path)) goto failed;
+    }
+    if (params->reference_image_pixels && !h3_key_append(&key, "|ref-area=%d",
+                                                         params->reference_image_pixels)) goto failed;
+    if (!params->guide_count && !ref2va && !params->first_frame && !params->last_frame &&
+        !params->continue_latent_path && !params->suffix_latent_path) return key.text;
     if (!h3_key_append(&key, "|render=%dx%d|frames=%d|image-size=%d",
                        render_width, render_height, params->frames,
                        params->reference_image_size) ||
@@ -408,6 +434,9 @@ char *h3_conditioning_key(const char *prompt, const h3_params *params,
          * than the same image encoded. */
         !h3_key_file(&key, "first-latent", params->first_frame_latent) ||
         !h3_key_file(&key, "last-latent", params->last_frame_latent)) goto failed;
+    if (params->suffix_latent_path &&
+        (!h3_key_append(&key, "|suffix=%d:%d", params->suffix_frames, params->forced_audio_path != NULL) ||
+         !h3_key_file(&key, "suffix", params->suffix_latent_path))) goto failed;
     if (params->continue_latent_path &&
         (!h3_key_append(&key, "|continue=%d:%d:%d", params->continue_frames,
                         params->continue_audio_frames,
@@ -479,6 +508,12 @@ char *h3_prepared_key(const char *conditioning,
             params->use_slower_grouped_quantizer,
             (double)h3_audio_sigma_shift(params),
             h3_forced_audio_clean(params))) {
+        free(key.text);
+        return NULL;
+    }
+    const char *scale=getenv("STARGATE_RENDER_SPECTRAL_SCALE");
+    if (scale && !h3_key_append(&key, "|spectral=%s@%s", scale,
+            getenv("STARGATE_RENDER_START_STEP") ? getenv("STARGATE_RENDER_START_STEP") : "")) {
         free(key.text);
         return NULL;
     }

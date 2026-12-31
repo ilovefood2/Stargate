@@ -1,6 +1,18 @@
 // The swap form keeps its draft and media separate from the other video modes.
 const swapStudio = (() => {
   Object.assign(studioEnglish, {
+    "多人替换":"Group swap","多人换场景":"Group + scene","外观卡":"Appearance cards","发型":"Hair","发色":"Hair color",
+    "上装":"Top","下装":"Bottom","配饰":"Accessories","其他特征":"Details","检测切点":"Detect cuts","重置强度":"Reset strength",
+    "加速 LoRA 强度":"Speed LoRA strength","复制分窗模板":"Copy window template","按镜头拆分":"Split by shot",
+    "人物按原片首次同框从左到右排列":"Order people left to right at their first appearance together",
+    "人物从左到右，最后一张放场景":"People left to right, then a scene",
+    "多人换场景需要至少两张人物图和一张场景图":"Add at least two people followed by one scene.",
+    "请选择多人替换或手动指令":"Choose a group swap or manual prompt.",
+    "请选择 1–9 张参考图":"Select 1–9 pictures.",
+    "Viggle 最多 4 张参考图":"Viggle supports up to 4 pictures.",
+    "请检查加速 LoRA 强度":"Check speed LoRA strength.",
+    "每窗最多 8000 字，整条任务最多 10 万字":"Use up to 8,000 characters per window, 100,000 total.",
+    "输入区只写各窗动作，外观卡随缩略图移动，六段式扩写时使用。":"Describe each window’s actions. Appearance cards move with their pictures and apply during six-section expansion.",
     "预览人脸预处理":"Preview face preprocessing",
     "仅处理选段并保留原声，预览存入作品库。未开模糊或裁切时以青色显示蒙版，默认检测人脸。无需人物图，不运行 H3。":"Preview the selected range with source sound in Gallery. Without blur or crop, teal shows the mask (faces by default). No reference image or H3 generation needed.",
     "请先选择源视频":"Choose a source video first.",
@@ -79,7 +91,7 @@ const swapStudio = (() => {
   const add=(parent,where,html)=>parent.insertAdjacentHTML(where,'<div class="swControls">'+html+'</div>');
   add(panel,"afterbegin",'<div class="swGrid">'+
     type("swEngine","换人引擎",[["metal","原生 Metal"],["viggle","Viggle · MPS"]])+
-    type("swGoal","编辑目标",[["replace","单人替换"],["face","只换面部"],["pair","双人替换"],["motion","动作迁移"],["scene","人物和场景"],["manual","手动指令"]])+
+    type("swGoal","编辑目标",[["replace","单人替换"],["face","只换面部"],["pair","双人替换"],["group","多人替换"],["stage","多人换场景"],["motion","动作迁移"],["scene","人物和场景"],["manual","手动指令"]])+
     '</div><div class="swHint" id="swHint"></div>');
   add($("vgSource"),"afterend",'<div class="swControls" id="swRange" hidden><div id="swStage"><video id="swPreview" preload="metadata" playsinline controls muted></video><div id="swRing" hidden></div></div>'+
     '<div id="swScrub">'+
@@ -92,14 +104,14 @@ const swapStudio = (() => {
       '<div class="swTicks"><span id="swInTime"></span><output id="swClock"></output><span id="swOutTime"></span></div></div>'+
     '<div class="swGrid">'+num("swStart","开始（秒）",0)+num("swEnd","结束（秒）",0)+'</div>'+
     '<div class="swButtons"><button type="button" id="swIn">设为起点</button><button type="button" id="swOut">设为终点</button>'+
-    '<button type="button" id="swPlay">预览选段</button><button type="button" id="swAll">整段</button></div><div id="swStatus"><output id="swTiming"></output><span id="swChunks"></span></div></div>');
+    '<button type="button" id="swPlay">预览选段</button><button type="button" id="swAll">整段</button></div><div class="swButtons"><button type="button" id="swDetect">检测切点</button></div><div class="swButtons" id="swCuts"></div><div id="swStatus"><output id="swTiming"></output><span id="swChunks"></span></div></div>');
   add(panel,"beforeend",'<div class="swGrid">'+type("swAudio","来源与声音",[["source","原声同步"],["generate","生成新声音"],["mute","静音"],["part","仅保留一段原声"]])+
     num("swSeed","随机种子",-1,-1,2147483647,1)+'</div>'+
     '<div class="swControls" hidden id="swAudioRange"><div class="swGrid">'+num("swAudioStart","保留起点（秒）",0)+num("swAudioEnd","保留终点（秒）",1)+
     '</div><p class="swHint">按选段起点计时。仅指定区间使用原声，其余使用模型生成的声音。</p></div>'+
-    '<div class="swControls" id="swNative"><div class="swGrid">'+type("swPreset","采样方案",[["pika","Pika · Euler · 6"],["lcm","Pika · LCM · 6"],["turbo4","Turbo · 4"],["turbo8","Turbo · 8"],["20","原生 20 步"],["25","标准 25 步"]])+
+    '<div class="swControls" id="swNative"><div class="swGrid">'+type("swPreset","采样方案",[["pika","Pika · Euler · 6"],["lcm","Pika · LCM · 6"],["turbo4","Turbo · 4"],["turbo8","Turbo · 8"],["fusion8","Turbo Fusion · 8"],["20","原生 20 步"],["25","标准 25 步"]])+
     type("swWindow","窗口长度",[73,90,141,192,243,362].map(n=>[n,(n/24).toFixed(2)+" s · "+n+" f"]))+
-    '</div><output id="swModel"></output><div class="swButtons"><button type="button" id="swRemix">Remix Animate v2 + Pika</button><button type="button" id="swBase">H3 · Ref2VA</button></div>'+
+    '</div><div class="swGrid" id="swWeightRow">'+num("swWeight","加速 LoRA 强度",1,-1,2,.05)+'<button type="button" id="swReset">重置强度</button></div><output id="swModel"></output><div class="swButtons"><button type="button" id="swRemix">Remix Animate v2 + Pika</button><button type="button" id="swBase">H3 · Ref2VA</button></div>'+
     '<details id="swOther"><summary>附加视频与音频</summary><div class="swControls">'+
     '<label>附加视频<input id="swVideos" type="file" accept="video/*" multiple></label><div id="swVideoList"></div>'+
     '<label>参考音频<input id="swAudios" type="file" accept="audio/*" multiple></label><div id="swAudioList"></div>'+
@@ -133,6 +145,8 @@ const swapStudio = (() => {
     '<label class="swCheck"><input type="checkbox" id="swExpand" checked>扩写为六段式</label>'+
     '<span class="swHint" id="swAutoHint">只写补充要求即可。用 || 分隔各窗口的指令。</span>'+
     '<details id="swPromptBox"><summary>查看生成指令</summary><pre id="swPrompt"></pre></details>');
+  add($("vgRefs"),"afterend",'<details id="swCards" hidden><summary>外观卡</summary><p class="swHint">输入区只写各窗动作，外观卡随缩略图移动，六段式扩写时使用。</p><div id="swLooks"></div></details>');
+  add($("swPromptBox"),"beforebegin",'<div id="swPerWindow" hidden><div id="swWindows"></div><div class="swButtons"><button id="swCopy" type="button">复制分窗模板</button><button id="swSplit" type="button">按镜头拆分</button></div></div>');
   $("swWindow").value="141";
   $("swScale").value="1.3";
   const native=()=>$("swEngine").value==="metal";
@@ -205,19 +219,43 @@ const swapStudio = (() => {
     }
     lastMode=mode;
   }
+  const lookFields=[["hair","发型"],["color","发色"],["top","上装"],["bottom","下装"],["accessories","配饰"],["details","其他特征"]];
+  const group=goal=>goal==="group"||goal==="stage";
+  let shown=[];
+  function appearance(goal){
+    const people=loaded().filter((_,i)=>!(goal==="stage"&&i===loaded().length-1||goal==="scene"&&i===1));
+    $("swCards").hidden=!people.length||goal==="manual";
+    if(shown.length===people.length && shown.every((item,i)=>item===people[i]))return;
+    shown=people;
+    $("swLooks").replaceChildren(...people.map(item=>{
+      const section=document.createElement("details"),title=document.createElement("summary"),grid=document.createElement("div");
+      title.textContent="Picture "+(loaded().indexOf(item)+1);
+      grid.className="swGrid";
+      for(const [key,cn] of lookFields){
+        const row=document.createElement("label"),input=document.createElement("input");
+        input.type="text";input.maxLength=80;input.value=item.look?.[key]||"";input.dataset.look=key;
+        input.oninput=()=>{
+          item.look={...item.look,[key]:input.value.replace(/\|+/g," ").trim()};
+          if($("swPromptBox").open)$("swPrompt").textContent=prompt();
+        };
+        row.append(cn,input);grid.append(row);
+      }
+      section.append(title,grid);return section;
+    }));
+  }
   function expanded(text) {
     const goal=$("swGoal").value, count=loaded().length;
     if (goal==="manual" || !$("swExpand").checked || /^(?:subject_definitions|summary)\b/im.test(text))return text;
     const pair=goal==="pair", scene=goal==="scene", motion=goal==="motion", face=goal==="face";
     const pic=n=>"<Picture "+n+">";
     const detail=count>=2&&!scene&&!face&&!pair;
-    const subject=pair ? (count>=4
+    let subject=pair ? (count>=4
       ? "<Subject 1> takes face and hair from <Picture 1> and clothing from <Picture 2>. <Subject 2> takes face and hair from <Picture 3> and clothing from <Picture 4>."
       : "<Subject 1> is the person in <Picture 1>. <Subject 2> is the person in <Picture 2>."+ (count===3?" <Picture 3> provides additional detail for <Subject 2>.":""))
       : "<Subject 1> takes facial identity"+(face?"":" and hair")+" from <Picture 1>. "+(face?"Keep the performer's wardrobe and body from <Video 1>.":detail?"Use the complete costume and proportions from <Picture 2>.":"Use the same clothes and proportions as <Picture 1>.")+
         (scene?" Reconstruct the setting and lighting of <Picture 2>.":"")+
         Array.from({length:Math.max(0,count-(scene||detail?2:1))},(_,i)=>" "+pic(i+(scene||detail?3:2))+" is another view of <Subject 1>.").join("");
-    const performance=pair ? "Replace the initially left performer with <Subject 1> and the initially right performer with <Subject 2>. Keep identities fixed when they cross or overlap." :
+    let performance=pair ? "Replace the initially left performer with <Subject 1> and the initially right performer with <Subject 2>. Keep identities fixed when they cross or overlap." :
       motion ? "Animate <Subject 1> with the exact movement of the lead performer in <Video 1>." :
       face ? "Change only the lead performer's face to <Subject 1>. Keep the source hairstyle, body, wardrobe and pose." :
       "Replace the lead performer in <Video 1> with <Subject 1> from the first frame through the last.";
@@ -230,12 +268,30 @@ const swapStudio = (() => {
     const soundscape=source?"Reuse "+track+" at its original speed. Preserve voice timbre, pauses and ambience. Match every lip closure to the original syllable.":
       sound==="part"?"Match the original mouth movements. Preserve the selected passage of "+track+" and keep the surrounding ambience continuous.":
       sound==="mute"?"Silent. Follow the source mouth movements.":"Use natural location sound. Synchronize speech, breaths and impacts with the visible actions.";
-    const retained=scene?"Light the subject from the same direction and with the color temperature of <Picture 2>.":
+    let retained=scene?"Light the subject from the same direction and with the color temperature of <Picture 2>.":
       motion?"Keep body mechanics and timing from <Video 1>. Adapt contact shadows and light to the requested setting.":
       "Retain the background, bystanders, props, light direction, exposure and color of <Video 1>.";
+    let identity="<Subject 1>: fully_preserved facial identity from <Picture 1>. "+(pair?"<Subject 2>: fully_preserved identity from "+pic(count>=4?3:2)+". ":"");
+    if(group(goal)){
+      const n=count-(goal==="stage"?1:0);
+      const ids=Array.from({length:Math.max(0,n)},(_,i)=>i+1);
+      subject=ids.map(i=>"<Subject "+i+"> takes face, hair, build and wardrobe from "+pic(i)+".").join("\n");
+      performance="Map the "+n+" performers from left to right at their first shared appearance in <Video 1> to "+ids.map(i=>"<Subject "+i+">").join(", ")+", once. Track each performer continuously across crossings, cuts and occlusion. Never reassign by current position.";
+      identity=ids.map(i=>"<Subject "+i+">: fully_preserved identity from "+pic(i)+".").join(" ")+" ";
+      if(goal==="stage"){
+        subject+="\n"+pic(count)+" supplies the new stage and lighting only. Do not copy people from this reference.";
+        retained="Replace the entire backdrop with the stage in "+pic(count)+". Match its light direction and floor contact shadows.";
+      }
+    }
+    loaded().forEach((item,i)=>{
+      if((goal==="stage"&&i===count-1)||(scene&&i===1))return;
+      if(item.sheet)subject+="\n"+pic(i+1)+" shows one person from four angles. Use the left portrait for identity and the three full-length views for build and clothing. Do not reproduce the sheet layout or duplicate the performer.";
+      const details=lookFields.filter(([key])=>item.look?.[key]).map(([key,cn])=>studioEnglish[cn]+" "+item.look[key]);
+      if(details.length)subject+="\n"+pic(i+1)+" — "+details.join(", ")+".";
+    });
     return ["subject_definitions:\n"+subject+"\n<Video 1> supplies the camera and performance. "+roles,
       "summary:\n["+(sync?"video editing + audio reuse":"video editing")+"] "+performance,
-      "retention_analysis:\n<Subject 1>: fully_preserved facial identity from <Picture 1>. "+(pair?"<Subject 2>: fully_preserved identity from "+pic(count>=4?3:2)+". ":"")+
+      "retention_analysis:\n"+identity+
       "<Video 1>: attribute_transfer of body motion, posture, expressions, gaze, blinks and mouth shapes.",
       "detailed_description:\n[Shot 1] "+text+"\nFollow the original cuts, framing, lens perspective and camera movement in real time. Keep hands in contact with props, feet planted and weight shifts timed to the source. Preserve facial structure through head turns. "+retained+
       " Skin texture, fabric and hair respond to the scene light and motion.",
@@ -292,7 +348,7 @@ const swapStudio = (() => {
     const valid=total&&a>=0&&b<=total+.045&&n>=(native()?5:90)&&n<=frameLimit();
     $("swInTime").textContent=clock(a);$("swOutTime").textContent=clock(b);
     $("swTiming").textContent=n>0?label("输出")+" "+clock(n/FPS)+" · "+FPS+" fps · "+n+" "+label("帧"):"—";
-    $("swChunks").textContent=cropEnabled()&&n>360?label("局部换脸每段最长 15 秒，请缩短选区或分镜生成"):!valid?label("调整到有效区间后再生成"):!native()?(["colab","deepinfra_ssh"].includes(window.stargateCompute?.provider())?"Viggle · CUDA":"Viggle · MPS"):
+    $("swChunks").textContent=cropEnabled()&&n>360?label("局部换脸每段最长 15 秒，请缩短选区或分镜生成"):!valid?label("调整到有效区间后再生成"):!native()?(["colab","deepinfra_ssh","hyperstack"].includes(window.stargateCompute?.provider())?"Viggle · CUDA":"Viggle · MPS"):
       chunks===1?label("单窗口"):chunks+" "+label("个窗口")+" · "+label("每次衔接 5 帧");
     $("swStatus").classList.toggle("swInvalid",!valid);
     const ok=total>0&&Number.isFinite(a+b);
@@ -311,6 +367,11 @@ const swapStudio = (() => {
       }
       updateClock();
     }
+    $("swPerWindow").hidden=!valid||chunks<2;
+    $("swWindows").textContent=!valid||chunks<2?"":Array.from({length:chunks},(_,i)=>{
+      const from=i*(limit-5);
+      return "#"+(i+1)+"   "+(a+(from+(i?5:0))/FPS).toFixed(3)+" – "+(a+Math.min(n,from+limit)/FPS).toFixed(3)+" s";
+    }).join("\n");
     return {n,chunks};
   }
   function setRange(start,end,automatic=false){
@@ -398,6 +459,7 @@ const swapStudio = (() => {
   }
   function showSource(src){
     if(prior===src)return;
+    $("swCuts").replaceChildren();
     releaseStrip();drag=null;prior=src;preview.pause();stopAtOut=false;$("swRange").hidden=!src;
     if(!src){
       preview.onloadedmetadata=preview.onerror=null;
@@ -425,7 +487,9 @@ const swapStudio = (() => {
   }
   function preset(code) {
     if(code==="pika" || code==="lcm")return state.loras.find(l=>l.pika&&l.available!==false);
-    if(code.startsWith("turbo"))return state.loras.find(l=>l.variant==="ref2v"&&l.steps===Number(code.slice(5))&&!l.pika&&!l.extra&&l.available!==false);
+    if(code==="fusion8"&&state.models.some(m=>m.fusion_base&&eligible(m)))
+      return state.loras.find(l=>l.fusion&&l.available!==false);
+    if(code.startsWith("turbo"))return state.loras.find(l=>l.variant==="ref2v"&&l.steps===Number(code.slice(5))&&!l.pika&&!l.fusion&&!l.extra&&l.available!==false);
   }
   function eligible(model) {
     return model?.family==="minimax-h3" && model.variant==="ref2va" && model.available!==false &&
@@ -475,7 +539,7 @@ const swapStudio = (() => {
   function refresh(){
     const active=native();
     $("swViggle").hidden=active;$("swNative").hidden=!active;
-    const cuda=["colab","deepinfra_ssh"].includes(window.stargateCompute?.provider());
+    const cuda=["colab","deepinfra_ssh","hyperstack"].includes(window.stargateCompute?.provider());
     $("swEngine").options[0].textContent=cuda?"H3 · CUDA":"原生 Metal";
     $("swEngine").options[1].textContent=cuda?"Viggle · CUDA":"Viggle · MPS";
     $("swHint").textContent=cropEnabled()?"局部换脸每段最长 15 秒，长视频可使用分镜。":active?"选段最长 120 秒，长视频会自动分窗。":cuda?"Viggle · 3.75–41.29 s · CUDA":"Viggle 支持 3.75–41.29 秒，需要本机 MPS 运行环境。";
@@ -517,8 +581,14 @@ const swapStudio = (() => {
     const labels=goal==="scene"?["人物图","场景图","补充角度","补充角度"]:
       goal==="pair"&&loaded().length<4?["A","B","B · 2","B · 3"]:
       goal==="pair"?VG_REF_LABELS:[goal==="face"?"头像":"人物图",goal==="face"?"补充角度":"服装与全身","补充角度","补充角度"];
-    $("vgRefs").querySelectorAll(".vg-ref-label").forEach((el,i)=>el.textContent=labels[i]);
-    panel.querySelector(".vg-sub").textContent=labels.join(" · ");
+    const count=loaded().length;
+    $("vgRefs").querySelectorAll(".vg-ref-label").forEach((el,i)=>{
+      el.closest(".vg-ref").hidden=i>=Math.max(4,count+(active?1:0));
+      el.textContent=group(goal)?(goal==="stage"&&i===count-1?label("场景图"):"Picture "+(i+1)):label(labels[i]||"补充角度");
+    });
+    panel.querySelector(".vg-sub").textContent=group(goal)?label(goal==="stage"?"人物从左到右，最后一张放场景":"人物按原片首次同框从左到右排列"):labels.map(label).join(" · ");
+    $("swWeightRow").hidden=!preset($("swPreset").value);
+    appearance(goal);
     showSource(state.viggle.source);showModel();recentPreview();
     if(automaticRange && duration())defaultRange();else timing();
     if($("swPromptBox").open)$("swPrompt").textContent=prompt();
@@ -530,7 +600,13 @@ const swapStudio = (() => {
     require(v.source?.path&&pics.length,"请先选择源视频与参考图");
     require(duration()>0,"请等待源视频载入，或重新选择视频");
     require(pics.every((item,i)=>item===v.refs[i]),"请按顺序放入参考图，中间不要留空");
-    require(!["pair","scene"].includes(goal)||pics.length>=2,"请使用双人参考图或一张人物图加一张场景图");
+    require(pics.length<=9,"请选择 1–9 张参考图");
+    require(native()||pics.length<=4,"Viggle 最多 4 张参考图");
+    if(!forBoard){
+      require(goal!=="stage"||pics.length>=3,"多人换场景需要至少两张人物图和一张场景图");
+      require(goal!=="pair"||pics.length<=4,"请选择多人替换或手动指令");
+    }
+    require(!["pair","scene","group"].includes(goal)||pics.length>=2,"请使用双人参考图或一张人物图加一张场景图");
     const begin=number("swStart"),end=number("swEnd"),engine=$("swEngine").value;
     require(begin>=0&&end<=v.source.dur+.045&&n>=5&&n<=2880,"请检查截取区间");
     require(native()||(n>=90&&n<=991),"Viggle 支持 3.75–41.29 秒，需要本机 MPS 运行环境。");
@@ -543,12 +619,14 @@ const swapStudio = (() => {
     const se=Number($("vgQuality").querySelector(".vq.active")?.dataset.se)||480;
     delete r.image_path;delete r.length;delete r.width;delete r.height;
     Object.assign(r,{prompt:prompt(),source_video:v.source.path,ref_images:pics.map(i=>i.path),short_edge:se,
-      swap_start:begin,swap_end:end,swap_engine:engine,swap_goal:goal,swap_draft:raw,swap_expand:$("swExpand").checked,
+      swap_start:begin,swap_end:end,swap_engine:engine,swap_goal:goal,swap_looks:pics.map(i=>({...i.look})),swap_draft:raw,swap_expand:$("swExpand").checked,
       swap_audio:$("swAudio").value,swap_window:Number($("swWindow").value),seconds:n/24,duration_mode:"manual",
       seed,sampler_name:"euler",steps:6,lora_name:null,lora_strength:1});
+    const sheets=pics.flatMap((item,i)=>item.sheet?[i+1]:[]);
+    if(sheets.length)r.swap_sheets=sheets;
     if(!forBoard){
       require(r.prompt,"请输入提示词");
-      require([...r.prompt].length<=8000,"提示词超过 8000 字，请缩短或关闭扩写");
+      require([...r.prompt].length<=(native()?100000:8000)&&r.prompt.split("||").every(x=>[...x.trim()].length<=8000),"每窗最多 8000 字，整条任务最多 10 万字");
     }
     if(!native()){
       const pins=$("swPins").value.trim();
@@ -560,6 +638,12 @@ const swapStudio = (() => {
     r.swap_sounds=more("audio").map(v=>v.path);
     if(!forBoard)require([...raw.matchAll(/<Video\s*(\d+)>/gi)].every(m=>Number(m[1])>=1&&Number(m[1])<=1+r.swap_videos.length),"请检查提示词中的视频编号");
     const code=$("swPreset").value,adapter=preset(code);
+    require(pics.length+1+r.swap_videos.length+r.swap_sounds.length<=12,"Metal 参考素材总量最多 12 份，请减少所选素材");
+    if(adapter){
+      r.lora_strength=number("swWeight");
+      require(r.lora_strength>=-1&&r.lora_strength<=2,"请检查加速 LoRA 强度");
+    }
+    require(!adapter?.fusion||model?.fusion_base,"Turbo Fusion · 8 需要原版 H3 · Ref2VA");
     require(adapter||Number(code),"请选择可用的加速方案");
     if(r.swap_audio==="part"){
       r.audio_in=number("swAudioStart");r.audio_out=number("swAudioEnd");
@@ -660,12 +744,12 @@ const swapStudio = (() => {
       require(typeof id==="string"&&/^[a-f0-9]{32}\.[a-z0-9]{2,6}$/.test(id),"请先选择源视频与参考图");
       return {path:id,url:videoURL(id)};
     };
-    const source=e.source_video?asset(e.source_video):null, refs=(e.ref_images||[]).slice(0,4).map(asset);
+    const source=e.source_video?asset(e.source_video):null, refs=(e.ref_images||[]).slice(0,9).map(asset);
     for(const i of [v.source,...v.refs])if(i?.url?.startsWith("blob:"))URL.revokeObjectURL(i.url);
     other=[...(e.swap_videos||[]).map(path=>({kind:"video",path:asset(path).path})),
       ...(e.swap_sounds||[]).map(path=>({kind:"audio",path:asset(path).path}))];
     listOther();
-    v.source=source;v.refs=refs.concat(Array(4-refs.length).fill(null));
+    v.source=source;v.refs=refs.concat(Array(9-refs.length).fill(null));
     v.refs.forEach((item,i)=>{if(item)item.promptOnly=!!e.prompt_only_images?.includes(i+1)});
     const shortEdge=[480,576,736].includes(+e.short_edge)?+e.short_edge:576;
     $("vgQuality").querySelectorAll(".vq").forEach(el=>el.classList.toggle("active",+el.dataset.se===shortEdge));
@@ -676,13 +760,18 @@ const swapStudio = (() => {
       $("vgSrcTag").style.display="";
     }
     $("swEngine").value=e.swap_engine||(e.backend==="metal"?"metal":"viggle");
+    refs.forEach((item,i)=>{
+      item.look={...e.swap_looks?.[i]};
+      item.sheet=!!e.swap_sheets?.includes(i+1);
+    });
+    $("swWeight").value=e.lora_strength??1;
     $("swGoal").value=e.swap_goal||"replace";
     $("swExpand").checked=e.swap_expand??false;
     $("swAudio").value=e.swap_audio||"source";
     $("swAudioStart").value=e.audio_in??0;$("swAudioEnd").value=e.audio_out??1;
     $("swWindow").value=e.swap_window||141;
     $("swSeed").value=e.seed??-1;
-    const sampler=e.swap_preset||(!e.lora_name&&[20,25].includes(e.steps)?String(e.steps):
+    const sampler=(state.loras.some(l=>l.fusion&&l.name===e.lora_name)?"fusion8":e.swap_preset)||(!e.lora_name&&[20,25].includes(e.steps)?String(e.steps):
       e.lora_name&&[4,8].includes(e.steps)?"turbo"+e.steps:e.sampler_name==="lcm"?"lcm":"pika");
     $("swPreset").value=sampler;
     $("swRefSize").value=e.ref_size||"match";
@@ -719,15 +808,51 @@ const swapStudio = (() => {
   async function fixFace(uploadId,refs=[]){
     if ((state.viggle.source||loaded().length||other.length||memo.trim()||(state.mode==="viggle"&&$("prompt").value.trim())) && !studioLocale.confirm("替换当前换人草稿，原素材会保留。"))return false;
     document.querySelector('.seg[data-mode="viggle"]').click();
-    restore({source_video:uploadId,ref_images:refs.slice(0,1),swap_engine:"metal",swap_goal:"face",swap_mask:"faces",swap_expand:true,face_target:"largest"});
+    restore({source_video:uploadId,ref_images:refs.slice(0,1),swap_engine:"metal",swap_goal:"face",swap_mask:"faces",swap_expand:true,face_target:"largest",face_crop:true,crop_size:512});
     panel.scrollIntoView({block:"start"});
     toast("源片另存为素材，以人脸局部合成重新生成，请检查参考图。","success");return true;
   }
   $("swDepth").onchange=()=>{if(!$("swDepth").checked)$("swBlur").value="0";refresh()};
   $("swCrop").onchange=refresh;
   $("swEngine").onchange=()=>{selectModelForMode(false);refresh()};
+  $("swPreset").addEventListener("change",()=>{
+    if($("swPreset").value==="fusion8"){
+      chooseModel(state.models.find(m=>m.fusion_base&&eligible(m)));
+      refresh();
+    }
+  });
   $("swRemix").onclick=()=>{$("swPreset").value="pika";chooseModel(state.models.find(m=>m.remix&&eligible(m)));refresh()};
   $("swBase").onclick=()=>{chooseModel(baseModel());refresh()};
+  $("swReset").onclick=()=>{$("swWeight").value="1"};
+  $("swDetect").onclick=async()=>{
+    const source=state.viggle.source;
+    if(!source?.path)return;
+    $("swDetect").disabled=true;
+    try{
+      const {cuts}=await api("/api/storyboard",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({op:"detect",path:source.path,threshold:.29})});
+      if(source!==state.viggle.source)return;
+      $("swCuts").replaceChildren(...cuts.slice(1).map((end,i)=>{
+        const btn=document.createElement("button");btn.type="button";
+        btn.textContent=clock(cuts[i])+" – "+clock(end);
+        btn.onclick=()=>{setRange(cuts[i],end);preview.currentTime=cuts[i]};
+        return btn;
+      }));
+    }catch(e){toast(e.message,"error")}
+    finally{$("swDetect").disabled=false}
+  };
+  $("swCopy").onclick=async()=>{
+    const content=label("按每窗新增时间逐段描述动作，保持同一人物和场景，用 || 分隔。")+"\n"+$("swWindows").textContent+"\n\n"+$("prompt").value;
+    try{await navigator.clipboard.writeText(content);toast(label("已复制"),"success")}
+    catch{
+      const field=document.createElement("textarea");field.value=content;field.className="prompt";$("swWindows").after(field);field.select();
+      if(document.execCommand("copy"))field.remove();
+    }
+  };
+  $("swSplit").onclick=()=>{
+    const {chunks}=timing(),parts=stargateBoard.splitPrompt($("prompt").value);
+    if(chunks!==parts.length||parts.some(p=>!p.trim()))return toast("Shot "+parts.length+" ≠ "+chunks,"error");
+    $("prompt").value=parts.join("\n||\n");$("prompt").dispatchEvent(new Event("input",{bubbles:true}));
+  };
   $("swGoal").onchange=()=>{
     $("swMask").value=$("swGoal").value==="face"?"faces":"off";
     $("swFaceOptions").open=$("swMask").value==="faces";

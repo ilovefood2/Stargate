@@ -293,7 +293,9 @@ h3_gpu *h3_gpu_create(const char *shader_source_path,
         NSString *source = [NSString stringWithContentsOfFile:path
                                                      encoding:NSUTF8StringEncoding
                                                         error:&libraryError];
+        BOOL spark = getenv("STARGATE_RENDER_SPARK") != NULL;
         if (source) {
+            if (spark) source = [@"#define SG_USE_SPARK 1\n" stringByAppendingString:source];
             MTLCompileOptions *options = [[MTLCompileOptions alloc] init];
             options.mathMode = MTLMathModeSafe;
             const char *nax = h3_option("H3_NAX");
@@ -445,6 +447,7 @@ h3_gpu *h3_gpu_create(const char *shader_source_path,
             [names addObject:
                 @"h3_linear_int8_grouped_local_nax_r128x128"];
         }
+        if (spark) [names addObjectsFromArray:@[@"sg_pool", @"sg_select", @"sg_attend"]];
         /* Kernels of modules outside this file (h3_gpu_register_kernels). */
         for (size_t set = 0; set < h3_gpu_kernel_set_count; set++) {
             if (h3_gpu_kernel_sets[set].needs_tensor_ops && !gpu.tensorOpsEnabled) continue;

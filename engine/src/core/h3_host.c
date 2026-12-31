@@ -491,11 +491,13 @@ int h3_layout_build(const h3_layout_spec *spec, h3_layout *layout,
         if (!h3_emit(&builder, H3_SEG_COND, frame, frame_rows)) goto fail;
         layout->img_cond_rows += frame_rows;
     }
-    if (spec->keyframe_audio_t > 0) {
+    for (int end = 0; end <= 1; end++) {
+        int steps = end ? spec->suffix_audio_t : spec->keyframe_audio_t;
+        if (!steps) continue;
+        double start = end ? spec->suffix_audio_start : spec->keyframe_audio_start;
         size_t rows = 0;
         h3_position *audio = h3_audio_grid(
-            origin + spec->keyframe_audio_start,
-            spec->keyframe_audio_t, w_axis[0], w_axis[w_count - 1], &rows);
+            origin + start, steps, w_axis[0], w_axis[w_count - 1], &rows);
         if (!audio) goto oom;
         int ok = h3_emit(&builder, H3_SEG_REF_AUDIO, audio, rows);
         free(audio);

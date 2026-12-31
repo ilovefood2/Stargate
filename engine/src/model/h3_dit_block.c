@@ -585,7 +585,40 @@ static int run_block(h3_dit *dit, unsigned index, int step,
         unsigned first = first_text ? (unsigned)atoi(first_text) : 2u;
         ccv_sol = index >= first;
     }
-    if (ccv_sol) {
+    int frozen=0;
+    if (dit->sg_ref_rows) {
+        size_t count=(size_t)dit->sg_ref_rows*INNER, offset=(size_t)dit->sg_ref_start*INNER;
+        h3_gpu_tensor *kv=dit->sg_kv[index];
+        frozen=kv && step%4!=0;
+        if (!kv) kv=dit->sg_kv[index]=h3_gpu_tensor_new_bf16(dit->gpu,count*2);
+        if (frozen) {
+            OP(kv && h3_gpu_copy_bf16(dit->gpu,dit->key,offset,kv,0,count) &&
+               h3_gpu_copy_bf16(dit->gpu,dit->value,offset,kv,count,count),"DnA restore KV");
+        } else {
+            OP(kv && h3_gpu_copy_bf16(dit->gpu,kv,0,dit->key,offset,count) &&
+               h3_gpu_copy_bf16(dit->gpu,kv,count,dit->value,offset,count),"DnA cache KV");
+        }
+    }
+    if (dit->sg_keep && index>=2 && step>0) {
+        OP(sg_sparse(dit->gpu,dit->attention_heads,dit->query,dit->key,dit->value,dit->sg_scratch,
+                     rows,HEADS,dit->video_target_start,dit->sg_keep,
+                     dit->sg_ref_start,frozen?dit->audio_target_start:0),"Spark block attention");
+        head_major_attention_output=0;
+    } else if (frozen) {
+        /* Only the text and target rows query cached reference keys. Q and
+         * attention_heads have separate storage even in the aliased arena.
+         * Reuse Q for the compact result, then restore the packed layout. */
+        size_t a=(size_t)dit->sg_ref_start*INNER, b=(size_t)dit->audio_target_start*INNER;
+        size_t tail=(size_t)rows*INNER-b;
+        OP(h3_gpu_copy_bf16(dit->gpu,dit->attention_heads,0,dit->query,0,a) &&
+           h3_gpu_copy_bf16(dit->gpu,dit->attention_heads,a,dit->query,b,tail) &&
+           h3_gpu_sdpa_cross_bf16(dit->gpu,dit->query,dit->attention_heads,dit->key,dit->value,
+                                  rows-dit->sg_ref_rows,rows,HEADS,HEAD_DIM,1.f/sqrtf((float)HEAD_DIM)) &&
+           h3_gpu_copy_bf16(dit->gpu,dit->attention_heads,0,dit->query,0,a) &&
+           sg_clear_rows(dit->gpu,dit->attention_heads,a,b-a) &&
+           h3_gpu_copy_bf16(dit->gpu,dit->attention_heads,b,dit->query,a,tail),"DnA target attention");
+        head_major_attention_output=0;
+    } else if (ccv_sol) {
         const char *tau_text = h3_option("H3_SOL_TAU");
         float tau = dit->sol_tau > 0.0f ? dit->sol_tau
                   : tau_text ? (float)atof(tau_text) : 0.5f;

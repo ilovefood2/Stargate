@@ -14,7 +14,7 @@ def render_packet(packet, persistent, limit):
         root = Path(tmp)
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(packet,validate=True))) as z:
             for name in z.namelist():
-                if not re.fullmatch(r"worker\.py|job\.json|(?:first|last|ref[0-8])\.png",name):
+                if not re.fullmatch(r"(?:worker|tela_worker|tela_sm80|cuda_workbench|cuda_media|cuda_optim|cuda_weights|cuda_reuse|encoder_merge)\.py|state\.safetensors|input\d+\.(?:png|mp4|wav|latent)|job\.json|(?:first|last|ref[0-8])\.png",name):
                     raise ValueError("Invalid packet")
                 (root/name).write_bytes(z.read(name))
         env = dict(os.environ, SG_MODEL_DIR="/sg-models/h3" if persistent else str(root/"weights"))
@@ -25,4 +25,6 @@ def render_packet(packet, persistent, limit):
         stage = steps[-1].decode() if steps else "GPU check"
         if run.returncode or stage!="complete":
             return {"failed":stage}
+        if (root/"result.zip").is_file():
+            return {"bundle":base64.b64encode((root/"result.zip").read_bytes()).decode("ascii")}
         return {"result":base64.b64encode((root/"result.mp4").read_bytes()).decode("ascii")}

@@ -1,6 +1,11 @@
 // Advanced controls are opt-in. Off by default, including when replaying older jobs.
 const extraVideo = (() => {
   Object.assign(studioEnglish,{
+    "引导算法":"Guidance","主 LoRA 挂载":"Main LoRA","自动选择":"Automatic","融合":"Merge","旁路":"Bypass",
+    "SLG 跳层":"Skip layer guidance","层号（0–49）":"Layers (0–49)","生效区间":"Interval",
+    "替代引导需要 CFG 大于 1":"Alternative guidance requires CFG above 1",
+    "扩展引导和手动挂载仅限本机 MPS":"Custom guidance and manual mounting require local MPS",
+    "请检查 SLG 层号、强度和起止区间":"Check SLG layers, strength and interval",
     "二采后自动排超分":"Queue upscale after refinement",
     "仅本次生成。二采成片会保留，RelayVSR 另存 2×、24 fps 版本。":"For this generation only. Keep the refined export and create a separate RelayVSR 2× video at 24 fps.",
     "已保留二采成片，RelayVSR 2× 已排队":"Refined video saved. RelayVSR 2× queued.",
@@ -35,7 +40,7 @@ const extraVideo = (() => {
       <label class="sgLine"><input type="checkbox" id="xaRelay"><span>二采后自动排超分</span><small>RelayVSR 2×</small></label>
       <p class="sgMuted">仅本次生成。二采成片会保留，RelayVSR 另存 2×、24 fps 版本。</p>
     </div>
-    <p class="sgMuted">MPS · 关键帧、CFG 或 ControlNet 会切换到实验性 MPS，耗时和内存占用可能增加。请先关闭 Pika 和附加 LoRA。</p>
+    <p class="sgMuted">关键帧支持单段 Metal。CFG、ControlNet 和 Dial 需要实验性 MPS。</p>
     <div class="sgLine"><label for="xaDial">Dial 风格向量</label><button id="xaScan" type="button" class="text-btn">扫描 Dial 目录</button></div>
     <p class="sgMuted">选择本地 H3 Dial 文件夹，扫描后保存。使用 Dial 会切换到实验性 MPS，不支持 Pika、Pi-H3、换人及附加 LoRA。</p>
     <div class="sgLine"><select class="select sm" id="xaDial" style="flex:1;min-width:0" translate="no"></select>
@@ -44,6 +49,17 @@ const extraVideo = (() => {
     <p id="xaHold" class="sgMuted" hidden>锁定后，同一阶段的其他未锁定向量不会改变这个方向。强度可设为负数。</p>
     <div class="sgLine"><label for="xaCFG">CFG</label><input type="number" id="xaCFG" class="input sm" min="1" max="6" value="1" step=".1">
       <button class="text-btn" id="xaDefault">恢复默认</button></div>
+    <div class="sgLine"><label for="xaGuide">引导算法</label><select id="xaGuide" class="select sm">
+      <option value="">CFG</option><option value="zero_star">Zero-Star</option><option value="tcfg">TCFG</option>
+      <option value="norm">Norm</option><option value="apg">APG</option></select>
+      <label for="xaMount">主 LoRA 挂载</label><select id="xaMount" class="select sm">
+      <option value="">自动选择</option><option value="merge">融合</option><option value="bypass">旁路</option></select></div>
+    <label class="sgLine"><input type="checkbox" id="xaSlg">SLG 跳层</label>
+    <div id="xaSlgOptions" hidden><div class="sgLine"><label for="xaLayers">层号（0–49）</label>
+      <input class="input sm" id="xaLayers" value="7,8" maxlength="150"><label for="xaSkipStrength">强度</label>
+      <input class="input sm" id="xaSkipStrength" type="number" min="0.01" max="5" step=".01" value="1"></div>
+      <div class="sgLine"><span>生效区间</span><input class="input sm" type="number" id="xaFrom" min="0" max="1" value="0" step=".01">
+      – <input class="input sm" type="number" id="xaTo" min="0" max="1" value=".25" step=".01"></div></div>
     <textarea id="xaNegative" rows="2" class="input" placeholder="负面提示词（CFG 大于 1）" maxlength="4000"></textarea>
     <div class="sgLine"><label>指定帧 · 从 0 开始，24 fps</label><button id="xaAdd" class="text-btn">＋ 添加图片</button></div>
     <div id="xaGuides"></div>
@@ -147,6 +163,7 @@ const extraVideo = (() => {
       draw();
     }catch(err){toast(err.message,"error")}
   };
+  $("xaSlg").onchange=()=>$("xaSlgOptions").hidden=!$("xaSlg").checked;
   const relay=$("xaRelay");
   function showRelay(){
     $("xaRelayRow").hidden=!$("xaRefine").value;
@@ -162,6 +179,11 @@ const extraVideo = (() => {
     return requested;
   }
   function restore(p){
+    $("xaGuide").value=p.guidance_mode||"";$("xaMount").value=p.lora_mount||"";
+    $("xaSlg").checked=!!p.slg;$("xaSlg").onchange();
+    $("xaLayers").value=p.slg?.layers.join(",")||"7,8";$("xaSkipStrength").value=p.slg?.strength??1;
+    $("xaFrom").value=p.slg?.start??0;$("xaTo").value=p.slg?.end??.25;
+    if(p.slg||p.lora_mount)box.open=true;
     dials=(p.dials||[]).map(d=>({id:d.id,strength:d.strength,hold:!!d.hold}));
     drawDials();
     guides=(p.guides||[]).map(x=>({...x}));
@@ -194,6 +216,15 @@ const extraVideo = (() => {
     if($("xaRefine").value)p.refine={ratio:+$("xaRefine").value,strength:+$("xaAmount").value};
     if(+$("xaCFG").value!==1)p.cfg=+$("xaCFG").value;
     if($("xaNegative").value.trim())p.negative_prompt=$("xaNegative").value.trim();
+    if($("xaGuide").value){
+      if(!(p.cfg>1))throw Error(tr("替代引导需要 CFG 大于 1","Alternative guidance requires CFG above 1"));
+      p.guidance_mode=$("xaGuide").value;
+    }
+    if($("xaMount").value)p.lora_mount=$("xaMount").value;
+    if($("xaSlg").checked){
+      const layers=$("xaLayers").value.trim().split(/[,，\s]+/).filter(Boolean).map(Number);
+      p.slg={layers,strength:$("xaSkipStrength").valueAsNumber,start:$("xaFrom").valueAsNumber,end:$("xaTo").valueAsNumber};
+    }
     if(guides.length)p.guides=guides.map(g=>({...g}));
     if($("xaCtrl").value)p.control={...files,edges:$("xaCtrl").value!=="mask"&&$("xaEdge").checked,mode:$("xaCtrl").value,strength:+$("xaStrength").value,start:+$("xaStart").value,end:+$("xaEnd").value};
   }

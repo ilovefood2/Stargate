@@ -16,6 +16,25 @@ const workspaceTools=(()=>{
     <div class="sgLine"><label for="woMetal">Metal 视频加速</label><select class="select sm" id="woMetal">
       <option value="quality">画质优先 · BF16</option><option value="int8">速度优先 · INT8</option><option value="original">原始模式</option></select></div>
     <p id="woMetalHint" class="sgMuted">按可用内存缓存权重，不减少采样步数。M5 的 INT8 模式可能改变细节。原始模式关闭缓存和 INT8 加速。</p>
+    <div id="woLocalCache">
+      <label class="sgLine"><input type="checkbox" id="woResident">${tr("Metal · 跨任务复用模型，空闲 30 秒释放","Metal · Reuse across jobs, release after 30s")}</label>
+      <label class="sgLine"><input type="checkbox" id="woSteps">${tr("保存断点 · Euler / Pika / 长视频 Pin，复用原种子和参数续算","Checkpoints · Euler / Pika / Pin. Reuse settings and seed")}</label>
+      <details><summary class="sgLine">${tr("Metal 实验选项","Experimental Metal options")}</summary>
+        <label class="sgLine">Spark · ${tr("保留视频块","Video blocks kept")}
+          <select class="select sm" id="woSpark"><option value="">${tr("关闭","Off")}</option><option value="50">50%</option><option value="35">35%</option><option value="20">20%</option></select>
+        </label>
+        <label class="sgLine"><input type="checkbox" id="woDNA">${tr("DnA · 缓存参考 K/V，每 4 步刷新","DnA · Cache reference K/V for 4 steps")}</label>
+        <label class="sgLine"><input type="checkbox" id="woSpectral">${tr("Spectral · 先小画布，再扩展到原尺寸","Spectral · Start smaller and expand")}</label>
+        <label class="sgLine">Plato Keys
+          <select class="select sm" id="woPlato"><option value="">${tr("原编码器","Default encoder")}</option><option value="2">Qwen3-VL 2B</option><option value="4">Qwen3-VL 4B</option><option value="8">Qwen3-VL 8B</option></select>
+        </label>
+        <label class="sgLine">${tr("长视频衔接","Window overlap")}
+          <select class="select sm" id="woJoin"><option value="pin">Pin · ${tr("锁定前段","Lock tail")}</option><option value="warmup">Warmup · ${tr("前两步融合","Blend first two")}</option><option value="average">Average · ${tr("逐步融合","Blend each step")}</option></select>
+        </label>
+        <p class="sgMuted">${tr("可能改变画质或耗时。Plato 支持单段文字与图片，可在「模型路径 → 模型下载」安装。DnA 和 Spectral 请分开使用，关闭断点与采样复用。联合衔接需关闭镜头树。","May change quality or speed. Install Plato under Model paths → Model downloads for single clips with text or pictures. Use DnA or Spectral separately with checkpoints and reuse off. Disable take trees for joint windows.")}</p>
+      </details>
+      <label class="sgLine"><input type="checkbox" id="woReduce">${tr("Metal · 合并相邻令牌，可能损失细节","Metal · Pair adjacent tokens, may lose detail")}</label>
+    </div>
     <div class="sgLine"><label for="woReuse">采样复用</label><select class="select sm" id="woReuse">
       <option value="">关闭</option><option value="denoise">降噪 · 每 2 步</option><option value="core">主干 · 每 4 步</option></select></div>
     <p id="woReuseHint" class="sgMuted">限普通 Metal Euler 10 步以上。可能影响运动和细节，换人不生效。</p>
@@ -77,23 +96,40 @@ const workspaceTools=(()=>{
     [$("woLiveHint"),"缩略图通过 Colab 会话日志回传。","Thumbnail previews pass through Colab session logs."]
   ].map(([el,zh,en])=>[el,el.textContent,zh,en]);
   function accelerationLabels(){
-    const cuda=["colab","deepinfra_ssh"].includes(window.stargateCompute?.provider());
-    const ssh=window.stargateCompute?.provider()==="deepinfra_ssh";
+    $("woLocalCache").hidden=!!window.stargateCompute?.active?.();
+    const native=!!window.stargateCompute?.tela?.();
+    for(const id of ["woReuse","woLive","woMetal"])$(id).disabled=native;
+    const cuda=["colab","deepinfra_ssh","hyperstack"].includes(window.stargateCompute?.provider());
+    const ssh=({hyperstack:"Hyperstack SSH",deepinfra_ssh:"DeepInfra SSH"})[window.stargateCompute?.provider()];
     for (const [el,local,zh,en] of accelLabels){
       const text=tr(zh,en);
-      el.textContent=!cuda?local:ssh&&el.id==="woLiveHint"?tr("缩略图通过 SSH 回传。","Thumbnails are returned over SSH."):
-        ssh?text.replace("Colab","DeepInfra SSH"):text;
+      el.textContent=native&&el.id.endsWith("Hint")?tr("请在计算资源中设置原生 tela。","Configure native tela in Compute."):!cuda?local:ssh&&el.id==="woLiveHint"?tr("缩略图通过 SSH 回传。","Thumbnails are returned over SSH."):
+        ssh?text.replace("Colab",ssh):text;
     }
   }
   window.addEventListener("computechange",accelerationLabels);
-  $("sgPreferences").onclick=()=>{accelerationLabels();dialog.showModal()};
+  $("sgPreferences").onclick=async()=>{
+    accelerationLabels();
+    dialog.showModal();
+    if($("woLocalCache").hidden)return;
+    try {
+      const info=await api("/api/optional-weights");
+      for (const item of info.items||[]) {
+        if (!/^plato[248]$/.test(item.action))continue;
+        const opt=$("woPlato").querySelector('option[value="'+item.action.slice(-1)+'"]');
+        opt.textContent="Qwen3-VL "+item.action.slice(-1)+"B · "+(item.ready?tr("已安装","Installed"):tr("需下载","Download required"));
+        opt.title=item.path;
+      }
+    } catch { /* Backend checks availability again at submission. */ }
+  };
   $("woClose").onclick=()=>dialog.close();
   $("woTheme").value=preferences.theme==="light"?"light":"dark";
   $("woScale").value=preferences.zoom||"100";
   $("woNotify").checked=preferences.notify==="on";
   $("woMetal").value=["original","int8"].includes(preferences.metalMode)?preferences.metalMode:"quality";
   function display(){
-    document.documentElement.classList.toggle("sgLight",$("woTheme").value==="light");
+    preferences.theme=$("woTheme").value;
+    document.documentElement.classList.toggle("sgLight",preferences.theme==="light");
     const app=document.querySelector(".app");
     const zoom=Number($("woScale").value)/100||1;
     if(app){app.style.zoom=zoom;app.style.height=(100/zoom)+"vh"}
@@ -123,11 +159,15 @@ const workspaceTools=(()=>{
   };
   const refHelp=document.createElement("p");
   refHelp.id="woRefHelp";refHelp.className="sgMuted";
-  $("refPanel").append(refHelp);
+  const dragHint=document.createElement("p");
+  dragHint.id="woDragHint";dragHint.className="sgMuted";dragHint.hidden=true;
+  dragHint.textContent="拖动缩略图排序，素材编号同步更新。";
+  $("refPanel").append(dragHint,refHelp);
   const refOptions=document.createElement("div"),swapOptions=document.createElement("div");
   $("refImages").after(refOptions);$("vgRefs").after(swapOptions);
   function promptImages(swap=false){
     const list=swap?state.viggle.refs:state.refAssets.images;
+    if(swap && $("vgDragHint"))$("vgDragHint").hidden=list.filter(Boolean).length<2;
     const group=swap?swapOptions:refOptions;
     group.style.cssText="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px";
     group.replaceChildren();
@@ -148,28 +188,99 @@ const workspaceTools=(()=>{
     });
   }
   $("swEngine").addEventListener("change",()=>promptImages(true));
-  for(const [id,kind] of [["refImages","images"],["refVideos","videos"],["refAudios","audios"]]){
-    const grid=$(id);
-    let source=null;
+  document.addEventListener("keydown",e=>{
+    if(!e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.isComposing||e.repeat||document.querySelector("dialog[open]"))return;
+    const key=/^Digit([1-5])$/.exec(e.code);
+    if(!key)return;
+    const mode=document.querySelectorAll("#modeGroup .seg")[Number(key[1])-1];
+    if(mode){e.preventDefault();mode.click()}
+  });
+  function reorder(kind,a,b){
+    const swap=kind==="swap", image=kind==="image";
+    const items=swap?state.viggle.refs:image?imState.refs:state.refAssets[kind];
+    if(a===b||!items[a]||!items[b])return;
+    const before=items.filter(Boolean),next=before.slice();
+    next.splice(b,0,next.splice(a,1)[0]);
+    if(image){
+      if(imState.mask&&next[0]!==before[0]&&!studioLocale.confirm(tr("更改第一张图将移除手动蒙版，继续？","Changing the first image clears the manual mask. Continue?")))return;
+      imReferences(next);
+    }else{
+      items.splice(0,next.length,...next);
+      if(swap){
+        const pins=$("swPins").value.trim().split(/[,，\s]+/);
+        if(pins.length===before.length)$("swPins").value=next.map(x=>pins[before.indexOf(x)]).join(", ");
+        renderViggleRefs();
+      }else renderRefs();
+    }
+    const mapping=(old,list)=>old.map(item=>list.indexOf(item)+1);
+    const order=mapping(before,next);
+    const maps={};
+    if(kind==="videos"){
+      maps.video=order;
+      maps.audio=mapping(before.filter(v=>v.audioPath),next.filter(v=>v.audioPath));
+    }else if(kind==="audios"){
+      const bound=state.refAssets.videos.filter(v=>v.audioPath).length;
+      maps.audio=Array(bound).fill(null).concat(order.map(i=>i+bound));
+    }else maps.picture=order;
+    function rewrite(text,indices=maps){
+      return text.replace(/([<@]\s*(图片|图像|Picture|Image|视频|Video|音频|音乐|Audio)\s*)(\d+)(?=>|\b)/gi,
+        (_,prefix,type,n)=>{
+          const key=/^(视频|video)$/i.test(type)?"video":/^(音频|音乐|audio)$/i.test(type)?"audio":"picture";
+          return prefix+(indices[key]?.[+n-1]||n);
+        });
+    }
+    const field=$(image?"imPrompt":"prompt");
+    field.value=rewrite(field.value);
+    if(!image && typeof stargateBoard!=="undefined")stargateBoard.reorder?.(maps,rewrite);
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+    toast(tr("已排序，素材编号已同步","Reordered and updated media tags"));
+  }
+  for(const [id,kind,selector] of [["refImages","images"],["refVideos","videos"],["refAudios","audios"],["vgRefs","swap",".vg-ref.has"],["imRefs","image","button"]]){
+    const grid=$(id),match=selector||".ref-card.filled";
+    if(!grid)continue;
+    let source,target;
+    const index=el=>Number(el.dataset.idx??el.dataset.vgIdx);
+    const mark=el=>{target?.classList.remove("sgDropTarget");target=el;el?.classList.add("sgDropTarget")};
+    const reset=()=>{source=null;mark(null)};
     grid.addEventListener("dragstart",e=>{
-      source=e.target.closest(".ref-card.filled");
-      if(!source||!e.dataTransfer)return;
-      e.dataTransfer.setData("application/x-stargate-index",source.dataset.idx);
+      source=e.target.closest(match);
+      if(!source||!e.dataTransfer)return reset();
+      e.dataTransfer.setData("application/x-stargate-index",String(index(source)));
       e.dataTransfer.effectAllowed="move";
     });
-    grid.addEventListener("dragend",()=>{source=null});
-    grid.addEventListener("dragover",e=>{if(source)e.preventDefault()});
-    grid.addEventListener("drop",e=>{
-      const target=e.target.closest(".ref-card.filled");
-      if(!source||!target||!grid.contains(source))return;
+    grid.addEventListener("dragend",reset);
+    grid.addEventListener("dragleave",e=>{if(!grid.contains(e.relatedTarget))mark(null)});
+    grid.addEventListener("dragover",e=>{
+      if(!source||!grid.contains(source)||Array.from(e.dataTransfer?.types||[]).includes("Files"))return reset();
       e.preventDefault();e.stopPropagation();
-      const items=state.refAssets[kind],a=+source.dataset.idx,b=+target.dataset.idx;
-      source=null;
-      if(a===b)return;
-      items.splice(b,0,items.splice(a,1)[0]);renderRefs();
-      toast(tr("已排序，请核对提示词中的素材编号","Reordered. Check the media numbers in your prompt."));
+      mark(e.target.closest(match));
+      if(e.dataTransfer)e.dataTransfer.dropEffect="move";
+    },true);
+    grid.addEventListener("drop",e=>{
+      if(!source||Array.from(e.dataTransfer?.types||[]).includes("Files"))return reset();
+      const from=source,to=e.target.closest(match);reset();
+      if(!grid.contains(from)||!to)return;
+      e.preventDefault();e.stopPropagation();
+      reorder(kind,index(from),index(to));
+    },true);
+    grid.addEventListener("keydown",e=>{
+      if(!e.altKey||!["ArrowLeft","ArrowRight"].includes(e.key))return;
+      const from=e.target.closest(match);
+      if(!from)return;
+      e.preventDefault();
+      const a=index(from),b=a+(e.key==="ArrowLeft"?-1:1);
+      reorder(kind,a,b);
+      grid.querySelectorAll(match)[b]?.focus();
     });
   }
+  document.addEventListener("paste",e=>{
+    if(e.defaultPrevented||document.querySelector("dialog[open]"))return;
+    const files=Array.from(e.clipboardData?.files||[]).filter(f=>isKindFile(f,"images"));
+    if(!files.length || !["ref2v","viggle"].includes(state.mode))return;
+    e.preventDefault();
+    if(state.mode==="viggle")uploadViggleRefs(files);
+    else handleRefFiles("images",files);
+  });
   const videoOptions=document.createElement("div");
   $("refVideos").after(videoOptions);
   function guideOptions(){
@@ -183,7 +294,7 @@ const workspaceTools=(()=>{
     if(long){
       let range="";
       try{
-        const count=longVideo.timeline(+$("lvSecs").value,+$("lvWin").value,+$("lvOverlap").value,false).ranges.length;
+        const count=longVideo.timeline(+$("lvSecs").value,+$("lvWin").value,+$("lvOverlap").value,false,$("lvChain")?.checked&&$("lvLoop")?.checked&&!window.stargateCompute?.active?.()).ranges.length;
         range="0–"+(count-1);
       }catch{}
       info.textContent+=" "+tr("窗口 "+range+"，0 对应时间表 #1。留空使用全部窗口，绑定音频跟随视频。","Windows "+range+". 0 = timeline #1. Blank for all. Linked audio follows its video.");
@@ -230,6 +341,7 @@ const workspaceTools=(()=>{
     promptImages();
     document.querySelectorAll("#refPanel .ref-card.filled").forEach(el=>el.draggable=true);
     const {images,videos}=state.refAssets;
+    dragHint.hidden=![images,videos,state.refAssets.audios].some(list=>list.length>1);
     refHelp.textContent=videos.length?"视频引导动作。要替换表演者，请选「人物替换」。":
       images.length>=2?"多图提供外观参考，不按上传顺序定时。要规定动作发生时间，使用专家模式的指定帧或加入动作视频。":"";
   }
@@ -299,7 +411,15 @@ const workspaceTools=(()=>{
       live.lastElementChild.textContent=tr("采样预览","Sampling preview")+" · "+(data.progress||0)+"%";
     }
   }
+  $("refPanel").insertAdjacentHTML("beforeend",'<div id="woFaceRow"><label class="sgLine"><input id="woFace" type="checkbox">生成后自动修脸</label><p class="sgMuted">仅本次本机生成。以第一张人物图重绘最大的人脸，另存一条视频，最长 15 秒。多人请用局部换脸。</p></div>');
+  function faceOption(){
+    $("woFaceRow").hidden=!!$("lvOn")?.checked||!!window.stargateCompute?.active?.();
+    $("woFace").checked=false;
+  }
+  window.addEventListener("computechange",faceOption);
+  $("lvOn")?.addEventListener("change",faceOption);
   function mode(){
+    faceOption();
     frames.hidden=state.mode!=="flf2v";
     $("woAt").hidden=!["viggle","ref2v"].includes(state.mode);
     $("woItems").hidden=true;
@@ -318,21 +438,33 @@ const workspaceTools=(()=>{
     $(id).addEventListener("input",()=>{curve=""});
   function apply(p,board){
     saveGuides(p,board);
-    if(p.mode!=="viggle"||p.swap_engine==="metal"||["colab","deepinfra_ssh"].includes(window.stargateCompute?.provider()))p.metal_mode=$("woMetal").value;
-    if($("woLive").checked && p.sampler_name==="euler" && (p.mode!=="viggle"||p.swap_engine==="metal"))p.live_preview=true;
+    if(!window.stargateCompute?.active?.()){
+      if($("woSteps").checked && p.mode!=="viggle" && !p.longform?.chain)p.save_steps=true;
+      if($("woSpark").value)p.spark=$("woSpark").value;
+      if(p.mode==="ref2v" && $("woDNA").checked)p.dna=true;
+      if(p.mode!=="viggle" && !p.longform){
+        if($("woPlato").value)p.plato=$("woPlato").value;
+        if($("woSpectral").checked)p.spectral=true;
+      }
+      if(p.longform && !p.longform.chain && $("woJoin").value!=="pin")p.join_mode=$("woJoin").value;
+      if($("woResident").checked)p.resident=true;
+      if($("woReduce").checked)p.reduce_tokens=true;
+    }
+    if(p.mode!=="viggle"||p.swap_engine==="metal"||["colab","deepinfra_ssh","hyperstack"].includes(window.stargateCompute?.provider()))p.metal_mode=$("woMetal").value;
+    if(!window.stargateCompute?.tela?.() && $("woLive").checked && p.sampler_name==="euler" && (p.mode!=="viggle"||p.swap_engine==="metal"))p.live_preview=true;
     const inputs=p.mode==="ref2v"?state.refAssets.images:p.swap_engine==="metal"?state.viggle.refs:[];
     const selected=inputs.flatMap((item,i)=>item?.promptOnly?[i+1]:[]);
     if(selected.length)p.prompt_only_images=selected;
     if(p.mode==="viggle"||+$("woCrf").value!==14)p.crf=+$("woCrf").value;
     if(p.mode==="viggle")return;
-    if($("woReuse").value)p.reuse=$("woReuse").value;
+    if(!window.stargateCompute?.tela?.() && $("woReuse").value)p.reuse=$("woReuse").value;
     if($("duration").value==="frames"&&!$("lvOn")?.checked){
       const n=Number($("woCount").value);
       if(!Number.isInteger(n)||n<5||n>360)throw Error(tr("帧数范围 5–360","Use 5–360 frames"));
       p.length=n;p.seconds=n/24;p.duration_mode="manual";
     }
-    if(curve && !p.sigmas && p.sampler_name==="euler" && !p.guides?.length && !p.control && !p.cfg && !p.dials?.length &&
-      (curve==="25"&&p.steps===25&&!p.lora_name || curve==="turbo8"&&p.steps===8&&p.lora_name))p.tela_curve=curve;
+    if(curve && !p.slg && !p.lora_mount && !p.sigmas && p.sampler_name==="euler" && !p.guides?.length && !p.control && !p.cfg && !p.dials?.length &&
+      (curve==="25"&&p.steps===25&&!p.lora_name || curve==="turbo8"&&p.steps===8&&p.lora_name&&!state.loras.some(l=>l.name===p.lora_name&&l.fusion)))p.tela_curve=curve;
   }
   function restore(p){
     if(p.mode==="ref2v"&&p.refs){
@@ -345,6 +477,14 @@ const workspaceTools=(()=>{
     }
     $("woCrf").value=String(p.crf??14);
     $("woLive").checked=!!p.live_preview;
+    $("woSpark").value=p.spark||"";
+    $("woDNA").checked=!!p.dna;
+    $("woPlato").value=p.plato||"";
+    $("woSpectral").checked=!!p.spectral;
+    $("woJoin").value=p.join_mode||"pin";
+    $("woSteps").checked=!!p.save_steps;
+    $("woResident").checked=!!p.resident;
+    $("woReduce").checked=!!p.reduce_tokens;
     $("woReuse").value=p.reuse||"";
     curve=p.tela_curve||"";
     length();

@@ -95,7 +95,7 @@ int h3_continuation_latent_from_video(const char *model_dir,
     if (error && error_size) error[0] = '\0';
     if (!model_dir || !video_path || !latent_path ||
         render_width < 16 || render_height < 16 ||
-        (carry_frames != 22 && carry_frames != 39 && carry_frames != 56)) {
+        (carry_frames < 22 || carry_frames > 90 || (carry_frames-5)%17 != 0)) {
         snprintf(error, error_size, "invalid continuation source arguments");
         return 0;
     }
@@ -104,9 +104,9 @@ int h3_continuation_latent_from_video(const char *model_dir,
     const int width = latent_w * H3_VAE_SPATIAL_RATIO;
     const int height = latent_h * H3_VAE_SPATIAL_RATIO;
     const int frames = carry_frames;
-    const int steps = h3_video_latent_t(frames);          /* 7, 12 or 17 */
+    const int steps = h3_video_latent_t(frames);          /* 7 to 27 */
     const h3_temporal_shape temporal = h3_temporal(frames);
-    const int audio_t = temporal.audio_t;                 /* 37, 65 or 93 */
+    const int audio_t = temporal.audio_t;                 /* 37 to 150 */
     const size_t area = (size_t)width * height;
     const size_t plane = (size_t)latent_w * latent_h;
 
@@ -376,6 +376,11 @@ int h3_reference_canvas(const h3_ctx *ctx, const h3_params *params,
                                int render_width, int render_height,
                                int source_width, int source_height,
                                int *width, int *height) {
+    if (reference->kind == H3_REFERENCE_IMAGE && params->reference_image_pixels &&
+        params->reference_image_size == H3_REFERENCE_IMAGE_MATCH &&
+        (int64_t)render_width * render_height > params->reference_image_pixels)
+        return h3_reference_image_canvas(source_width, source_height,
+            params->reference_image_pixels, 1, 0, width, height);
     if (reference->kind == H3_REFERENCE_IMAGE)
         return h3_reference_image_canvas(
             source_width, source_height, render_width, render_height,

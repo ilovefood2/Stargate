@@ -1,0 +1,62 @@
+[
+  {
+    "id": "stargate-drama",
+    "zh": "全自动影视",
+    "en": "Story to film",
+    "desc": "将小说、剧本或故事改编成 Stargate 短剧，制作角色、场景、时间轴、分镜和配音表。",
+    "summary": "Turn a story into a cast, locations, shot list and dialogue timeline.",
+    "mode": "ref2v",
+    "images": 1,
+    "version": "1.1.0"
+  },
+  {
+    "id": "stargate-presenter",
+    "zh": "全能数字人",
+    "en": "Talking portrait",
+    "desc": "从人物照、台词或口播录音制作 Stargate 数字人口播、动作和分镜。",
+    "summary": "Plan speech, pauses and gestures around a portrait or recording.",
+    "mode": "ref2v",
+    "images": 1,
+    "version": "1.0.0"
+  },
+  {
+    "id": "stargate-swap",
+    "zh": "动作迁移与人物替换",
+    "en": "Character swap",
+    "desc": "为 Stargate 源视频换人、局部换脸、双人替换或动作迁移编写分镜和参考图分配。",
+    "summary": "Replace an actor or transfer a performance from a source clip.",
+    "mode": "viggle",
+    "images": 1,
+    "version": "1.1.0"
+  },
+  {
+    "id": "stargate-dance",
+    "zh": "舞蹈动作迁移",
+    "en": "Dance transfer",
+    "desc": "将舞蹈源视频的节奏、步法和运镜迁移给 Stargate 中指定人物。",
+    "summary": "Keep footwork, weight shifts and camera movement in sync.",
+    "mode": "viggle",
+    "images": 2,
+    "version": "1.1.0"
+  },
+  {
+    "id": "stargate-mv",
+    "zh": "MV 分镜提示词",
+    "en": "Music video storyboard",
+    "desc": "根据已有音乐的时间标记和人物参考图规划 Stargate MV 镜头，输出双语分镜提示词。",
+    "summary": "Match visual transitions to cue times and write bilingual shot prompts.",
+    "mode": "ref2v",
+    "images": 1,
+    "version": "1.0.0"
+  },
+  {
+    "id": "stargate-reference",
+    "zh": "H3 参考生视频提示词",
+    "en": "H3 reference prompts",
+    "desc": "将想法和一至多张参考图写成 Stargate H3 六段式参考视频提示词。",
+    "summary": "Build a six-part H3 prompt from still images.",
+    "mode": "ref2v",
+    "images": 1,
+    "version": "1.1.0"
+  }
+]

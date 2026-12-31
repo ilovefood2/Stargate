@@ -31,6 +31,9 @@ enum {
     H3_LORA_INNER = H3_LORA_HEADS * H3_LORA_HEAD_DIM,
     H3_LORA_FFN = 14336,
     H3_LORA_DIT_BLOCKS = 50,
+    /* One extra curve projection after the 50 transformer blocks. */
+    H3_LORA_FINAL = H3_LORA_DIT_BLOCKS,
+    H3_LORA_CURVES = H3_LORA_DIT_BLOCKS + 1,
     H3_LORA_REFINER_BLOCKS = 2,
     H3_MAX_LORAS = 8,
 };
@@ -58,6 +61,7 @@ typedef enum {
     H3_LORA_ROLE_A = 1,
     H3_LORA_ROLE_B = 2,
     H3_LORA_ROLE_ALPHA = 3,
+    H3_LORA_ROLE_DIFF_B = 4,
 } h3_lora_role;
 
 typedef enum {
@@ -69,7 +73,7 @@ typedef enum {
 
 typedef struct {
     int refiner;          /* 0: DiT blocks, 1: token refiner */
-    int block;
+    int block;           /* H3_LORA_FINAL for the final AdaLN projection */
     int projection;       /* H3_LORA_QKV .. H3_LORA_FC2 */
     h3_lora_part part;
     h3_lora_role role;
@@ -117,13 +121,15 @@ int h3_lora_set_apply_bf16(h3_lora_set *set, h3_gpu *gpu, int refiner,
 int h3_lora_set_apply_int8(h3_lora_set *set, h3_gpu *gpu, int refiner,
                            unsigned block, int projection,
                            h3_gpu_tensor *weight, h3_gpu_tensor *scales);
-/* The stacked AdaLN curve-branch delta of one block, [96768, rank] F32 on
+/* Stacked AdaLN curve delta, [96768, rank] or [10752, rank] for the final layer, on
  * the host (sum of strength * B @ A over the adapters), or NULL when no
  * adapter has one; *rank receives the curve dimension the factors expect.
  * The AdaLN schedule adds it to the checkpoint's curve projection weight
  * (h3_dit_schedule_precompute_curve). H3_LORA_NO_ADALN=1 ignores them. */
 const float *h3_lora_set_adaln_delta(const h3_lora_set *set, unsigned block,
                                      uint32_t *rank);
+/* The pruned adapter's diff_b already includes its alpha/rank scale. */
+const float *h3_lora_set_adaln_bias(const h3_lora_set *set, unsigned block);
 int h3_lora_set_has_adaln(const h3_lora_set *set);
 
 #endif

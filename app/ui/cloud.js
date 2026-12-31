@@ -1,7 +1,8 @@
 // Compute selection is session-only. Never activate it by restoring a draft or a history item.
 const videoCloud = (() => {
   const tr=(zh,en)=>document.documentElement.lang==="en"?en:zh;
-  const names={local:"Mac",colab:"Colab",runpod:"RunPod",modal:"Modal",deepinfra:"DeepInfra",deepinfra_ssh:"DeepInfra SSH"};
+  const names={local:"Mac",colab:"Colab",runpod:"RunPod",modal:"Modal",deepinfra:"DeepInfra",deepinfra_ssh:"DeepInfra SSH",hyperstack:"Hyperstack SSH"};
+  const isSSH=provider=>["deepinfra_ssh","hyperstack"].includes(provider);
   const post=(action,body)=>api("/api/cloud/"+action,{method:"POST",
     headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const entry=document.createElement("button");
@@ -316,7 +317,7 @@ const videoCloud = (() => {
     $("computeBalance").disabled=false;
     showAccount();
   }
-  const usesWorkbench=()=>["colab","deepinfra","deepinfra_ssh"].includes(selected.provider);
+  const usesWorkbench=()=>!!selected.tela||isSSH(selected.provider)||["colab","deepinfra"].includes(selected.provider);
   const login=value=>window.webkit.messageHandlers.folders.postMessage("cloudLogin:"+value);
   const status={};
   const showAccount=()=>{$("computeAccount").textContent=status[$("computeProvider").value]||tr("尚未验证","Not checked")};
@@ -353,19 +354,19 @@ const videoCloud = (() => {
     }
   }
   const button=(id,zh,en)=>'<button type="button" class="text-btn" id="'+id+'">'+tr(zh,en)+'</button>';
-  const cacheText=provider=>({
-    deepinfra_ssh:tr("节点用户目录会保留已校验权重和独立 Python 环境。任务素材与成片使用临时目录。","Keep verified weights and isolated Python environments in the node home. Job files use temporary storage."),
+  const cacheText=provider=>isSSH(provider)?tr("节点用户目录会保留已校验权重和独立 Python 环境。任务素材与成片使用临时目录。","Keep verified weights and isolated Python environments in the node home. Job files use temporary storage."):({
     colab:tr("挂载 Google Drive，运行时可访问该账号的云盘。模型写入 MyDrive/Stargate-H3。","Mount Google Drive. The runtime can access your Drive. Models go in MyDrive/Stargate-H3."),
     modal:tr("将创建或复用 Modal 卷 stargate-h3-cache，存储可能持续计费。","Create or reuse Modal volume stargate-h3-cache. Storage charges may continue."),
     runpod:tr("将创建或复用 120 GB 网络卷 stargate-h3-cache，释放 GPU 后卷仍计费。","Create or reuse a 120 GB network volume, stargate-h3-cache. Storage is billed after GPU release.")
   })[provider];
-  const engine=()=>({colab:"Colab · CUDA",deepinfra_ssh:"DeepInfra SSH · CUDA",deepinfra:"DeepInfra · API",modal:"Modal · CUDA",runpod:"RunPod · CUDA"})[selected.provider]||tr("Apple Silicon · 本地推理","Apple Silicon · Local");
+  const engine=()=>selected.tela?"tela 0.6.3 · "+selected.gpu:({colab:"Colab · CUDA",deepinfra_ssh:"DeepInfra SSH · CUDA",hyperstack:"Hyperstack · CUDA",deepinfra:"DeepInfra · API",modal:"Modal · CUDA",runpod:"RunPod · CUDA"})[selected.provider]||tr("Apple Silicon · 本地推理","Apple Silicon · Local");
   function draw(){
     const c=selected;
     showRuntimeBar();
     if($("computeEngine"))$("computeEngine").textContent=engine();
     entry.classList.toggle("remote",c.provider!=="local");
-    $("computeValue").textContent=c.provider==="local"?"Mac · Metal / MPS":names[c.provider]+" · "+(c.provider==="deepinfra"?"API":c.gpu==="auto"?(c.provider==="colab"?tr("自动","Auto"):"H100"):c.gpu)+(c.provider==="deepinfra_ssh"?" #"+c.index:c.web?tr(" · 网页"," · Web"):c.provider==="colab"?ramLabel(c.gpu):"");
+    $("computeValue").textContent=c.provider==="local"?"Mac · Metal / MPS":names[c.provider]+" · "+(c.provider==="deepinfra"?"API":c.gpu==="auto"?(c.provider==="colab"?tr("自动","Auto"):"H100"):c.gpu)+(isSSH(c.provider)?" #"+c.index:c.web?tr(" · 网页"," · Web"):c.provider==="colab"?ramLabel(c.gpu):"");
+    if(c.tela)$("computeValue").textContent+=" · tela";
     if(c.public_project)$("computeValue").textContent+=tr(" · 公共 API"," · Public API");
     if(footer)footer.textContent=c.provider==="local"?initialText:c.web?webBilling():"每个云端任务需确认上传和费用";
   }
@@ -387,9 +388,11 @@ const videoCloud = (() => {
     $("computeWeb").disabled=!!runtime;
     $("computePublic").disabled=!!runtime;
     $("computeApply").disabled=recovering||!local&&!details.installed[name];
+    $("computeFallback").disabled=false;
+    $("computeWorkflow").hidden=false;
     if(local||recovering)return;
     const apiMode=name==="deepinfra",colab=name==="colab",host=window.webkit?.messageHandlers?.folders;
-    const ssh=name==="deepinfra_ssh";
+    const ssh=isSSH(name);
     $("sshPanel").hidden=!ssh;
     $("computeAccountBox").hidden=ssh;
     $("colabRAM").hidden=!colab;
@@ -415,7 +418,9 @@ const videoCloud = (() => {
     $("computeResolution").parentElement.hidden=!apiMode;
     $("computeRate").parentElement.hidden=apiMode;
     $("computeCache").parentElement.hidden=apiMode||publicApi;
-    $("computeWorkflow").textContent=ssh?
+    $("computeWorkflow").textContent=name==="hyperstack"?
+      tr("每个任务使用一张显卡。默认使用标准 CUDA。A100、H100 和 H200 的原生 tela 需单独开启实验编译。","Each job uses one GPU. Standard CUDA is the default. Native tela on A100, H100 and H200 requires the experimental build."):
+      ssh?
       tr("连接已分配的节点，沿用工作台模型、LoRA 和 CUDA 优化。公钥登记后仍需取得节点地址。","Use workbench models, LoRAs and CUDA on an existing node. A registered key still needs a node address."):
       apiMode?
       tr("托管 API · Wan 3.0 视频、Qwen Image 3.0 Pro 图片、LTX 放大。无法加载本地 H3 模型或换人流程。","Hosted API · Wan 3.0 video, Qwen Image 3.0 Pro, LTX Upscale. H3 weights and swaps are unavailable."):
@@ -443,6 +448,8 @@ const videoCloud = (() => {
     if(colab&&runtime?.name)$("computeCache").checked=runtime.cache;
     $("computeUnit").textContent=ssh?tr("整机 USD/h","node USD/h"):name==="colab"?"CU/h":"USD/h";
     if(ssh)sshPanel.show(reset);
+    window.stargateTela?.mount(name,details,selected,tr,reset);
+    if(ssh)sshPanel.syncEngine();
     $("computeBalance").hidden=!colab&&!apiMode;
     $("computeAccount").hidden=!colab&&!apiMode;
     $("computeSwitch").hidden=(!colab&&!apiMode)||!host;
@@ -456,8 +463,8 @@ const videoCloud = (() => {
       if(colab)$("computeNote").textContent=tr("首次使用点「打开终端登录」，按提示授权。「验证账号」仅查询资格、活动会话和余额，不会申请 GPU。","Sign in via Terminal, then verify GPU eligibility, sessions and balance without requesting a GPU.");
       if(apiMode)$("computeNote").textContent=tr("在终端隐藏输入密钥，保存到 macOS 钥匙串。验证连接只检查授权。","Enter the key privately in Terminal to save in macOS Keychain. Verification checks access only.");
     }
-    $("computeCommand").hidden=apiMode||!!host;
-    const [client,action]={deepinfra_ssh:["",""],deepinfra:["",""],colab:["colab","usage"],runpod:["rp","login"],modal:["modal","setup"]}[name];
+    $("computeCommand").hidden=ssh||apiMode||!!host;
+    const [client,action]=ssh?["",""]:{deepinfra:["",""],colab:["colab","usage"],runpod:["rp","login"],modal:["modal","setup"]}[name];
     $("computeCommand").value="'"+(details.tools+"/"+client).replaceAll("'","'\\''")+"' "+action;
     $("computeCacheInfo").textContent=web?tr("请先在网页挂载 Drive。Stargate 不会为网页环境自动挂载。","Mount Drive in the browser first. Stargate will not mount it for web runtimes."):cacheText(name);
     $("computeCacheInfo").hidden=apiMode||publicApi||!$("computeCache").checked;
@@ -470,7 +477,7 @@ const videoCloud = (() => {
     dialog.innerHTML='<header><h2 id="computeTitle">'+tr("计算资源","Compute")+'</h2>'+button("computeClose","取消","Cancel")+'</header>'+
       '<section id="colabSession" class="sgComputeBox" hidden><strong id="colabSessionName" translate="no"></strong><p id="colabSessionNote"></p>'+button("colabRelease","手动释放环境","Release runtime")+button("colabForget","仅清除本机记录…","Clear local record only…")+'</section>'+
       '<output role="status" id="colabReleaseInfo"></output>'+
-      '<label>'+tr("计算平台","Compute provider")+'<select class="select" id="computeProvider"><option value="local">'+tr("本地 Mac","Local Mac")+'</option><option value="colab">Google Colab</option><option value="runpod">RunPod</option><option value="modal">Modal</option><option value="deepinfra_ssh">DeepInfra · SSH GPU</option><option value="deepinfra">DeepInfra · API</option></select></label>'+
+      '<label>'+tr("计算平台","Compute provider")+'<select class="select" id="computeProvider"><option value="local">'+tr("本地 Mac","Local Mac")+'</option><option value="colab">Google Colab</option><option value="runpod">RunPod</option><option value="modal">Modal</option><option value="hyperstack">Hyperstack · SSH GPU</option><option value="deepinfra_ssh">DeepInfra · SSH GPU</option><option value="deepinfra">DeepInfra · API</option></select></label>'+
       '<p id="computeLocal">'+tr("使用当前工作台的模型和参数。每次启动默认在 Mac 生成。","Use the models and settings on this Mac. Each launch starts in local mode.")+'</p>'+
       '<div id="cloudControls"><section id="sshPanel" hidden></section>'+
       '<section id="webPicker" hidden><div class="sgComputeRow" id="colabRoutes"><label class="sgComputeCheck"><input type="radio" name="colabRoute" id="computeWeb">'+tr("网页连接（推荐）","Web (recommended)")+'</label>'+
@@ -491,7 +498,7 @@ const videoCloud = (() => {
       '<p>'+tr("只尝试确认单中的卡，每种一次。显存和 CU 费率随卡型变化。","Only reviewed cards, once each. VRAM and CU rates vary by GPU.")+'</p></div>'+
       '<div id="managedKeep"><label class="sgComputeCheck"><input type="checkbox" id="computeKeep">'+tr("任务完成后保留环境","Keep runtime after each job")+'</label>'+
       '<p>'+tr("下一次复用同一台 GPU 和已下载的模型，无需挂载云盘。空闲或退出应用后仍可能消耗 CU，请手动释放。失败、取消或超时会请求释放。","Reuse this GPU and downloaded weights without Drive. Idle time may cost CU even after quitting. Release manually. Failed, cancelled or timed-out runs request release.")+'</p></div></div>'+
-      '<p id="computeEligibility" role="status" hidden></p><p id="computeWorkflow"></p>'+
+      '<section id="telaPanel" class="sgComputeBox" hidden></section><p id="computeEligibility" role="status" hidden></p><p id="computeWorkflow"></p>'+
       '<div class="sgComputeRow"><label>'+tr("超时（分钟）","Timeout (min)")+'<input id="computeMinutes" type="number" min="5" max="120" class="select" required></label>'+
       '<label>'+tr("估算费率 · ","Estimate · ")+'<span id="computeUnit"></span><input class="select" id="computeRate" type="number" min="0" max="10000" step="any" placeholder="'+tr("选填","Optional")+'"></label></div>'+
       '<p id="computeBilling"></p>'+
@@ -553,8 +560,37 @@ const videoCloud = (() => {
       if(usingWeb()&&(!web||web.ref!==webReady))return;
       if(publicApi&&!publicReady())return;
       if(web?.confirm_ram&&!window.confirm(tr("Colab 接口报告 STANDARD，无法独立验证 High-RAM。已在网页确认这台 A100 的 High-RAM 开关开启，并继续使用该环境？","The API reports STANDARD. Have you confirmed High-RAM is checked in Colab and want to use this A100?")))return;
+      const native=details.tela_gpus?.[provider]&&window.stargateTela?.read();
+      const sshChoice=isSSH(provider)?sshPanel.config():null;
+      const targetGPU=sshChoice?.gpu||$("computeGPU").value;
+      const hopper=["H100","H200"].includes(targetGPU);
+      if(native&&((native.sm90==="build")!==hopper)){
+        $("computeEligibility").hidden=false;
+        $("computeEligibility").textContent=tr("H100 / H200 需开启 SM90 实验编译和自检，其他显卡请关闭此选项。","Enable SM90 build and tests only for H100 / H200.");
+        return;
+      }
+      if(native?.warm==="90"&&(!hopper||!sshChoice?.cache||native.checkpoint!=="0")){
+        $("computeEligibility").hidden=false;
+        $("computeEligibility").textContent=tr("显存驻留需 H100 / H200、跨任务模型缓存，并关闭断点。","Warm reuse needs H100 / H200 with model caching on and checkpoints off.");
+        return;
+      }
+      if(native&&hopper&&native.model==="nvfp4"){
+        $("computeEligibility").hidden=false;
+        $("computeEligibility").textContent=tr("H100 / H200 不支持 NVFP4，请使用 INT8 或 W4A8。","H100 / H200 require INT8 or W4A8 instead of NVFP4.");
+        return;
+      }
+      if(native&&((native.sm80==="build")!==(targetGPU==="A100"))){
+        $("computeEligibility").hidden=false;
+        $("computeEligibility").textContent=tr("A100 需要开启实验编译和自检，其他显卡请关闭此选项。","Enable the experimental build only for A100. Disable it for other GPUs.");
+        return;
+      }
+      if(native&&!details.tela_gpus[provider].includes(sshChoice?.gpu||$("computeGPU").value)){
+        $("computeEligibility").hidden=false;
+        $("computeEligibility").textContent=tr("原生 tela 请选择 ","Native tela requires ")+details.tela_gpus[provider].join(" / ");
+        return;
+      }
       const was=usesWorkbench();
-      selected=provider==="deepinfra_ssh"?sshPanel.config():provider==="deepinfra"?{provider,resolution:$("computeResolution").value,minutes:Number($("computeMinutes").value)}:{provider,gpu:$("computeGPU").value||"auto",profile:provider==="colab"?"workbench":$("computeProfile").value,
+      selected=sshChoice?sshChoice:provider==="deepinfra"?{provider,resolution:$("computeResolution").value,minutes:Number($("computeMinutes").value)}:{provider,gpu:$("computeGPU").value||"auto",profile:provider==="colab"?"workbench":$("computeProfile").value,
         cache:$("computeCache").checked,minutes:Number($("computeMinutes").value),rate:Number($("computeRate").value)};
       if(provider==="colab"){
         acknowledgedJob=failedJob;
@@ -568,6 +604,7 @@ const videoCloud = (() => {
         else if(!runtime)selected.fallback=$("computeFallback").checked;
         if(web?.confirm_ram)selected.web_ram_confirmed=true;
       }
+      if(native){ selected.tela=native; selected.profile="workbench"; delete selected.fallback; }
       draw();
       checkService();
       if(was!==usesWorkbench()&&typeof refreshComputeCatalog==="function")refreshComputeCatalog();
@@ -620,7 +657,7 @@ const videoCloud = (() => {
     if(plan.sshTarget)$("reviewGPU").textContent+=" · #"+c.index+" · "+plan.sshTarget;
     $("reviewJob").textContent=(plan.format||plan.width+" × "+plan.height+(plan.seconds?" · "+plan.seconds.toFixed(2)+" s":""))+
       (plan.windows>1?" · "+plan.windows+tr(" 个窗口"," windows"):"")+(plan.seed!=null?" · Seed "+plan.seed:"");
-    if(c.provider==="colab"&&smallCard(c.gpu))$("reviewJob").textContent+=" · "+vramWarning;
+    if((c.provider==="colab"&&smallCard(c.gpu))||(isSSH(c.provider)&&c.gpu==="A4000"))$("reviewJob").textContent+=" · "+vramWarning;
     if(c.provider==="colab"&&["A100","L4"].includes(c.gpu)&&params.swap_engine==="metal"&&
        params.short_edge>=736&&params.swap_window>73&&plan.seconds*24>73&&!params.face_crop){
       $("reviewJob").textContent+=tr(" · 长窗口可能超出显存。可取消后将换人窗口改为 73 帧，保留完整时长。"," · Long windows may exceed VRAM. Cancel and select 73 frames for shorter windows at full duration.");
@@ -651,6 +688,12 @@ const videoCloud = (() => {
       tr("复用环境内已校验的权重，仅下载缺失或损坏的模型。","Reuse verified weights on this runtime. Download only missing or damaged weights."):
       tr("仅本次运行使用模型缓存","Temporary model cache");
     $("reviewCache").hidden=!!plan.deepinfra;
+    if(c.provider==="hyperstack" && (params.mode==="magi2"||params.magi_refine_source)){
+      const folder=params.mode==="magi2"?"/ephemeral/data/models/MAGI-2":"/ephemeral/data/h3-refine/models";
+      $("reviewCache").textContent=c.cache?
+        tr("模型缓存在节点临时盘 ","Model cache on node scratch disk ")+folder+tr("。释放实例后缓存可能清空。"," · Cache may be lost when released."):
+        tr("缓存关闭。权重存入节点临时目录，正常结束后清理。","No cache. Temporary model files are removed on normal exit.");
+    }
     $("reviewPrompt").textContent=[plan.prompt,plan.negative].filter(Boolean).join("\n− ");
     $("reviewPrompt").hidden=!$("reviewPrompt").textContent;
     for (const key of plan.photos){
@@ -695,6 +738,10 @@ const videoCloud = (() => {
       const request=selected;
       const plan=await post("prepare",{...body,cloud:request});
       const c=plan.cloud;
+      if(request.tela&&(!c.tela||c.gpu!==request.gpu||c.fallback||c.backups?.length||Object.entries(request.tela).some(([k,v])=>c.tela[k]!==v))){
+        await post("discard",{ticket:plan.ticket});
+        throw Error(tr("tela 设置或显卡已改变，请重新确认。","tela settings or GPU changed. Review again."));
+      }
       if((request.public_project||c.public_project)&&(c.provider!=="colab"||c.profile!=="workbench"||
           c.public_project!==request.public_project||c.gpu!==request.gpu||c.high_ram!==request.high_ram||
           c.keep||c.cache||c.web||c.reuse||c.fallback||c.backups?.length)){
@@ -708,7 +755,7 @@ const videoCloud = (() => {
       return await post("confirm",{ticket:plan.ticket});
     }finally{reviewing=false}
   }
-  return {submit,usesWorkbench,engine,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local"};
+  return {submit,usesWorkbench,engine,tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local"};
 })();
 
 window.stargateCompute=videoCloud;

@@ -70,6 +70,8 @@ typedef struct {
      * keyframe_audio_start (in audio steps from the start of the clip). */
     int keyframe_audio_t;
     double keyframe_audio_start;
+    int suffix_audio_t;
+    double suffix_audio_start;
 } h3_layout_spec;
 
 typedef struct {

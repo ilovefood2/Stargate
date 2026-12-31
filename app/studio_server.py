@@ -6,6 +6,7 @@ from urllib.parse import urlsplit,unquote,parse_qs
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 if __name__=="__main__":os.chdir(sys.argv[1])
 import jobs as j
+import takes
 import model_paths as mp
 import image_models as im
 import duration
@@ -14,12 +15,14 @@ import colab_lease
 import materials
 import optional_weights
 import storyboard, model_scan, finishing, mcp_local, refmods
+from glimmer import Assistant
 from jobs import ROOT,RT,UPLOADS,HISTORY,require,GIB
 from webui import page
 os.umask(0o077)
 prefix="/"+secrets.token_urlsafe(32)+"/"
 guard=threading.RLock()
 assets=materials.Library(UPLOADS)
+glimmer=Assistant()
 logs=collections.deque(maxlen=500)
 tasks={}
 waiting=queue.Queue()
@@ -94,6 +97,17 @@ def image_progress(line):
     return clean
 
 def stage(t,line):
+    if line.startswith("INPUT "):
+        t.update(input_stage=line[6:86],note=line[6:86],step=None,total=None,progress=0)
+        return True
+    if not line.startswith(("PROGRESS video VAE encoder ","PROGRESS Qwen vision ")):
+        if line.startswith(("PROGRESS ","STAGE ")):t.pop("input_stage",None)
+    if line.startswith("STAGE 人物设定图 "):
+        t["sheet_view"]=line[6:]
+        t.pop("sampling",None)
+        t.pop("first_step",None)
+    elif line.startswith("STAGE 合成人物设定图"):
+        t.pop("sheet_view",None)
     m=re.match(r'PROGRESS (.+) (\d+)/(\d+)',line)
     if m and int(m[3])>0:
         current,total=int(m[2]),int(m[3])
@@ -142,6 +156,7 @@ def job_status(k):
             try:data["preview_version"]=str((HISTORY/k/"preview.jpg").stat().st_mtime_ns)
             except OSError:pass
         data.pop("waiting_line",None)
+        data.pop("face_plan",None)
         end=data.pop("finished",time.monotonic())
         queued=data.pop("queued_at",end)
         start=data.pop("started",None)
@@ -189,9 +204,18 @@ def submit(body,*,ticket=None):
         timing=duration.apply(body["params"],j.media)
     with guard:
         require(not refmods.busy(),"RefMod 正在提取，请稍后提交生成任务")
+        require(not glimmer.local_busy() or "cloud" in body,"请先等待或停止 Glimmer")
         # One-shot request, deliberately absent from reusable job.json/presets.
         relay=body.get("auto_relay",False)
         spec=j.resolve(body)
+        face=body.pop("auto_face",False) if ticket is None else False
+        require(type(face) is bool,"自动修脸设置无效")
+        if face:
+            p=body["params"]
+            require(not relay and p["mode"]=="ref2v" and spec["backend"]=="metal" and
+                    not spec.get("longform") and not spec.get("finish_op") and spec["seconds"]<=15 and
+                    p.get("refs",{}).get("images") and "hyperflow" not in body["model"].lower(),
+                    "自动修脸需要本机 H3 参考生成、第一张人物图和不超过 15 秒的片段，不能同时自动超分")
         if spec.get("cloud",{}).get("provider")=="colab":
             require(not releasing_colab,"Colab 正在释放，请稍后重新提交")
             colab_lease.match(spec["cloud"])
@@ -201,7 +225,7 @@ def submit(body,*,ticket=None):
         require(type(relay) is bool and (not relay or
                 (spec.get("local_backend",spec["backend"])=="metal" and spec.get("refine") and not spec.get("finish_op"))),
                 "自动超分需要启用潜空间二采")
-        require(spec["backend"]!="mps" or j.PY.is_file(),"没有找到 PyTorch 环境")
+        require(spec["backend"] not in ("mps","ideogram") or j.PY.is_file(),"没有找到 PyTorch 环境")
         require(len(active())<8,"队列已满")
         image=spec["mode"]=="image"
         if image:require(not any(tasks[k].get("image") for k in active()),"已有图片任务，请等待完成")
@@ -209,34 +233,88 @@ def submit(body,*,ticket=None):
         dest=HISTORY/k
         dest.mkdir()
         settings=dict(body["params"],model=body.get("model",""),backend=spec["backend"])
+        if spec.get("requested_canvas"):
+            settings["sampling_canvas"]=[spec["width"],spec["height"]]
+        if "take_import" in body:
+            settings=dict(mode="excerpt",width=spec["width"],height=spec["height"],
+                          seconds=spec["seconds"],source=body["take_import"])
+        if spec.get("take_hd"):
+            settings.update(width=spec["take_hd"]["width"],height=spec["take_hd"]["height"])
+        if spec.get("export_range"):
+            first,last=spec["export_range"]
+            if first or last!=spec["frames"]:
+                settings=dict(mode="excerpt",length=last-first,seconds=(last-first)/24,
+                              width=spec["width"],height=spec["height"],sources=[body["take_edit"]["source"]])
+        if "take_edit" in body:
+            settings.update(take=body["take_edit"],finish_op="take")
         if spec["backend"]=="cloud":
             if spec.get("workbench"):
                 settings["cloud_render"]=dict(spec["cloud"],steps=spec.get("steps"),sampler=spec.get("sampler"),
                     weights=spec["weight_names"],windows=spec["windows"])
                 if settings["cloud_render"].pop("public_project",None):
                     settings["cloud_render"]["allocation_api"]="public"
+                if spec.get("tela"):
+                    settings.update(width=spec["width"],height=spec["height"],seed=spec["seed"])
+                    settings["cloud_render"]["engine"]="tela"
                 if "cuda" in spec:settings["cloud_render"]["cuda"]=spec["cuda"]
             else:settings["cloud_render"]=dict(spec["cloud"],steps=4,sampler="euler")
         if image:
-            settings.update(image_label=spec["weight_names"]["base"] if spec.get("api_kind") else "MiniMax H3 Image" if spec.get("local_backend",spec["backend"])=="h3_image" else im.label(Path(spec["model"])),image_path=spec["model"])
+            settings.update(image_label="Ideogram 4.6 dev" if spec["backend"]=="ideogram" else spec["weight_names"]["base"] if spec.get("api_kind") or spec.get("tela") else "MiniMax H3 Image" if spec.get("local_backend",spec["backend"])=="h3_image" else im.label(Path(spec["model"])),image_path=spec["model"])
             settings.update({key:spec[key] for key in im.IMAGE_FIELDS if key in spec})
-        if spec.get("clip"):settings["encoder_path"]=spec["clip"]
+        if spec.get("clip"):settings["encoder_path"]=spec.get("donor",spec["clip"])
         for field in ("model","vae","audio_vae","lora"):
             if spec.get(field):settings[field+"_file"]=Path(spec[field]).name
         (dest/"job.json").write_text(json.dumps(settings,ensure_ascii=False,indent=2))
-        tasks[k]=dict(image=image,live_preview=bool(spec.get("live_preview")),status="queued",note="排队中",progress=0,queued_at=time.monotonic())
+        tasks[k]=dict(image=image,backend=spec["backend"],live_preview=bool(spec.get("live_preview")),status="queued",note="排队中",progress=0,queued_at=time.monotonic())
         if spec["backend"]=="cloud":
             tasks[k].update(cloud=True,colab=spec["cloud"]["provider"]=="colab",cloud_rate=spec["cloud"]["rate"],
                             cloud_unit="CU" if spec["cloud"]["provider"]=="colab" else "USD")
+        if face:
+            tasks[k]["face_plan"]=(body["model"],p["refs"]["images"][0],p["seed"],p.get("lora_name")==j.PIKA)
         if relay:
             tasks[k]["auto_relay"]=True
             if spec.get("workbench"):tasks[k]["relay_cloud"]=spec["cloud"]
         if image:update_waiting_logs()
         if spec["mode"] in ("viggle_2x","metal_scale"):source_of[k]=body["params"]["source_video"]
+        if body.get("take_import",{}).get("library"):
+            source_of[k]=body["take_import"]["library"]
+        if "take_edit" in body:
+            source_of[k]=body["take_edit"]["source"]
         if spec.get("finish_op"):source_of[k]=body["params"]["finish_source"]
         waiting.put((k,body))
         note(k+" · "+spec["mode"]+" · "+spec["backend"])
         return dict(job_id=k,duration_plan=timing)
+def queue_face(k):
+    """Queue a separate, cancellable portrait correction. Never overwrite the first render."""
+    with guard:
+        t=tasks[k]
+        if t["status"]!="done" or "face_plan" not in t:return
+        model,portrait,seed,pika=t.pop("face_plan")
+        try:
+            src=HISTORY/k/"video.mp4"
+            require(not src.is_symlink() and src.is_file(),"找不到源视频")
+            with src.open("rb") as fp:
+                upload=assets.receive(fp,src.stat().st_size,"mp4",k+".mp4")
+            p=dict(mode="viggle",swap_engine="metal",swap_goal="face",swap_mask="faces",
+                   face_crop=True,crop_size=512,face_target="largest",short_edge=736,swap_window=243,
+                   swap_audio="source",source_video=upload["path"],ref_images=[portrait],
+                   prompt="Match the face of the main performer in <Video 1> to the portrait in <Picture 1>. "
+                          "Keep expression, timing, gaze, hair, lighting, natural skin texture and lip motion.",
+                   seed=seed,sampler_name="euler",steps=6 if pika else 20,lora_name=j.PIKA if pika else None)
+            child=submit(dict(model=model,params=p))["job_id"]
+            t["face_job"]=child
+            tasks[child]["face_source"]=k
+            message="原片已保留，自动修脸已排队 · "+child
+        except Exception as exc:
+            message="原片已保留，自动修脸未排队 · "+str(exc)[:240]
+            t["face_error"]=message
+        note(k+" · "+message)
+        try:
+            with (HISTORY/k/"render.log").open("a",encoding="utf8") as log:
+                print("STAGE "+message,file=log)
+        except OSError:pass
+
+
 def queue_relay(k):
     """Consume a successful refinement's one-shot request under the queue lock."""
     with guard:
@@ -266,9 +344,14 @@ def queue_relay(k):
         except OSError:pass
 
 
+queue_renderer=j.QueueRenderer()
+
 def worker():
     while True:
-        k,body=waiting.get()
+        try:k,body=waiting.get(timeout=30 if queue_renderer.session else None)
+        except queue.Empty:
+            with guard:queue_renderer.close()
+            continue
         t=tasks[k]
         dest=HISTORY/k
         try:
@@ -279,7 +362,10 @@ def worker():
                 if t["image"]:
                     with (dest/"render.log").open("a",encoding="utf8") as log:
                         print("STAGE 检查图片模型",file=log)
-                proc=sp.Popen([sys.executable,"-ISBu",j.__file__,dest],cwd=ROOT,env=j.g.CLEAN,start_new_session=True,stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.STDOUT,encoding="utf8",errors="replace")
+            options=queue_renderer.prepare(body)
+            with guard:
+                if t["status"]=="cancelled":continue
+                proc=sp.Popen([sys.executable,"-ISBu",j.__file__,dest],cwd=ROOT,**options,start_new_session=True,stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.STDOUT,encoding="utf8",errors="replace")
                 running[k]=proc
             with proc,(dest/"render.log").open("a",encoding="utf8") as log:
                 proc.stdin.write(json.dumps(body))
@@ -320,6 +406,7 @@ def worker():
                 result=dict(image=k+".png") if t["image"] else dict(videos=[dict(filename=k+".mp4")])
                 t.update(status="done",progress=100,result=result,finished=time.monotonic())
                 if t.get("auto_relay"):queue_relay(k)
+                if t.get("face_plan"):queue_face(k)
         except Exception as e:
             with guard:
                 note(str(e))
@@ -332,6 +419,7 @@ def worker():
                     except OSError:pass
         finally:
             with guard:
+                if t.get("status")!="done":queue_renderer.close()
                 running.pop(k,None)
                 if t.get("live_preview"):
                     for file in ("preview.jpg","preview.jpg.part"):
@@ -347,6 +435,7 @@ def release_memory():
     pending=False
     with guard:
         busy=bool(running)
+        if not busy and not any(t.get("status")=="running" for t in tasks.values()):queue_renderer.close()
         for key in running:
             # Only MPS jobs create request.json in a per-job scratch folder.
             for config in (HISTORY/key).glob(".scratch-*/request.json"):
@@ -391,6 +480,28 @@ def trash_work(name):
         require(result.returncode==0,result.stderr.strip()[:160] or "移到废纸篓失败。")
         note(key+" · 已移到废纸篓")
         return dict(ok=True)
+def cloud_timing(folder):
+    path=folder/"cloud-usage.json"
+    try:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size>256*1024:return {}
+        usage=json.loads(path.read_text())
+        match=usage["comparison"]
+        if not all(re.fullmatch("[0-9a-f]{64}",match[k]) for k in ("inputs","weights")):return {}
+        if usage["engine"] not in ("CUDA","tela") or usage["gpu"] not in ("H100","H200"):return {}
+        if usage["provider"] not in ("hyperstack","deepinfra_ssh"):return {}
+        stats={k:usage[k] for k in ("engine","gpu","provider","elapsed_sec")}
+        stats.update(inputs=match["inputs"],weights=match["weights"])
+        if not 0<=stats["elapsed_sec"]<86400:return {}
+        if usage.get("windows"):
+            seconds=sum(win["seconds"] for win in usage["windows"])
+            if 0<seconds<86400:stats["window_sec"]=round(seconds,2)
+        if "build_cache_hit" in usage:
+            stats["cached"]=usage["build_cache_hit"] is True
+            stats["build_sec"]=int(usage["build_check_sec"])
+        return {"timing":stats}
+    except (OSError,KeyError,ValueError,TypeError,OverflowError,AttributeError):return {}
+
+
 def history():
     items=[]
     allowed=j.catalog()[0]
@@ -402,8 +513,11 @@ def history():
             j.video_file(name)
             data=json.loads((path.parent/"job.json").read_text())
             if data.get("mode")=="test-pattern":continue
-            if not isinstance(data,dict) or (data.get("model") not in allowed and data.get("backend")!="cloud" and data.get("mode") not in ("montage","excerpt","finish","metal_scale","face_preview")):data={"mode":data.get("mode","")} if isinstance(data,dict) else {}
-            items.append(dict(name=name,settings=data,cover_version=materials.cover_version(path)))
+            if not isinstance(data,dict) or (data.get("model") not in allowed and data.get("backend")!="cloud" and data.get("mode") not in ("montage","excerpt","finish","metal_scale","face_preview","magi2")):data={"mode":data.get("mode","")} if isinstance(data,dict) else {}
+            take=takes.summary(path.parent)
+            timing=cloud_timing(path.parent) if data.get("cloud_render") else {}
+            items.append(dict(name=name,settings=data,cover_version=materials.cover_version(path),
+                              **timing,**({"take":take} if take else {})))
         except Exception:continue
     return dict(items=items)
 def templates(body=None):
@@ -528,7 +642,11 @@ class Handler(BaseHTTPRequestHandler):
                 group=params.get("group",[""])[0]
                 return assets.receive(self.rfile,size,params.get("ext",[""])[0],
                                       params.get("name",[""])[0],int(group) if group else None)
-            require(0<=size<128*1024,"请求过大")
+            limit=3072 if key=="glimmer" else 1024 if key in ("generate","takes","video-plan") else 512 if key in ("assistant","cloud/prepare") else 128
+            require(0<=size<limit*1024,"请求过大")
+            if key=="video-plan":
+                require(self.headers.get_content_type()=="application/json","请求格式无效")
+                return j.video_plan(json.loads(self.rfile.read(size)))
             if key in ("materials","last-frame"):
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 payload=json.loads(self.rfile.read(size))
@@ -544,14 +662,25 @@ class Handler(BaseHTTPRequestHandler):
             if key=="optional-weights":
                 require(self.headers.get_content_type()=="application/json" and size<256,"下载请求无效")
                 return optional_weights.control(json.loads(self.rfile.read(size)).get("action"))
-            if key in ("model-scan","storyboard","finish","assistant","refmods","templates"):
+            if key in ("model-scan","storyboard","finish","skills","assistant","refmods","templates","glimmer"):
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 body=json.loads(self.rfile.read(size))
                 require(isinstance(body,dict),"请求格式无效")
                 if key=="templates":
                     with guard:return templates(body)
                 if key=="refmods":
-                    with guard:return refmods.handle(body,j.media,active)
+                    with guard:
+                        require(body.get("action")!="extract" or not glimmer.local_busy(),"请先等待或停止 Glimmer")
+                        return refmods.handle(body,j.media,active)
+                if key=="glimmer":
+                    if body.get("action") in ("settings","save","forget","test"):
+                        return glimmer.settings(body)
+                    with guard:
+                        occupied=refmods.busy() or any(not tasks[k].get("cloud") for k in set(active()) | set(running))
+                        return glimmer.handle(body,occupied)
+                if key=="skills":
+                    import creative
+                    return creative.handle(body,RT)
                 if key=="assistant":return mcp_local.panel(body,sys.modules[__name__])
                 if key=="model-scan":return model_scan.scan(body)
                 if key=="storyboard":return storyboard.handle(body, assets)
@@ -611,7 +740,15 @@ class Handler(BaseHTTPRequestHandler):
                     cloud.consume(ticket)
                     return dict(ok=True)
                 return submit(None,ticket=ticket)
-            if key=="generate":return submit(json.loads(self.rfile.read(size)))
+            if key in ("generate","takes"):
+                body=json.loads(self.rfile.read(size))
+                require(isinstance(body,dict) and "take_edit" not in body and "take_import" not in body,"镜头操作无效")
+                if key=="takes":
+                    require(self.headers.get_content_type()=="application/json","请求格式无效")
+                    if body.get("action")=="rename":
+                        with guard:return takes.rename(body)
+                    body=takes.request(body)
+                return submit(body)
             if key.startswith("cancel/"):return dict(ok=cancel(key[7:]))
             if key=="clear_vram":return release_memory()
             if key=="test_relay":return sample()
@@ -631,12 +768,16 @@ class Handler(BaseHTTPRequestHandler):
             if key=="health":return dict(colab_runtime=colab_lease.public(),colab_busy=colab_busy(),colab_failed=failed_colab_allocation(),comfy_connected=j.g.BIN.is_file() and (j.BASE/"tokenizer").exists(),active=[k for k in active() if not tasks[k].get("image")])
             if key=="materials":return assets.list()
             if key=="optional-weights":return optional_weights.status()
+            if key=="magi2-status":
+                import magi
+                return magi.status()
             if key=="templates":return templates()
             if key=="last-video":return latest_video()
             if key=="images":
                 with guard:current=next((k for k in active() if tasks[k].get("image")),None)
                 config=mp.describe(mp.read())
-                return dict(items=im.gallery(),model=config["image"],h3=config.get("h3image"),
+                import local_extras
+                return dict(items=im.gallery(),ideogram=local_extras.image_info(),model=config["image"],h3=config.get("h3image"),
                             active=current,unfinished=None if current else im.unfinished())
             if key=="system":return machine()
             if key=="history":return history()
@@ -699,6 +840,7 @@ def main():
     try:
         while os.getppid()==parent:http.handle_request()
     finally:
+        glimmer.stop()
         refmods.stop()
         mcp_local.shutdown()
         http.server_close()

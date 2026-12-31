@@ -29,9 +29,11 @@ PENDING = {}
 
 
 def status():
-    return {"workbench":True,"colab_runtime":colab_lease.public(),"colab_default":colab_account.DEFAULT,
-            "colab_high_ram":colab_account.HIGH_RAM,"ssh":ssh_node.status(),"installed": {k: all(os.access(BIN / tool, os.X_OK) for tool in ("python", name))
-                          for k, name in (("colab", "colab"), ("runpod", "rp"), ("modal", "modal"),("deepinfra","python"),("deepinfra_ssh","python"))},
+    import tela
+    return {"tela_gpus":tela.GPUS, "workbench":True,"colab_runtime":colab_lease.public(),"colab_default":colab_account.DEFAULT,
+            "colab_high_ram":colab_account.HIGH_RAM,"ssh":ssh_node.status(),
+            "hyperstack":ssh_node.status("hyperstack"),"installed": {k: all(os.access(BIN / tool, os.X_OK) for tool in ("python", name))
+                          for k, name in (("colab", "colab"), ("runpod", "rp"), ("modal", "modal"),("deepinfra","python"),("deepinfra_ssh","python"),("hyperstack","python"))},
             "tools": str(BIN), "gpus": PROVIDERS}
 
 
@@ -132,7 +134,7 @@ def release_colab(name):
         return dict(ok=True,absent=bool(result.get("absent")))
 
 
-def options(raw, mode):
+def options(raw, mode, *, native=False):
     require(type(raw) is dict and set(raw) <= {"provider","gpu","profile","cache","minutes","rate","high_ram","keep","reuse","web","web_ram_confirmed","fallback","backups","public_project"},
             "云端配置无效")
     provider = raw.get("provider")
@@ -140,13 +142,17 @@ def options(raw, mode):
     gpu = raw.get("gpu",colab_account.DEFAULT if provider=="colab" else "auto")
     if gpu=="auto" and provider!="colab":
         gpu="H100"
-    require(gpu in PROVIDERS[provider] or (provider=="colab" and gpu=="auto"), "该平台不支持所选 GPU")
+    if native:
+        import tela
+        require(gpu in tela.GPUS.get(provider,()),"该平台的 tela 不支持所选 GPU")
+    else:
+        require(gpu in PROVIDERS[provider] or (provider=="colab" and gpu=="auto"), "该平台不支持所选 GPU")
     profile = raw.get("profile","auto")
-    if provider=="colab" and profile in ("workbench","auto"):
+    if native or provider=="colab" and profile in ("workbench","auto"):
         profile="workbench"
     if profile == "auto":
         profile = "ref4" if mode == "ref2v" else "pi4"
-    require((provider=="colab" and profile=="workbench") or (profile in PROFILES and (profile=="ref4") == (mode=="ref2v")), "参考生成需使用 Ref2VA，其余模式请选择 FL2VA 或 pi-H3")
+    require(native or (provider=="colab" and profile=="workbench") or (profile in PROFILES and (profile=="ref4") == (mode=="ref2v")), "参考生成需使用 Ref2VA，其余模式请选择 FL2VA 或 pi-H3")
     max_minutes=120
     minutes=raw.get("minutes",max_minutes if provider=="colab" else 45)
     rate,cache=raw.get("rate",0),raw.get("cache",False)
@@ -194,12 +200,26 @@ def options(raw, mode):
 
 
 def resolve(data, media):
+    require(not data["params"].get("character_sheet"),"人物设定图仅支持本机图片生成")
     p = data["params"]
     mode = p["mode"]
     raw = data["cloud"]
-    if isinstance(raw,dict) and raw.get("provider")=="deepinfra_ssh":
+    if "magi_refine_source" in p:
+        import magi
+        require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,
+                "精修请选择 Hyperstack 标准 CUDA")
+        return magi.refine(data,ssh_node.options(raw))
+    if mode=="magi2":
+        import magi
+        require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and not raw.get("tela"),
+                "MAGI-2 请选择 Hyperstack 标准 CUDA，关闭原生 tela")
+        return magi.resolve(data,media,ssh_node.options(raw))
+    if isinstance(raw,dict) and "tela" in raw:
+        import tela
+        return tela.resolve(data,media)
+    if isinstance(raw,dict) and raw.get("provider") in ssh_node.PROVIDERS:
         import colab_workbench as wb
-        require(status()["installed"]["deepinfra_ssh"],"请安装 cloud-env 客户端")
+        require(status()["installed"][raw["provider"]],"请安装 cloud-env 客户端")
         return wb.resolve(data,ssh_node.options(raw))
     if isinstance(raw,dict) and raw.get("provider")=="deepinfra":
         import colab_workbench as wb
@@ -316,7 +336,7 @@ def prepare(body, media):
     if spec.get("workbench"):
         import colab_workbench as wb
         review = wb.review(spec)
-        if spec["cloud"]["provider"]=="deepinfra_ssh":
+        if spec["cloud"]["provider"] in ssh_node.PROVIDERS:
             target=ssh_node.lookup(spec["cloud"])["target"]
             review["sshTarget"]=target["address"]+":"+str(target["port"])
         if spec.get("api_kind"):

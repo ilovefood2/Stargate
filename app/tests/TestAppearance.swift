@@ -1,0 +1,169 @@
+// Offline WebKit CSS test. Pass the built app's Contents/Resources directory.
+// The in-process view is only used by this test, with local, bundled code and mock media.
+import AppKit
+import WebKit
+
+let app = NSApplication.shared
+app.setActivationPolicy(.prohibited)
+let root = URL(fileURLWithPath: CommandLine.arguments[1])
+func read(_ path: String) -> String {
+    try! String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+}
+let view = WebView(frame: NSRect(x: 0, y: 0, width: 1440, height: 960))
+let scripts = read("webui.py").components(separatedBy: "SCRIPTS = (")[1]
+    .components(separatedBy: ")")[0].components(separatedBy: ", ")
+    .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+    .filter { $0 != "start.js" }
+var html = read("ui/index.html")
+for line in html.components(separatedBy:"\n") where line.contains("rel=\"stylesheet\"") {
+    let name = line.components(separatedBy:"href=\"")[1].components(separatedBy:"\"")[0]
+    html = html.replacingOccurrences(of:line, with:"<style>" + read("ui/" + name) + "</style>")
+}
+let setup = """
+window.errors = [];
+window.onerror=(msg,url,n)=>{errors.push(msg+" line "+n)};
+window.studioPreferences={theme:"light",language:"zh-Hans",expert:"1"};
+window.fetch=async (url,req)=>({ok:true,json:async()=>{
+  if(url.endsWith("/glimmer")){
+    const body=JSON.parse(req.body);
+    if(body.action==="check")return {ready:true,vision:true};
+    if(body.action==="test")return {model:"mock-glimmer",connected:true};
+    if(body.action==="save")return {provider:body.provider,endpoint:body.endpoint,model:body.model,deepModel:body.deepModel,hasKey:true};
+    if(body.action==="start")return {state:"done",text:"Mock answer"};
+    return {provider:"local",endpoint:"",model:"",deepModel:"deepseek-flash",hasKey:false};
+  }
+  if(url.endsWith("/images"))return {items:[],model:{label:"Qwen-Image 2.1",path:"test",bytes:1}};
+  if(url.endsWith("/materials"))return {groups:[],items:Array.from({length:110},(_,i)=>({
+    name:"Mock "+i,path:i<96?"mock"+i+".png":"audio"+i+".wav",groups:[],size:4,added:0,kind:i<96?"image":"audio"
+  }))};
+  if(url.endsWith("prompt-library.json"))return {categories:["One","Two"].map(id=>({id,name:id,items:[{title:"Title",prompt:"Body"}]}))};
+  return {items:[],stars:[],presets:[]};
+}});
+"""
+let checks = """
+(async()=>{
+ function ensure(condition,msg){if(!condition)throw Error(msg)}
+ const el=q=>document.querySelector(q);
+ const css=q=>getComputedStyle(el(q));
+ const background=q=>css(q).backgroundColor;
+ function lum(rgb){
+   const a=rgb.match(/[0-9.]+/g).slice(0,3).map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+   return .2126*a[0]+.7152*a[1]+.0722*a[2];
+ }
+ function readable(q,parent=q){
+   let fg=lum(css(q).color),bg=lum(background(parent));
+   let ratio=(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+   ensure(ratio>=4.5,q+" contrast "+ratio);
+ }
+ const tick=()=>new Promise(resolve=>setTimeout(resolve,30));
+ bindEvents();bindInspiration();await loadPromptLibrary();
+ for(const language of ["zh-Hans","en"]){
+  setInterfaceLanguage(language);
+  for(const theme of ["light","dark","light"]){
+   const light=theme==="light";
+   if(window.checkedTheme){
+     $("woTheme").value=theme;
+     $("woTheme").dispatchEvent(new Event("change"));
+   }
+   await tick();
+   function surface(q){
+     const bg=background(q);
+     ensure(!bg.startsWith("rgba")&&(light?lum(bg)>.60:lum(bg)<.13),q+" "+bg);
+     ensure(css(q).colorScheme===theme,q+" color scheme "+css(q).colorScheme);
+   }
+   ensure($("woTheme").value===theme,"preference");
+   for(const q of ["body",".topbar","#sgOptions","#pathDialog","#sgBoard","#sgMcpPanel","#sgSkills","#sgFilm","#rfDialog"])surface(q);
+   readable("#sgMcpPanel p","#sgMcpPanel");readable("#pathSave");
+   $("btnInspiration").click();
+   ensure($("inspOverlay").style.display==="flex","open inspiration");
+   el(".insp-cat:not(.active)").click();
+   surface(".insp-panel");surface(".insp-item");
+   readable(".insp-head h3",".insp-panel");readable(".it-title",".insp-item");
+   readable(".it-prompt",".insp-item");readable(".insp-cat.active");
+   readable(".it-src",".insp-item");readable("#inspCount",".insp-panel");readable(".insp-foot",".insp-panel");
+   $("btnInspClose").click();
+   for(const nested of [false,true]){
+     if(nested){
+       await showImageStudio();
+       $("imPrompt").value="Keep this";
+       for(const q of ["#imageStudio",".im-controls","#imCanvas","#imPrompt","#imQuantize",".im-modes"])surface(q);
+       readable("#imLabel",".im-controls");readable("#imEmpty strong","#imCanvas");
+       $("imSheet").click();await tick();
+       ensure(!$("imSheetOptions").hidden&&$("imFormat").closest(".im-row").hidden,"sheet controls");
+       ensure(imReadOptions().character_sheet&&imReadOptions().width===1440,"sheet options");
+       ensure(el(".sheetLayout").children.length===4&&el(".sheetLayout").scrollWidth<=el(".sheetLayout").clientWidth+1,"sheet layout");
+       ensure($("imSheet").nextElementSibling.getBoundingClientRect().width>40,"sheet mode");
+       readable("#imSheet + span");$("imAuto").click();await tick();
+       readable("#imPrompt");readable("#imRun");readable("#imStatus",".im-controls");readable("#imAuto + span");
+     }
+     $(nested?"imGlimmer":"sgGlimmer").click();await tick();
+     ensure($("glimmerPanel").open&&$("glProvider").value==="local","local assistant");
+     if(nested)ensure($("glInput").value==="Keep this","image assistant draft");
+     const provider=$("glProvider");
+     provider.value="lan";provider.onchange();
+     $("glEndpoint").value="https://10.0.0.127:8082/v1";$("glEndpoint").oninput();
+     $("glSecret").value="mock-lan-only";$("glSecret").oninput();
+     await $("glSave").onclick();
+     ensure(!$("glSecret").value&&!$("glSend").disabled,"saved LAN profile");
+     await $("glTest").onclick();
+     ensure($("glStatus").textContent.includes("mock-glimmer"),"LAN connection test");
+     provider.value="deepseek";provider.onchange();
+     ensure(!$("glSecret").value&&$("glSend").disabled,"keys do not cross providers");
+     $("glDeepModel").value="deepseek-v4-pro";$("glDeepModel").onchange();
+     $("glSecret").value="mock-deepseek-only";$("glSecret").oninput();
+     await $("glSave").onclick();
+     ensure($("glChoose").disabled&&!$("glSend").disabled,"DeepSeek Pro text only");
+     $("glInput").value="Ask";await $("glSend").onclick();
+     ensure($("glResult").value==="Mock answer","reply review");
+     $("glDeepModel").value="deepseek-flash";$("glDeepModel").onchange();
+     await $("glSave").onclick();
+     ensure(!$("glChoose").disabled&&$("glimmerPanel").scrollWidth<=$("glimmerPanel").clientWidth+1,"Flash image and width");
+     $("glClose").click();await tick();
+     $(nested?"imMedia":"mediaBrowse").click();await tick();
+     ensure($("mediaLibrary").open,"library");
+     for(const q of ["#mediaLibrary","#maQuery","#mediaLibrary section","#maPreview",".maCard",".maThumb","#maTarget"])surface(q);
+     readable("#maNew","#mediaLibrary");readable(".maInspector p","#maPreview");
+     readable("#maQuery");readable("#maImport");readable("#maGroups .active");
+     const grid=$("maGrid"), cards=grid.querySelectorAll(".maCard"), last=cards[cards.length-1];
+     ensure(cards.length===(nested?96:110),"material count");
+     const h=cards[0].offsetHeight;
+     ensure(h>=125 && cards[0].querySelector(".maCaption").offsetHeight+
+       cards[0].querySelector(".maThumb").offsetHeight<=h+1,"thumbnail clipped at "+h+"px");
+     ensure(grid.scrollHeight>grid.clientHeight && grid.clientHeight>150,"missing material scroll");
+     grid.scrollTop=grid.scrollHeight;
+     ensure(last.getBoundingClientRect().bottom<=grid.getBoundingClientRect().bottom+1,"last item unreachable");
+     last.click();
+     ensure(last.getAttribute("aria-pressed")==="true" && !$("maUse").disabled,"last selection");
+     grid.scrollTop=0;
+     cards[0].click();
+     readable(".maCaption",".maCard");surface(".maCard");
+     $("maNew").click();surface("#maEditor");surface("#maEditName");readable("#maEditSave");
+     $("maEditCancel").click();
+     if(nested){
+       $("maUse").click();await tick();
+       ensure(!$("mediaLibrary").open && imState.refs.map(r=>r.path).join(",")==="mock95.png,mock0.png","reference order");
+       imReferences([]);
+       ensure($("imageStudio").open&&$("imPrompt").value==="Keep this","image draft");
+       $("imClose").click();
+     }else $("maClose").click();
+     await tick();
+   }
+   window.checkedTheme=theme;
+  }
+ }
+ window.result="PASS";
+})().catch(e=>window.result=e.message+" "+e.stack);
+"""
+let script = setup + "\nconst studioEnglish=" + read("ui/en.json") + ";\n" +
+    scripts.map {read("ui/" + $0)}.joined(separator:"\n;\n") + "\n;\n" + checks
+html = html.replacingOccurrences(of:"<script src=\"app.js\"></script>",with:"<script>"+script.replacingOccurrences(of:"</script>",with:"<\\/script>")+"</script>")
+view.mainFrame.loadHTMLString(html, baseURL:nil)
+let limit = Date().addingTimeInterval(10)
+let timer = Timer.scheduledTimer(withTimeInterval:0.2,repeats:true) { _ in
+    let status = view.stringByEvaluatingJavaScript(from:"window.result || (window.errors || []).join(' ')") ?? ""
+    if !status.isEmpty || Date()>limit {
+        print(status.isEmpty ? "WebKit test timeout" : status)
+        exit(status=="PASS" ? 0:1)
+    }
+}
+app.run()

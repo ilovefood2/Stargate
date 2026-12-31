@@ -6,8 +6,8 @@
 .rfActions :disabled,#rfDialog button:disabled{opacity:.48;cursor:default}
 .rfActions button:hover:enabled,#rfDialog button:hover:enabled{border-color:var(--accent-2);color:var(--accent-2)}
 #rfDialog{width:min(1040px,95vw);margin:auto;max-height:94vh;overflow:auto;padding:20px;
-  background:var(--panel);color:var(--text);border:1px solid var(--border-light);border-radius:16px;box-shadow:0 26px 85px #0007}
-#rfDialog::backdrop{background:#050811bb}
+  background:var(--panel);color:var(--text);border:1px solid var(--border-light);border-radius:16px;box-shadow:0 26px 85px var(--shadow)}
+#rfDialog::backdrop{background:var(--backdrop)}
 #rfDialog [hidden]{display:none!important}
 #rfDialog :is(button,select,input):focus-visible,.rfActions button:focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}
 #rfDialog h2{font-size:18px;font-weight:650;margin:0 0 4px}

@@ -255,7 +255,7 @@
     if(["first","last","pair"].includes(target))return putFrames(items,target);
     if(target==="image"){
       if(items.some(i=>!/[.](jpg|jpeg|png|webp)$/i.test(i.path)))fail("图片编辑只支持 JPEG、PNG 和 WebP");
-      const limit=$("imGenerate").checked?1:10;
+      const limit=$("imGenerate").checked?1:$("imSheet")?.checked?8:10;
       if(imState.refs.length+items.length>limit)fail("该模式最多 "+limit+" 张图，请先移除多余的参考图");
       imReferences([...imState.refs,...items.map(i=>({path:i.path,url:mediaURL(i.path)}))]);return true;
     }
@@ -266,8 +266,8 @@
     }
     if(target==="swap"){
       const videos=items.filter(i=>i.kind==="video"), images=items.filter(i=>i.kind==="image");
-      if(items.some(i=>i.kind==="audio")||videos.length>1||images.length+state.viggle.refs.filter(Boolean).length>4)
-        fail("角色替换支持 1 条源视频和最多 4 张图片");
+      if(items.some(i=>i.kind==="audio")||videos.length>1||images.length+state.viggle.refs.filter(Boolean).length>(swapStudio.native()?9:4))
+        fail("角色替换支持 1 条源视频，Metal 最多 9 张图片，Viggle 最多 4 张");
       const v=videos[0];
       if(v){
         if(state.viggle.source&&!studioLocale.confirm("替换当前源视频？"))return false;
@@ -280,7 +280,7 @@
         el.querySelector(".vg-src-text").textContent=v.name+" · "+dur.toFixed(1)+" 秒";
         $("vgSrcInfo").textContent=dur.toFixed(1)+" 秒";$("vgSrcTag").style.display="";
       }
-      for(const i of images)state.viggle.refs[state.viggle.refs.findIndex(i=>!i)]={path:i.path,url:mediaURL(i.path)};
+      for(const i of images)state.viggle.refs[state.viggle.refs.findIndex(i=>!i)]={path:i.path,url:mediaURL(i.path),sheet:!!i.sheet};
       chooseMode("viggle");renderViggleRefs();return true;
     }
     const refs=state.refAssets;
@@ -308,6 +308,7 @@
     }
     chooseMode("ref2v");renderRefs();return true;
   }
+  window.sgApplyMedia=applyMedia;
   window.browseMaterials=()=>{
     if(dialog.open||editor.open||pathDialog.open)return;
     imageMode=imageStudio.open;kind=imageMode?"image":"all";scope="all";$("maQuery").value="";
@@ -409,6 +410,9 @@
     const action=(title,fn)=>{const b=button(title,()=>{dismiss();fn()});b.setAttribute("role","menuitem");return b};
     popup.replaceChildren(action("视频另存为…",()=>saveMovie(name)),action("用尾帧续拍",()=>continueMovie(name)),
       action("在访达中显示",()=>window.webkit?.messageHandlers.folders.postMessage("revealVideo:"+name)));
+    if(typeof studioTools!=="undefined")for(const [title,op] of [
+      ["续写并拼接","extend"],["按提示词重配音","dub"],["局部换脸","sfFace"],["视频超分","sxModel"],["查看参数","sfParams"]
+    ])popup.append(action(title,()=>studioTools.openWork(name,op)));
     if(main){
       popup.append(action(main.paused?"播放":"暂停",()=>main.paused?main.play():main.pause()));
       if(main.webkitSupportsPresentationMode?.("picture-in-picture"))

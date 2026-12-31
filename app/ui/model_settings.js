@@ -42,24 +42,35 @@ function updatePathLabel(model) {
   label.classList.toggle("offline", !!model && !model.available);
 }
 $("clipSelect").addEventListener("change",()=>updatePathLabel(state.currentModel));
-function selectModelForMode(keepCurrent = true) {
+function acceptsModel(m) {
   const variant = variantForMode(state.mode);
-  const allowed = m => m.variant === variant && (state.mode !== "viggle" ||
+  return m?.variant === variant && (state.mode !== "viggle" ||
     (m.family === "minimax-h3" && (swapStudio.native() || (!m.remix && m.format === "safetensors"))));
+}
+function selectModelForMode(keepCurrent = true, requested = "") {
   for (const opt of $("modelSelect").options) {
     const model = state.models.find(m => m.name === opt.value);
-    if (model) opt.disabled = !allowed(model);
+    if (model) opt.disabled = !acceptsModel(model);
   }
-  const options = state.models.filter(allowed);
+  const options = state.models.filter(acceptsModel);
   const current = keepCurrent && state.expertMode && options.find((m) => m.name === state.currentModel?.name);
   const choice =
-    current ||
+    options.find(m=>m.name===requested) || current ||
     options.find((m) => m.preferred && m.available!==false) ||
     (state.mode==="viggle" && swapStudio.native() && options.find(m=>m.remix && m.available!==false)) ||
-    options.find((m) => m.family === "minimax-h3") ||
+    options.find((m) => m.family === "minimax-h3" && m.available!==false) ||
+    options.find(m=>m.available!==false) ||
     options[0];
   $("modelSelect").value = choice?.name || "";
-  if (state.currentModel !== choice || !choice) updateModelMeta();
+  if (state.currentModel !== choice || !choice || requested) updateModelMeta();
+}
+function currentModeModel() {
+  const picked=state.models.find(m=>m.name===$("modelSelect").value);
+  if(!acceptsModel(picked) || picked!==state.currentModel) {
+    selectModelForMode(true, acceptsModel(picked)?picked.name:"");
+    updateAdapters();
+  }
+  return state.currentModel;
 }
 function showConfiguredNames() {
   extraVideo.drawDials();
@@ -332,18 +343,27 @@ async function pollOptional(action) {
       progress.max = item.total; progress.value = item.received;
       progress.setAttribute("aria-label",item.label);
       const path = document.createElement("p"); path.textContent = item.path;
-      row.append(title, progress, path); el.append(row);
+      row.append(title, progress, path);
+      if(item.single && !item.ready){
+        const start=document.createElement("button");
+        start.type="button"; start.className="btn"; start.disabled=info.busy;
+        const en=document.documentElement.lang==="en";
+        const action=item.received?(en?"Resume":"继续下载"):(en?"Download":"单独下载");
+        start.textContent=action+" "+(item.action?item.label:"Singularity V3")+" · "+size(item.total-item.received);
+        start.onclick=()=>pollOptional(item.action || "singularity"); row.append(start);
+      }
+      el.append(row);
     }
-    const done = info.items.every(i=>i.ready);
+    const done = info.items.every(i=>i.single || i.ready);
     $("weightStatus").textContent = info.paused ? (info.busy ? "正在暂停…" : "已暂停，断点已保留") :
       (!info.busy && !done && info.message.startsWith("正在") ? "下载中断，可从断点继续" : info.message);
     button.hidden = done && !info.busy;
     button.disabled = info.busy && info.paused;
-    button.textContent = info.busy ? "暂停下载" : info.items.some(i=>i.received && !i.ready) ? "继续下载" :
-      info.items.some(i=>i.ready) ? "下载缺失模型" : "下载两份模型";
+    button.textContent = info.busy ? "暂停下载" : info.items.some(i=>!i.single && i.received && !i.ready) ? "继续下载" :
+      info.items.some(i=>!i.single && i.ready) ? "补齐 Remix / Pika" : "下载 Remix + Pika";
     button.dataset.action = info.busy ? "pause" : "resume";
     if (info.busy || action) optionalTimer = setTimeout(()=>pollOptional(),action?1200:3500);
-    if (info.items.some(i=>i.ready && ![...state.models,...state.loras].some(m=>m.path===i.path)))
+    if (info.items.some(i=>!i.action && i.ready && ![...state.models,...state.loras].some(m=>m.path===i.path)))
       await refreshOptionalCatalog();
   } catch (err) {
     if (el.isConnected) {
@@ -355,10 +375,10 @@ async function pollOptional(action) {
 async function refreshOptionalCatalog(){
   // Insert newly verified options without disturbing the current selection or prompt.
   const [models, adapters] = await Promise.all([api("/api/models"), api("/api/loras")]);
-  for (const m of models.models.filter(m=>m.remix && !state.models.some(v=>v.name===m.name))) {
+  for (const m of models.models.filter(m=>(m.remix||m.singularity) && !state.models.some(v=>v.name===m.name))) {
     state.models.push(m);
     const o = new Option(m.label + " · " + m.size_gb + "G",m.name);
-    o.title=m.path;o.disabled=state.mode!=="ref2v";
+    o.title=m.path;o.disabled=!acceptsModel(m);
     ($("modelSelect").querySelector("optgroup") || $("modelSelect")).append(o);
   }
   for (const l of adapters.loras.filter(l=>l.pika && !state.loras.some(v=>v.name===l.name))) {
@@ -408,7 +428,7 @@ window.showModelPaths = async function (section) {
     extra.innerHTML = '<div id="weightItems"></div><p id="weightStatus" role="status"></p>' +
       '<button type="button" id="weightAction" disabled>读取进度…</button>' +
       '<p>从 Hugging Face 下载到本机。支持暂停和断点续传，预留 12 GiB 可用空间。完成后自动校验，不替换已有模型。下载与路径设置分别生效。</p>' +
-      '<p>下载后，在专家模式的「参考生成」中选择 Remix Animate v2 + Pika。也可以在原版 Ref2VA 上单独选择 Pika。</p>';
+      '<p>下载后，在专家模式的「参考生成」中选择 Singularity V3、Remix Animate v2 或原版 Ref2VA。Pika 可在「加速 LoRA」中单独选择。</p>';
     $("pathFields").append(extra);
     modelScan.build(info.items.models.path,modelSections.length+1);
     $("weightAction").onclick = () => pollOptional($("weightAction").dataset.action);
@@ -528,9 +548,11 @@ window.reopenVideo = async function () {
 
 // Switching transport must keep the current model, acceleration and swap controls.
 async function refreshComputeCatalog(){
+  const oldMode=state.mode;
   const ids=["modelSelect","sampler","steps","clipSelect","loraSelect","loraStrength","swPreset","swExtra","swStrength"];
   const before=Object.fromEntries(ids.filter(k=>$(k)).map(k=>[k,$(k).value]));
   const button=$("btnGenerate");
+  state.catalogLoading=(state.catalogLoading||0)+1;
   button.disabled=true;
   try {
     await loadLoras();
@@ -539,17 +561,19 @@ async function refreshComputeCatalog(){
     showConfiguredNames();
     for(const [id,value] of Object.entries(before)){
       const el=$(id);
-      if(el.options && !Array.from(el.options).some(o=>o.value===value)){
+      if(state.mode!==oldMode) break;
+      if(el.options && !Array.from(el.options).some(o=>o.value===value&&!o.disabled)){
         if(value)toast("该模型在所选平台不可用，请核对参数","error");
         continue;
       }
       el.value=value;
       if(id==="modelSelect")updateModelMeta();
     }
+    currentModeModel();
     $("stepsVal").textContent=$("steps").value;
     updateAdapters();
     swapStudio.refresh();
     if(window.stargateCompute.usesWorkbench())$("checkupBanner").style.display="none";
     else await modelCheckup();
-  } finally {syncGenerateButton()}
+  } finally {state.catalogLoading--;syncGenerateButton()}
 }

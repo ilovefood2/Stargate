@@ -101,6 +101,21 @@ for(const mode of ["int8","original","quality"]){
 assert.equal(x.params.extra_loras[0].name,"motion");assert.equal(x.params.swap_end,16);
 assert.equal(x.params.lora_name,"Pika");assert.equal(x.params.steps,6);
 $("swRemix").click();assert.equal(draft().model,"remix");
+state.models[0].fusion_base=true;
+state.loras.push({name:"Fusion",fusion:true,steps:8,variant:"ref2v"});
+sw.refresh();
+assert.ok($("swPreset").querySelector('[value="turbo8"]').disabled);
+assert.ok(!$("swPreset").querySelector('[value="fusion8"]').disabled);
+$("swPreset").value="fusion8";$("swPreset").dispatchEvent(new w.Event("change",{bubbles:true}));
+const fusion=draft();
+assert.equal(fusion.model,"base");
+assert.equal(fusion.params.steps,8);
+assert.equal(fusion.params.sampler_name,"euler");
+assert.equal(fusion.params.lora_name,"Fusion");
+assert.equal(fusion.params.lora_strength,1);
+assert.equal(fusion.params.swap_preset,"fusion8");
+assert.equal(fusion.params.tela_curve,undefined);
+$("swRemix").click();assert.equal(draft().params.lora_name,"Pika");
 $("swMask").value="ellipse";sw.refresh();x=draft();
 assert.equal(x.params.mask_ellipse[1],35);
 assert.equal(x.params.swap_mask,"ellipse");
@@ -125,6 +140,19 @@ assert.equal($("modelSelect").options[2].disabled,false);
 assert.equal(draft().model,"text");
 assert.equal(draft().params.prompt,"Ordinary");
 assert.equal(draft().params.source_video,undefined);
+const fusionOption=new w.Option("Turbo Fusion · 8","Fusion");
+fusionOption.dataset.variant="ref2v";fusionOption.dataset.steps="8";
+$("loraSelect").add(fusionOption);
+assert.ok($("sgQuick").querySelector('[value="fusion8"]').disabled);
+w.ex.reuseSettings({mode:"ref2v",model:"base",prompt:"Reference",seed:7,seconds:8,steps:20});
+assert.ok(!$("sgQuick").querySelector('[value="fusion8"]').disabled);
+$("sgQuick").value="fusion8";$("sgQuick").onchange();
+assert.equal(draft().params.lora_name,"Fusion");
+assert.equal(draft().params.steps,8);assert.equal(draft().params.sampler_name,"euler");
+assert.equal(draft().params.tela_curve,undefined);
+assert.ok($("steps").disabled && $("sampler").disabled);
+$("sgQuick").value="20";$("sgQuick").onchange();
+assert.ok(!$("steps").disabled && !$("sampler").disabled);
 const face={mode:"viggle",model:"base",source_video:src,ref_images:[img],swap_engine:"metal",swap_mask:"faces",
   face_crop:true,crop_size:640,swap_goal:"face",prompt:"A",swap_expand:false,face_scale:1.45,face_rise:-.15,steps:20,
   prompt_only_images:[1],short_edge:736};
@@ -217,6 +245,7 @@ $("rmBox").open=true;$("rmBox").ontoggle().then(()=>{
     const work={name:"20261228-120000-00000001.mp4",settings:{mode:"viggle",source_video:src,swap_start:2}},
           pair={name:"20261228-120001-00000002.mp4",settings:{mode:"finish"}};
     const edits=[],messages=[],queued=[];
+    let sourceSize={width:256,height:160};
     const extraTrack="d".repeat(32)+".wav";
     w.webkit={messageHandlers:{folders:{postMessage:value=>messages.push(value)}}};
     w.stargateCompute={usesWorkbench:()=>true,provider:()=>"colab",engine:()=>"Colab · CUDA",
@@ -229,7 +258,7 @@ $("rmBox").open=true;$("rmBox").ontoggle().then(()=>{
       if(url.endsWith("/api/model-paths"))return {ok:true,json:async()=>({items:{}})};
       assert.ok(url.endsWith("/api/finish"),url);
       const body=JSON.parse(request.body);
-      if(body.op==="info")return {ok:true,json:async()=>({seconds:2,fps:24,width:256,height:160,bytes:100,audio:true,master:body.name===work.name})};
+      if(body.op==="info")return {ok:true,json:async()=>({seconds:2,fps:24,...sourceSize,bytes:100,audio:true,master:body.name===work.name})};
       if(body.op==="scenes")return {ok:true,json:async()=>({cuts:[0,.75,2]})};
       if(body.op==="material")return {ok:true,json:async()=>({path:other})};
       edits.push(body);
@@ -323,6 +352,36 @@ $("rmBox").open=true;$("rmBox").ontoggle().then(()=>{
     await $("sfSolo").onclick();
     assert.ok(edits.at(-1).align&&edits.at(-1).solo&&edits.at(-1).smooth);
     assert.equal(queued.length,4);
+    assert.equal($("sfCanvas").hidden,true);
+    $("sfAction").value="extend";$("sfAction").onchange();
+    $("sfPrompt").value="The camera pans.";
+    sourceSize={width:2560,height:1440};
+    await selectWork();
+    assert.equal($("sfCanvas").hidden,false);
+    const sizes=()=>$("sfSizePreview").textContent;
+    assert.match(sizes(),/1920 × 1088.*2560 × 1440/);
+    $("sfResolution").value="standard";$("sfResolution").onchange();
+    assert.match(sizes(),/1312 × 736.*2560 × 1440/);
+    $("sfKeepSize").click();
+    assert.match(sizes(),/1312 × 736.*1312 × 736/);
+    $("sfKeepSize").click();
+    $("sfResolution").value="hd";$("sfResolution").onchange();
+    w.stargateCompute.provider=()=>"local";
+    w.dispatchEvent(new w.Event("computechange"));
+    assert.equal($("sfResolution").value,"auto");
+    assert.equal($("sfResolution").querySelector('[value=hd]').disabled,true);
+    assert.match(sizes(),/1312 × 736.*2560 × 1440/);
+    w.stargateCompute.provider=()=>"colab";
+    w.dispatchEvent(new w.Event("computechange"));
+    for(const [width,height,expected] of [[1920,1080,"1920 × 1088"],[2048,2048,"1440 × 1440"],
+      [3840,1080,"2048 × 576"],[1080,1920,"1088 × 1920"]]){
+      sourceSize={width,height};await selectWork();
+      assert.ok(sizes().includes(expected),sizes());
+    }
+    await $("sfRun").onclick();
+    const p=queued.at(-1).params;
+    assert.deepEqual([p.width,p.height,p.extend_source_size],[1088,1920,true]);
+    w.clearInterval(state.pollTimer);
     setImmediate(()=>{dom.window.close();console.log("Swap and local side-by-side export tests passed")});
   })();
 });

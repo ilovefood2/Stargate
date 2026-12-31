@@ -49,6 +49,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         let tools=menu("工作台")
         add(tools,"人物替换…",#selector(openSwap),"K")
         add(tools,"分镜与预设…",#selector(openShots),"B")
+        add(tools,"长镜头树…",#selector(openTakes),"T")
         add(tools,"成片工具…",#selector(openFinish),"E")
         add(tools,"素材库…",#selector(showMedia),"M")
         add(tools,"视频另存为…",#selector(saveCurrent),"s")
@@ -67,9 +68,15 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         add(tools,"测试 Ref2V Turbo（4 步）",#selector(testReference))
         add(tools,"重新加载工作台",#selector(reload),"r")
     }
+    private var studioTheme:String {
+        UserDefaults.standard.string(forKey:"studioTheme") == "light" ? "light" : "dark"
+    }
+    private func applyAppearance() {
+        NSApp.appearance = NSAppearance(named:studioTheme == "light" ? .aqua : .darkAqua)
+    }
     private func installPreferences(in controller:WKUserContentController) {
         // The service uses an ephemeral port. Persist the choice in the app, independent of origin.
-        let preferences = ["theme":UserDefaults.standard.string(forKey:"studioTheme") ?? "dark",
+        let preferences = ["theme":studioTheme,
                            "zoom":UserDefaults.standard.string(forKey:"studioZoom") ?? "100",
                            "notify":UserDefaults.standard.string(forKey:"studioNotify") ?? "off",
                            "metalMode":UserDefaults.standard.string(forKey:"studioMetalMode") ?? "quality",
@@ -77,7 +84,10 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
                            "language":InterfaceLanguage.current.rawValue,
                            "version":Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""]
         guard let data=try? JSONEncoder().encode(preferences) else {return}
-        let source="window.studioPreferences = \(String(decoding:data,as:UTF8.self));"
+        let source="""
+        window.studioPreferences = \(String(decoding:data,as:UTF8.self));
+        document.documentElement?.classList.toggle("sgLight",window.studioPreferences.theme==="light");
+        """
         controller.removeAllUserScripts()
         controller.addUserScript(WKUserScript(source:source,injectionTime:.atDocumentStart,forMainFrameOnly:true))
     }
@@ -93,6 +103,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         web.evaluateJavaScript("window.setInterfaceLanguage?.('\(language.rawValue)');void 0")
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        applyAppearance()
         installMenus()
         let rect=NSScreen.main?.visibleFrame ?? NSRect(x:0,y:0,width:1440,height:900)
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:min(1530,rect.width-32),height:min(1020,rect.height-35)),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
@@ -186,6 +197,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     @objc func models(){ NSWorkspace.shared.open(layout.runtime.appendingPathComponent("weights")) }
     @objc func openSwap(){ web.evaluateJavaScript("window.focusCharacterSwap?.();void 0") }
     @objc func openShots(){ web.evaluateJavaScript("document.getElementById('sgBoardOpen')?.click();void 0") }
+    @objc func openTakes(){ web.evaluateJavaScript("document.getElementById('takeOpen')?.click();void 0") }
     @objc func openFinish(){ web.evaluateJavaScript("document.getElementById('sgFinish')?.click();void 0") }
     @objc func reopenVideo(){web.evaluateJavaScript("window.reopenVideo?.(); void 0")}
     @objc func showMedia(){web.evaluateJavaScript("window.browseMaterials?.(); void 0")}
@@ -261,7 +273,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
             case "enable":
                 if prefs.string(forKey:key)==nil {prefs.set("",forKey:key)}
             case "save":
-                guard prefs.string(forKey:key) != nil, let text=body["draft"], text.utf8.count<=131072,
+                guard prefs.string(forKey:key) != nil, let text=body["draft"], text.utf8.count<=1048576,
                       let record=(try? JSONSerialization.jsonObject(with:Data(text.utf8))) as? [String:Any],
                       record["prompt"] is String, record["mode"] is String else {
                     replyHandler(nil,"Invalid draft");return
@@ -322,6 +334,19 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage){
         guard message.frameInfo.isMainFrame,let x=message.body as? String else{return}
         if web.url == endpoint, endpoint != nil {
+            if x.hasPrefix("skillZip:") {
+                let name=String(x.dropFirst("skillZip:".count))
+                guard name.range(of:#"^(all|stargate-[a-z]+)-[a-f0-9]{8}\.zip$"#,options:.regularExpression) != nil else{return}
+                let file=layout.runtime.appendingPathComponent("skill-exports").appendingPathComponent(name)
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+                return
+            }
+            if x=="hyperstackDeploy" {
+                if let url=URL(string:"https://console.hyperstack.cloud/deploy-virtual-machine") {
+                    NSWorkspace.shared.open(url)
+                }
+                return
+            }
             if x=="colabAPI" {
                 if let url=URL(string:"https://console.cloud.google.com/apis/library/colaboratory.googleapis.com") {
                     NSWorkspace.shared.open(url)
@@ -352,6 +377,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
                         "studioMetalMode":["quality","int8","original"]]
             if fields.count==2, values[fields[0]]?.contains(fields[1])==true {
                 UserDefaults.standard.set(fields[1],forKey:fields[0])
+                if fields[0]=="studioTheme" {applyAppearance()}
                 installPreferences(in:web.configuration.userContentController)
                 return
             }

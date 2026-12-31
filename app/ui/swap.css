@@ -55,7 +55,7 @@
  font-variant-numeric:tabular-nums;font-size:11px;color:var(--muted);gap:4px}
 .swTicks {padding-top:7px;color:var(--accent-2)}
 #swClock {color:var(--text)}
-#swStatus.swInvalid #swChunks {color:#fda6a6}
+#swStatus.swInvalid #swChunks {color:var(--red)}
 #swPreviewFace {background:var(--panel-2);color:var(--accent-2);border-color:var(--accent-2);font-weight:600}
 #swGaps {display:flex;gap:5px;flex-wrap:wrap;max-height:160px;overflow:auto;font-variant-numeric:tabular-nums}
 #swGaps p {flex-basis:100%}

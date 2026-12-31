@@ -1165,6 +1165,23 @@ static int text_encode_bf16_impl(
         int projected = h3_text_projection_finish(
             projection, projected_sum, token_count, output->values, error,
             error_size);
+        if (projected && projection->vision_weight && span_count) {
+            h3_text_projection visual=*projection;
+            visual.weight=visual.vision_weight;
+            visual.input_mean=visual.vision_input;
+            visual.output_mean=visual.vision_output;
+            visual.sink=NULL;
+            uint16_t *states=malloc(token_count*S->hidden*sizeof(*states));
+            projected=states && h3_gpu_tensor_read_bf16(norm,states,token_count*S->hidden);
+            for (size_t i=0;projected && i<span_count;i++) {
+                size_t n=spans[i].tokens, start=spans[i].start;
+                memset(projected_sum,0,n*visual.output_width*sizeof(float));
+                projected=h3_text_projection_accumulate(&visual,0,states+start*S->hidden,n,
+                    projected_sum,error,error_size) && h3_text_projection_finish(&visual,
+                    projected_sum,n,output->values+start*visual.output_width,error,error_size);
+            }
+            free(states);
+        }
         if (!projected || !h3_gpu_get_stats(gpu, &output->gpu_stats)) {
             h3_text_embedding_free(output);
             if (error && error_size && !error[0])

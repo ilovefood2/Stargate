@@ -9,7 +9,7 @@ const studioTools = (() => {
   group.innerHTML = `
     <div class="sgLine"><label for="sgQuick">采样预设</label><select class="select sm" id="sgQuick">
       <option value="">选择预设…</option><option value="pika">Pika · Euler 6</option>
-      <option value="turbo">Turbo · Euler 8</option><option value="25">Euler · 25</option>
+      <option value="turbo">Turbo · Euler 8</option><option value="fusion8">Turbo Fusion · 8</option><option value="25">Euler · 25</option>
       <option value="20">Euler · 20</option></select>
       <button id="sgFine" type="button" class="text-btn">精细画布</button></div>
     <details><summary>声音、参考精度与附加 LoRA</summary>
@@ -36,6 +36,8 @@ const studioTools = (() => {
     $("sgAudio").querySelector('[value="source"]').disabled=!ref;
     if (!ref && $("sgAudio").value==="source") $("sgAudio").value="";
     $("sgQuick").querySelector('[value="pika"]').disabled=!ref;
+    $("sgQuick").querySelector('[value="fusion8"]').disabled=!ref || !state.currentModel?.fusion_base ||
+      !state.loras.some(l=>l.fusion && l.available!==false);
     $("sgQuick").disabled=state.currentModel?.family==="hyperflow";
     $("sgAdapters").replaceChildren();
     for(const l of candidates) if(!stack.some(x=>x.name===l.name))
@@ -69,7 +71,8 @@ const studioTools = (() => {
   $("sgQuick").onchange=()=>{
     const v=$("sgQuick").value; $("sgQuick").value="";
     if (!v) return;
-    const adapter=v==="pika"?state.loras.find(l=>l.pika):v==="turbo"?presetAdapter(key(),8):null;
+    const adapter=v==="pika"?state.loras.find(l=>l.pika):v==="turbo"?presetAdapter(key(),8):
+      v==="fusion8"&&state.currentModel?.fusion_base?state.loras.find(l=>l.fusion&&l.available!==false):null;
     if (!adapter&&!Number(v))return toast(tr("未安装对应加速权重，请在模型路径中检查。","Missing accelerator. Check Model Paths."),"error");
     $("loraSelect").value=adapter?.name||"";
     $("sampler").value="euler";
@@ -151,8 +154,19 @@ const studioTools = (() => {
       <h3>多帧续写与重新配音</h3>
       <div class="sgLine"><label for="sfAction">任务</label>
         <select id="sfAction"><option value="extend">续写并拼接</option><option value="dub">按提示词重配音</option></select></div>
-      <div id="sfLength" class="sgLine"><select id="sfOverlap"><option value="22">22 帧</option><option value="39" selected>39 帧</option><option value="56">56 帧</option></select>
-        <label for="sfSeconds">新增秒数</label><input id="sfSeconds" type="number" value="3" min="0.5" max="12" step="0.1"></div>
+      <div id="sfLength" class="sgLine"><select id="sfOverlap"><option value="22">22 帧</option><option value="39" selected>39 帧</option><option value="56">56 帧</option><option value="90">90 f · 3.75 s</option></select>
+        <label for="sfSeconds">新增秒数</label><input id="sfSeconds" type="number" value="5" min="0.5" max="20" step="0.1"></div>
+      <div id="sfCanvas">
+        <div class="sgLine"><label for="sfResolution">续写画布</label>
+          <select id="sfResolution">
+            <option value="auto">自动 · 匹配原片</option>
+            <option value="hd">高清 · 1080p 级（云端）</option>
+            <option value="standard">标准 · 约 96 万像素</option>
+          </select></div>
+        <label class="sgLine"><input type="checkbox" id="sfKeepSize" checked>拼接保留原片尺寸</label>
+        <div id="sfSizePreview" role="status"></div>
+      </div>
+      <label class="sgLine" id="sfRefLine" hidden><input type="checkbox" id="sfKeepRefs">沿用原参考图</label>
       <textarea id="sfPrompt" rows="3" maxlength="8000" placeholder="写下紧接着发生的动作，或描述声音"></textarea>
       <p class="sgMuted" id="sfCost"></p>
       <button class="sfGo" id="sfRun">加入生成队列</button>
@@ -218,13 +232,14 @@ const studioTools = (() => {
       if(ai||scale){
         const engine=window.stargateCompute?.engine?.()||"Mac";
         const next=[];
+        let size=plan;
         if(ai){
           const task=aiRequest(plan).params;
-          const extra=dub?"":" · "+task.overlap+tr(" 帧"," frames")+" · +"+task.seconds+" s";
+          if(!dub)size=task.extend_source_size?plan:task;
+          const extra=dub?"":" · "+task.overlap+tr(" 帧"," frames")+" · +"+task.seconds+" s · "+dimensions(task)+" → "+dimensions(size);
           next.push($("sfPairActionName").textContent+extra);
         }
         if(scale){
-          const size=ai&&!dub?aiSize(plan,false):plan;
           const config=dialog.pairScale(size);
           next.push(config.label);
         }
@@ -308,14 +323,39 @@ const studioTools = (() => {
   function cost(){
     const dub=$("sfAction").value==="dub";
     $("sfLength").hidden=dub;
+    $("sfCanvas").hidden=dub;
+    const picker=$("sfResolution");
+    picker.querySelector('[value="hd"]').disabled=!hdAvailable();
+    if(!hdAvailable()&&picker.value==="hd")picker.value="auto";
+    if(!dub&&info){
+      const canvas=aiSize(info,false);
+      const match=keepSize(info);
+      $("sfKeepSize").disabled=!canKeepSize(info);
+      const joined=match?info:canvas;
+      const messages=[tr("生成 ","Generate ")+dimensions(canvas)+tr("　拼接 ","　Join ")+dimensions(joined)];
+      if(canvas.width*canvas.height>1344*768)
+        messages.push(tr("高清生成需要更多显存和算力。","HD generation uses more VRAM and compute."));
+      if(joined.width>canvas.width+16||joined.height>canvas.height+16)
+        messages.push(tr("新增画面放大到原片尺寸。","The new footage is scaled up to the source size."));
+      if(joined.width+16<canvas.width||joined.height+16<canvas.height)
+        messages.push(tr("新增画面会缩小。取消保留原片尺寸可按生成画布输出。","New footage will be downscaled. Uncheck source size to output at render size."));
+      if(!canKeepSize(info))messages.push(tr("原片尺寸超出拼接范围，将使用生成画布。","Source dimensions unsupported. Joining at the render size."));
+      $("sfSizePreview").textContent=messages.join("\n");
+    }
+    $("sfRefLine").hidden=dub||!originalPictures().length;
+    const refs=$("sfKeepRefs").checked&&!$("sfRefLine").hidden;
     $("sfCost").textContent=dub?tr("生成一条参考视频的声音，保留原片画面。需要完整视频推理，最长 15 秒。","Renders H3 audio from a video reference. Keeps original frames. Full inference, up to 15 s."):
+      refs?tr("Ref2VA · 使用原参考图续写，衔接帧只保留一次。","Ref2VA · Continue with original pictures and remove duplicate frames."):
       tr("FL2VA · Euler 20 步。衔接帧参与推理，输出只保留一次，按原片比例适配生成画布。","FL2VA · Euler 20. The overlapping frames appear once. Canvas follows source aspect.");
   }
-  $("sfAction").onchange=cost;
+  function originalPictures(){return settings?.ref_images||settings?.refs?.images||[]}
+  $("sfResolution").onchange=$("sfKeepSize").onchange=()=>{cost();pairOptions()};
+  $("sfKeepRefs").onchange=$("sfAction").onchange=cost;
   async function choose(selected){
     name=selected;
     settings=state.history.find(x=>x.name===name)?.settings||{};
     $("sfWork").value=name;
+    $("sfKeepRefs").checked=false;
     player.pause();resetOther();player.src=url(name);
     $("sfMaster").disabled=true;
     info=await finish("info");
@@ -356,15 +396,34 @@ const studioTools = (() => {
     $("sfTrack").value=id||"";
     $("sfTrack").onchange();
   }
-  open.onclick=run(async()=>{
+  const openWork=(work,action,parent)=>run(async()=>{
     await loadHistory();
     if(!state.history.length)return toast(tr("请先选择一件视频作品","Select a video first"));
-    const selected=state.history.find(x=>url(x.name) === $("resultVideo").src.split("?")[0]);
+    const selected=state.history.find(x=>work?x.name===work:url(x.name)===$("resultVideo").src.split("?")[0]);
+    if(work&&!selected)return toast(tr("作品已移除","Work unavailable"),"error");
     $("sfWork").replaceChildren(...state.history.map(x=>new Option(title(x),x.name)));
     $("resultVideo").pause();dialog.showModal();
     await choose((selected||state.history[0]).name);await sounds();
-    if(selected)player.currentTime=$("resultVideo").currentTime;
-  });
+    if(parent && state.history.some(x=>x.name===parent)){
+      compare.value=url(parent);$("sfWipe").checked=true;compare.onchange();
+    }
+    if(selected&&!work)player.currentTime=$("resultVideo").currentTime;
+    if(action){
+      const ai=["extend","dub"].includes(action);
+      if(ai){
+        $("sfAction").value=action;
+        $("sfPrompt").value=action==="extend"?(settings.swap_draft||settings.prompt||"").split("||").at(-1).trim():"";
+        $("sfKeepRefs").checked=action==="extend"&&!!originalPictures().length;
+        cost();
+      }
+      const target=$(ai?"sfPrompt":action);
+      if(target){
+        if(action==="sfParams")target.closest("details").open=true;
+        target.scrollIntoView({block:"center"});target.focus();
+      }
+    }
+  })();
+  open.onclick=()=>openWork();
   $("sfWork").onchange=run(()=>choose($("sfWork").value));
   $("sfClose").onclick=()=>dialog.close();
   dialog.onclose=()=>{player.pause();player.removeAttribute("src");player.load();resetOther()};
@@ -426,7 +485,7 @@ const studioTools = (() => {
     if(["mix","replace"].includes(edit.audio)&&!edit.track)
       throw Error(tr("请先选择或导入音轨","Select or import a track first"));
     const ai=!solo&&$("sfPairAI").checked?aiRequest(plan):null;
-    const size=ai?.params.finish_op==="extend"?ai.params:plan;
+    const size=ai?.params.finish_op==="extend"&&!ai.params.extend_source_size?ai.params:plan;
     const scale=!solo&&$("sfPairScale").checked?dialog.pairScale(size):null;
     const version=computeVersion;
     player.pause();
@@ -462,26 +521,59 @@ const studioTools = (() => {
     await swapStudio.fixFace(path,settings.ref_images||settings.refs?.images||[]);
     dialog.close();
   });
-  function aiSize(video,dub){
-    const scale=Math.min(1,Math.sqrt((dub?500000:960000)/(video.width*video.height)));
-    const dim=v=>Math.max(256,Math.min(2048,Math.round(v*scale/32)*32));
-    return {width:dim(video.width),height:dim(video.height)};
+  function dimensions(v){return v.width+" × "+v.height}
+  function hdAvailable(){
+    return ["colab","deepinfra_ssh","hyperstack"].includes(window.stargateCompute?.provider?.());
+  }
+  function canKeepSize({width:w,height:h}){
+    return w%2===0&&h%2===0&&Math.max(w,h)<=4096&&w*h<=4096*2160;
+  }
+  function keepSize(video){return $("sfKeepSize").checked&&canKeepSize(video)}
+  function aiSize({width:w,height:h},dub){
+    if(dub){
+      const scale=Math.min(1,Math.sqrt(500000/(w*h)));
+      const dim=v=>Math.max(256,Math.min(2048,Math.round(v*scale/32)*32));
+      return {width:dim(w),height:dim(h)};
+    }
+    const mode=$("sfResolution").value;
+    const hd=hdAvailable()&&mode!=="standard";
+    const limit=hd?2100000:1344*768;
+    const scale=Math.min(hd&&mode==="hd"?Infinity:1,2048/Math.max(w,h),
+      Math.sqrt((hd?limit:960000)/(w*h)));
+    const dim=v=>Math.max(128,Math.round(v*scale/32)*32);
+    let width=dim(w),height=dim(h);
+    // Independently rounding both sides up can exceed the planner's area cap.
+    while(width*height>limit){
+      if(width/w>=height/h)width-=32;
+      else height-=32;
+    }
+    return {width,height};
   }
   function aiRequest(video){
     const prompt=$("sfPrompt").value.trim(), dub=$("sfAction").value==="dub";
     if(!prompt)throw Error(tr("请填写动作或声音提示词","Describe the action or sound"));
-    const variant=dub?"ref2va":"fl2va";
-    const options=state.models.filter(m=>m.available && m.family==="minimax-h3" && m.variant===variant && !m.remix);
-    const m=options.find(m=>m.preferred)||options[0];
+    const keep=!dub&&video===info&&$("sfKeepRefs").checked&&originalPictures().length;
+    const variant=dub||keep?"ref2va":"fl2va";
+    const options=state.models.filter(m=>m.available && m.family==="minimax-h3" && m.variant===variant && (!m.remix||keep));
+    const m=(keep&&options.find(m=>m.name===settings.model))||options.find(m=>m.preferred)||options[0];
     if(!m)throw Error(tr("缺少对应的 H3 模型","H3 model unavailable"));
     if(["deepinfra","runpod","modal"].includes(window.stargateCompute?.provider?.()))
-      throw Error(tr("续写和重配音请选择 Mac、Colab 或 DeepInfra SSH","Select Mac, Colab or DeepInfra SSH for extension or AI redub."));
+      throw Error(tr("续写和重配音请选择 Mac、Colab、Hyperstack 或 DeepInfra SSH","Select Mac, Colab, Hyperstack or DeepInfra SSH for extension or AI redub."));
     const seconds=dub?video.seconds:inputNumber("sfSeconds"),overlap=Number($("sfOverlap").value);
     if(dub&&!(seconds>=.2&&seconds<=15.05))throw Error(tr("重配音需要 0.2–15 秒的视频，请调整选段或倍速","Redubbing requires 0.2–15 s. Adjust the range or speed."));
-    if(!dub&&(!(seconds>=.5&&seconds<=12)||video.seconds*24<overlap+1||Math.round(seconds*24)+overlap>362))
+    if(!dub&&(overlap===90||Math.round(seconds*24)+overlap>362)&&window.stargateCompute?.usesWorkbench())
+      throw Error(tr("90 帧衔接和分窗续写仅支持本机 Metal","90-frame overlap and multi-window extensions require local Metal."));
+    if(!dub&&(!(seconds>=.5&&seconds<=20)||video.seconds*24<overlap+1))
       throw Error(tr("请检查新增秒数和衔接帧数，衔接时长须短于选段","Check the added duration and overlap. The overlap must fit the retimed selection."));
     const p={mode:dub?"ref2v":"t2v",finish_op:dub?"dub":"extend",prompt,...aiSize(video,dub),
       seconds,quality:"native",steps:20,sampler_name:"euler",seed:-1,duration_mode:"manual",overlap};
+    if(!dub&&keepSize(video))p.extend_source_size=true;
+    if(keep){
+      p.mode="ref2v";p.refs={images:originalPictures().slice(),videos:[],audios:[]};
+      const adapter=state.loras.find(l=>l.name===settings.lora_name&&l.pika&&l.available!==false);
+      if(adapter){p.lora_name=adapter.name;p.lora_strength=settings.lora_strength??1;p.steps=6}
+      if(/<(Video|Audio)\s*\d+>/i.test(prompt))throw Error(tr("续写只沿用参考图，请移除旧视频和音频标签","Remove old video and audio tags. Only pictures carry over."));
+    }
     if(dub){
       p.prompt="<Video 1> "+prompt;
       const acc=state.loras.find(l=>l.pika);
@@ -491,7 +583,7 @@ const studioTools = (() => {
   }
   const pendingScale=new Map();
   let computeVersion=0;
-  window.addEventListener("computechange",()=>{computeVersion++;pairOptions()});
+  window.addEventListener("computechange",()=>{computeVersion++;cost();pairOptions()});
   async function enqueue(source,body,label){
     const p=body.params;
     if(p.mode==="metal_scale")p.source_video=source;
@@ -529,5 +621,5 @@ const studioTools = (() => {
     dialog.close();
     toast(tr("已加入生成队列","Queued"),"success");
   });
-  return {sync,restore,addParams,onJobSettled};
+  return {sync,restore,addParams,onJobSettled,openWork};
 })();

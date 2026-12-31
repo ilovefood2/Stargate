@@ -192,10 +192,29 @@ class Edits(unittest.TestCase):
             with self.subTest(bad=bad),self.assertRaises(ValueError):self.op("pair",**bad)
         self.assertEqual(len(list(self.root.glob("*/video.mp4"))),1)
 
+    def test_source_size_join_and_metal_limit(self):
+        params=dict(finish_op="extend",finish_source=self.name,overlap=22,extend_source_size=True,
+                    mode="t2v",seconds=1,steps=20,sampler_name="euler",prompt="Wind.",
+                    width=1920,height=1088)
+        with patch.object(jobs.mp,"read",return_value={}), \
+             patch.object(jobs,"catalog",return_value=({jobs.FL:self.src},{jobs.CLIP:self.src},{},{})), \
+             patch.object(jobs,"local",side_effect=str):
+            with self.assertRaisesRegex(ValueError,"Metal"):
+                jobs.resolve(dict(model=jobs.FL,params=params))
+        spec=dict(backend="metal",mode="t2v",seconds=1,width=192,height=128)
+        f.configure(spec,params)
+        self.assertEqual(spec["join_size"],(256,160))
+        with patch.object(f,"media_info",return_value=(self.src,dict(seconds=2,width=8192,height=4320))):
+            with self.assertRaisesRegex(ValueError,"4K"):
+                f.configure(dict(spec),params)
+
     def test_overshoot_and_overlap(self):
         spec=dict(backend="metal",mode="t2v",seconds=1,width=256,height=160)
         params=dict(finish_op="extend",finish_source=self.name,overlap=22)
-        with self.assertRaises(ValueError):f.configure(dict(spec,seconds=15),params)
+        with self.assertRaises(ValueError):f.configure(dict(spec,seconds=21),params)
+        extended=dict(spec,seconds=20)
+        f.configure(extended,params)
+        self.assertEqual(extended["extend_windows"],502)
         f.configure(spec,params)
         self.assertEqual(spec["frames"],56)
         scratch=self.root/"temp"
@@ -203,6 +222,27 @@ class Edits(unittest.TestCase):
         shutil.copyfile(self.src,self.root/"native.mp4")
         f.complete(spec,self.root,scratch)
         self.assertAlmostEqual(g.probe(self.root/"native.mp4")[1],3,delta=.04)
+
+    def test_twenty_second_extension(self):
+        spec=dict(backend="metal",mode="t2v",seconds=20,width=256,height=160,seed=42,prompt="Move")
+        f.configure(spec,dict(finish_op="extend",finish_source=self.name,overlap=39))
+        calls=[]
+        def render(s,dest,work):
+            calls.append((s.get("pin_source"),s["overlap"],s["frames"]))
+            if s.get("continue_latent"):self.assertEqual(s["continue_latent"].read_bytes(),b"tail")
+            if s.get("save_latent"):s["save_latent"].write_bytes(b"tail")
+            f._run("-f","lavfi","-i","color=blue:s=256x160:r=24","-f","lavfi","-i","anullsrc=r=48000:cl=stereo",
+                   "-t",str(s["seconds"]),"-pix_fmt","yuv420p","-c:v","libx264","-c:a","aac",dest/"native.mp4")
+        with tempfile.TemporaryDirectory(dir=self.root) as folder:
+            f.extend_windows(spec,self.root,Path(folder),render)
+        self.assertEqual(calls,[(True,39,362),(None,39,209)])
+        video,seconds,audio=g.probe(self.root/"native.mp4")
+        self.assertEqual((int(video["nb_frames"]),audio),(528,True))
+        self.assertAlmostEqual(seconds,22,delta=.04)
+        with patch.object(f,"media_info",return_value=(self.src,dict(seconds=8))):
+            more=dict(spec,seconds=20)
+            f.configure(more,dict(finish_op="extend",finish_source=self.name,overlap=90))
+            self.assertEqual(more["extend_windows"],570)
 
     def test_dub_keeps_original_picture(self):
         spec=dict(backend="metal",mode="ref2v",seconds=2,videos=[(str(self.src),None)])

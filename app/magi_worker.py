@@ -1,0 +1,106 @@
+"""MAGI-2 offline sampler. Executed only from a fresh Stargate job folder."""
+import os,sys,math,json,re,subprocess as sp,time,wave,zipfile,importlib,types
+from pathlib import Path
+def stage(s):
+    if sys.platform=="darwin":
+        print(("PROGRESS MAGI-2 "+s[5:]) if s.startswith("step ") else "STAGE "+s,flush=True)
+    else:print("SG_STAGE "+s,flush=True)
+def load_modules(core,models):
+    import torch
+    sys.path.insert(0,str(core))
+    from comfy.cli_args import args
+    args.disable_metadata=True
+    args.use_pytorch_cross_attention=True
+    args.disable_xformers=True
+    import folder_paths,comfy.sd,comfy.utils
+    for k in ("diffusion_models","vae","loras","text_encoders"):
+        folder_paths.add_model_folder_path(k,str(models/k),is_default=True)
+    # Import only the node implementations. The HTTP routes and server are unnecessary.
+    mod=types.ModuleType("stargate_feihou")
+    mod.__path__=[str(core/"custom_nodes/EasyMAGI2")]
+    sys.modules[mod.__name__]=mod
+    return importlib.import_module(mod.__name__+".nodes")
+
+def encode(samples,video_vae,audio_vae,frames,fps):
+    import imageio_ffmpeg, torch
+    x,y=samples["samples"].unbind()
+    rgb=video_vae.decode(x).flatten(0,1).float().cpu()
+    if rgb.ndim!=4 or len(rgb)+1<frames or not torch.isfinite(rgb).all():raise ValueError("video decode")
+    wav=audio_vae.decode(y)[0].float().cpu()
+    if wav.ndim!=2 or wav.shape[-1]!=2 or not torch.isfinite(wav).all():raise ValueError("audio decode")
+    with wave.open("sound.wav","wb") as out:
+        out.setparams((2,2,44100,0,"NONE",""))
+        out.writeframes((wav.clamp(-1,1)*32767).short().numpy().tobytes())
+    h,w=rgb.shape[1:3]
+    cmd=[imageio_ffmpeg.get_ffmpeg_exe(),"-nostdin","-loglevel","error","-f","rawvideo","-s",f"{w}x{h}",
+        "-pix_fmt","rgb24","-r",str(fps),"-i","-","-i","sound.wav","-map","0:v","-map","1:a",
+        "-af",f"apad,atrim=end_sample={round(44100*frames/fps)}","-c:v","libx264","-threads","6",
+        "-preset","fast","-pix_fmt","yuv420p","-crf","13","-c:a","aac","-b:a","256k",
+        "-movflags","+faststart","result.mp4"]
+    with sp.Popen(cmd,stdin=sp.PIPE) as proc:
+        for i in range(frames):
+            frame=rgb[min(i,len(rgb)-1)]
+            proc.stdin.write((frame.clamp(0,1)*255).round().byte().numpy().tobytes())
+        proc.stdin.close()
+        if proc.wait():raise RuntimeError("export failed")
+    with zipfile.ZipFile("result.zip","x",allowZip64=True) as z:z.write("result.mp4","result0.mp4")
+
+def run(s,core,models,mac=False):
+    import torch
+    stage("MAGI-2 initialize")
+    if not (models/"verified-files.json").is_file():raise RuntimeError("model download incomplete")
+    n=load_modules(core,models)
+    import comfy.model_management as mm,comfy.utils
+    from comfy_extras import nodes_custom_sampler as sam
+    if mm.get_torch_device().type!=("mps" if mac else "cuda"):raise RuntimeError("unexpected device")
+    # comfy-kitchen's compiled masked INT8 attention needs CUDA 13.
+    # Keep the independent MAGI expert kernels on CUDA 12, with torch SDPA for attention.
+    if mac or int((torch.version.cuda or '0').split('.')[0])<13:
+        native=importlib.import_module("stargate_feihou.engine.native")
+        native._int8=lambda: None
+        stage("MAGI-2 PyTorch SDPA")
+    if mac:
+        from magi_mac import enable
+        torch.set_num_threads(4)
+        enable(n,torch)
+    tick=time.monotonic()
+    engine=n.FeiHouEasyMAGI2Loader().load("qtip_2bit_sharded","qwen3.5_27b_w4a8_int.safetensors",
+             "wan2.2_vae.safetensors","ear_vae_44k.pyt",n.tiering.MODE_STREAM if mac else n.tiering.MODE_AUTO,0,0)[0]
+    if s["lora"]:
+        engine=n.FeiHouEasyMAGI2Lora().add(engine,"magi2_dmd2_v3_4-6step_WIP_g0042.safetensors",s["lora"])[0]
+    stage("MAGI-2 loaded")
+    items=[]
+    for kind,field in (("image","images"),("video","videos"),("audio","sounds")):
+        for slot,name in enumerate(s.get(field,[]),1):
+            if not re.fullmatch(r"input\d+\.(png|wav|mp4)",name):raise ValueError("media")
+            items.append(n.media_tools.MediaItem(kind,slot,str(Path(name).resolve())))
+    r=next(key for key in n.RESOLUTIONS if key.startswith(str(s["resolution"])+"P"))
+    mode={"t2v":n.MODE_TEXT,"i2v":n.MODE_FIRST,"ref2v":n.MODE_REFERENCE}[s["mode"]]
+    stage("MAGI-2 conditioning")
+    model,context=n.FeiHouEasyMAGI2().generate(engine,s['prompt'],mode,s["aspect"],r,s["seconds"],str(s["fps"]),s["seed"],
+                                               dict(items=items,video_audio=s.get("video_audio",False)))
+    positive,z,noise,v,a,fps,_=n.FeiHouEasyMAGI2Output().unpack(context)
+    def sample(z,steps,denoise):
+        guider=sam.BasicGuider.execute(model,positive)[0]
+        algo=sam.KSamplerSelect.execute("euler")[0]
+        sigmas=sam.BasicScheduler.execute(model,"simple",steps,denoise)[0]
+        return sam.SamplerCustomAdvanced.execute(noise,guider,algo,sigmas,z)[0]
+    def progress(i,total,*args,**kw):
+        if total in (s["steps"],3,5):stage(f"step {i}/{total}")
+    comfy.utils.set_progress_bar_global_hook(progress)
+    stage("MAGI-2 sampling")
+    result=sample(z,s["steps"],1.)
+    if s.get("second"):
+        stage("MAGI-2 second pass")
+        large=n.FeiHouEasyMAGI2Second().enlarge(context,result,1.5)[0]
+        result=sample(large,3 if s["lora"] else 5,.30)
+    stage("MAGI-2 decoding")
+    encode(result,v,a,s["frames"],fps)
+    stage(f"MAGI-2 complete {time.monotonic()-tick:.1f}s")
+if __name__=="__main__":
+    import torch
+    local=sys.platform=="darwin"
+    if local:os.chdir(sys.argv[1]);sys.path.insert(0,str(Path(__file__).resolve().parent))
+    home=Path(os.environ["SG_MAGI_HOME"]) if local else Path("/ephemeral/data/stargate-magi2")
+    models=Path("/Volumes/Data/models/MAGI-2") if local else Path(os.environ["SG_MAGI_MODELS"])
+    with torch.inference_mode():run(json.loads(Path("job.json").read_text())["parts"][0],home/"ComfyUI",models,local)

@@ -1,0 +1,143 @@
+// One reviewed job per click. Switching the model never switches compute.
+window.magiStudio=(()=>{
+  const button=$("magiButton");
+  if(!button)return {};
+  const dialog=document.createElement("dialog");
+  dialog.id="magiStudio";
+  dialog.setAttribute("aria-labelledby","mgTitle");
+  dialog.innerHTML=`
+  <form id="mgForm">
+    <header><div><small id="mgCompute"></small><h2 id="mgTitle">MAGI-2 <span>QTIP 2bit</span></h2></div>
+      <button type="button" id="mgExample" title="只填入提示词和参数，待你确认后才会运行">填入 1 秒测试</button>
+      <button type="button" id="mgChange">计算资源</button>
+      <button type="button" id="mgClose" aria-label="关闭">×</button>
+    </header>
+    <nav><button type="button" id="mgGen">生成新片</button><button type="button" id="mgPolish">用 H3 精修原片</button></nav>
+    <section id="mgSource" hidden>
+      <label>已完成的 MAGI-2 视频<select id="mgMovie"></select></label>
+      <div class="mgGrid"><label>目标画幅<select id="mgTarget"><option value="1080">高清 · 约 1080p</option><option value="720">预览 · 约 720p</option></select></label>
+        <label>去噪强度<input id="mgStrength" type="number" min="0.1" max="0.35" step="0.01" value="0.18"></label>
+        <label>精修步数<select id="mgH3Steps"><option>3</option><option selected>4</option><option>5</option></select></label></div>
+      <p>FL2VA INT8 · 24 fps · 等速。只上传无声画面，原声在 Mac 上合入。强度越高，人物和道具越可能变化。</p>
+    </section>
+    <section id="mgPlan">
+      <div class="mgGrid">
+        <label>生成方式<select id="mgMode"><option value="t2v">文生视频</option><option value="i2v">首帧生视频</option><option value="ref2v">多素材参考</option></select></label>
+        <label>画幅<select id="mgAspect"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option><option>21:9</option></select></label>
+        <label>采样分辨率<select id="mgRes"><option value="352">352p</option><option value="480">480p</option><option value="540">540p</option><option value="720">720p</option></select></label>
+        <label>时长（秒）<input id="mgSec" type="number" min="1" max="15" step="0.5" value="3"></label>
+        <label>帧率<select id="mgFps"><option>12.5</option><option selected>25</option><option>24</option><option>30</option></select></label>
+        <label>采样步数<select id="mgSteps"><option>4</option><option selected>6</option><option>8</option><option value="16">16 · 无 LoRA</option></select></label>
+      </div>
+      <div class="mgLine">
+        <label id="mgPowerLabel">DMD2 V3 强度<input id="mgPower" type="number" min="0.1" max="1.5" step="0.05" value="1"></label>
+        <label><input type="checkbox" id="mgSecond"> 1.5× 二次采样</label>
+        <label id="mgAudioLabel"><input type="checkbox" id="mgAudio"> 包含参考视频原声</label>
+      </div>
+      <p id="mgMedia"></p>
+    </section>
+    <label>提示词<textarea rows="4" id="mgPrompt" required maxlength="8000" placeholder="写明人物、动作、运镜和声音。多素材参考可使用 @Image1、@Video1、@Audio1。"></textarea></label>
+    <div class="mgLine"><label>种子<input id="mgSeed" type="number" min="-1" max="2147483647" value="-1"></label><span id="mgDims"></span></div>
+    <p id="mgNote"></p><div id="mgError" role="alert"></div>
+    <footer><small>个人非商业用途 · 原片单独保留</small><button id="mgSubmit" type="submit">检查任务</button></footer>
+  </form>`;
+  document.body.append(dialog);
+  const el=id=>dialog.querySelector("#mg"+id);
+  const val=id=>el(id).value, num=id=>+val(id);
+  let refine=false,local=false,loading=false,localStatus={},saved=null,busy=false;
+  function media(){
+    const mode=val("Mode");
+    if(mode==="t2v")return {images:[],videos:[],audios:[]};
+    if(saved && saved.magi_mode===mode && saved.refs)return saved.refs;
+    const refs=state.refAssets||{};
+    const paths=k=>(refs[k]||[]).map(x=>x.path).filter(Boolean);
+    if(mode==="i2v")return {images:[uploaded.first||paths("images")[0]].filter(Boolean),videos:[],audios:[]};
+    return {images:paths("images"),videos:paths("videos"),audios:paths("audios")};
+  }
+  function dimensions(){
+    const [a,b]=val("Aspect").split(":").map(Number);
+    const area={352:640*352,480:832*480,540:896*512,720:1280*720}[num("Res")];
+    const snap=x=>{const t=x/16,n=Math.floor(t);return 16*(t-n===.5?n+n%2:Math.round(t));};
+    return [Math.sqrt(area*a/b),Math.sqrt(area*b/a)].map(x=>el("Second").checked?snap(1.5*snap(x)):snap(x));
+  }
+  function refresh(){
+    const cloud=window.stargateCompute;
+    local=cloud.provider()==="local";
+    const validCloud=cloud.provider()==="hyperstack"&&!cloud.tela();
+    el("Compute").textContent=local?"Mac · MPS 实验模式":validCloud?"Hyperstack · CUDA":"当前计算资源不支持";
+    el("Plan").hidden=refine;el("Source").hidden=!refine;
+    el("Gen").setAttribute("aria-pressed",!refine);el("Polish").setAttribute("aria-pressed",refine);
+    el("PowerLabel").hidden=num("Steps")===16;
+    el("AudioLabel").hidden=val("Mode")!=="ref2v";
+    const r=media(),[w,h]=dimensions();
+    el("Media").textContent=val("Mode")==="t2v"?"仅使用提示词，不读取工作台素材。":
+        val("Mode")==="i2v"?(r.images.length?"使用首帧图，未指定时取第一张参考图。":"请先在工作台添加首帧或参考图。"):
+        (saved?.refs===r?"复用历史素材":"来自工作台参考栏")+" · "+r.images.length+" 张图片 · "+r.videos.length+" 段视频 · "+r.audios.length+" 段音频";
+    el("Dims").textContent=refine?"H3 · 24 fps · 32 像素对齐":w+" × "+h+" · "+val("Fps")+" fps";
+    el("Note").textContent=refine?"精修单独排队，确认前可查看画布和模型下载量。":
+      local?(localStatus.message||"正在检查外置盘…")+"。本机从磁盘逐层读取，建议先试 352p、1 秒。":
+      "确认后从 Hugging Face 下载到节点临时盘，首次最多 157.64 GB。启用 SSH 模型缓存可复用。";
+    let err="";
+    if(!validCloud && (!local||refine))err="请在计算资源中选择 Hyperstack SSH 并关闭原生 tela。";
+    else if(refine&&!val("Movie"))err="请先生成一条 MAGI-2 视频。";
+    else if(local && !localStatus.ready)err=loading?"":"请先完成本机运行环境及模型校验。";
+    else if(!refine && local&&(num("Res")>480||num("Sec")>5||el("Second").checked))err="Mac 实验模式最多 480p、5 秒，仅单次采样。";
+    else if(!refine&&(w*h>2100000||Math.max(w,h)>2048))err="请降一档分辨率或关闭二次采样。";
+    else if(!refine&&val("Mode")!=="t2v"&&!Object.values(r).some(x=>x.length))err="请先在主工作台添加对应素材。";
+    el("Error").textContent=err;
+    el("Submit").disabled=busy||!!err||(local&&loading);
+    el("Submit").textContent=busy?"正在准备…":local?"在 Mac 开始生成":"核对云端任务";
+    el("Form").querySelectorAll("section input,section select").forEach(x=>x.disabled=x.closest("section").hidden||x.closest("label").hidden);
+  }
+  function selectMovie(){
+    const src=state.history.find(x=>x.name===val("Movie"))?.settings;
+    if(src)el("Prompt").value=src.prompt.replace(/@(Image|Video|Audio|图片|视频|音频)\s*\d+|<(Picture|Video|Audio)\s*\d+>/gi,"").trim();
+  }
+  async function open(s={}){
+    saved=s;refine=!!s.magi_refine_source;loading=true;localStatus={};
+    const mac=window.stargateCompute.provider()==="local";
+    for(const [id,value] of Object.entries({Mode:s.magi_mode||"t2v",Aspect:s.aspect||"16:9",Res:s.resolution||(mac?352:480),
+        Fps:s.fps||25,Sec:refine?3:(s.seconds||(mac?1:3)),Steps:refine?6:(s.steps||6),Power:s.magi_lora||1,
+        Prompt:s.prompt||$("prompt")?.value||"",Seed:s.seed??-1,Strength:s.magi_denoise||.18,Target:s.magi_target||1080,H3Steps:refine?s.steps:4}))el(id).value=value;
+    el("Second").checked=!!s.magi_second;el("Audio").checked=!!s.video_audio;
+    const movies=state.history.filter(x=>x.settings?.mode==="magi2"&&x.settings.model==="magi2_qtip_2bit");
+    el("Movie").replaceChildren(...movies.map(x=>new Option(x.name+" · "+x.settings.width+" × "+x.settings.height,x.name)));
+    if(refine)el("Movie").value=s.magi_refine_source;
+    refresh();if(!dialog.open)dialog.showModal();
+    if(mac){
+      try{localStatus=await api("/api/magi2-status");}
+      catch(e){localStatus={message:e.message};}
+    }
+    loading=false;refresh();
+  }
+  el("Gen").onclick=()=>{refine=false;refresh();};
+  el("Example").onclick=()=>open({magi_mode:"t2v",seconds:1,resolution:352,steps:6,magi_lora:1,
+    fps:25,seed:261231,prompt:"A continuous cinematic macro shot. A bright orange paper pinwheel on a thin wooden stem begins to spin gently in a breeze above green grass, soft golden evening light, shallow focus. Fixed camera. Only the subtle natural sound of wind and the soft rustle of paper."});
+  el("Polish").onclick=()=>{refine=true;selectMovie();refresh();};
+  el("Movie").onchange=selectMovie;
+  el("Mode").onchange=()=>{saved=null;refresh();};
+  el("Close").onclick=()=>dialog.close();
+  el("Change").onclick=()=>{dialog.close();$("computeButton").click();};
+  el("Form").oninput=refresh;
+  el("Form").onsubmit=async e=>{
+    e.preventDefault();refresh();
+    if(busy||el("Submit").disabled)return;
+    const params={prompt:val("Prompt").trim(),seed:num("Seed"),duration_mode:"manual"};
+    if(!params.prompt){el("Error").textContent="请填写提示词";return;}
+    if(refine)Object.assign(params,{mode:"t2v",magi_refine_source:val("Movie"),magi_target:num("Target"),magi_denoise:num("Strength"),steps:num("H3Steps")});
+    else Object.assign(params,{mode:"magi2",magi_mode:val("Mode"),aspect:val("Aspect"),resolution:num("Res"),seconds:num("Sec"),
+      fps:num("Fps"),steps:num("Steps"),magi_lora:num("Steps")===16?0:num("Power"),magi_second:el("Second").checked,
+      refs:media(),video_audio:val("Mode")==="ref2v"&&el("Audio").checked});
+    busy=true;refresh();
+    try{
+      const result=await window.stargateCompute.submit({model:refine?"minimax_h3_fl2va_pruned_int8_convrot.safetensors":"magi2_qtip_2bit",params});
+      if(!result.job_id)throw Error(result.error||"未返回任务编号");
+      state.currentJob=result.job_id;state.activeJobs.push(result.job_id);
+      addGenPlaceholder(result.job_id,(refine?"H3 精修 · ":"MAGI-2 · ")+params.prompt);
+      syncGenerateButton();startJobPolling();dialog.close();toast("已加入生成队列","success");
+    }catch(e){el("Error").textContent=e.message;}
+    finally{busy=false;el("Submit").disabled=false;el("Submit").textContent=local?"在 Mac 开始生成":"核对云端任务";}
+  };
+  button.onclick=()=>open();
+  return {open};
+})();

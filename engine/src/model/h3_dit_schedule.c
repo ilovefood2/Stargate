@@ -396,7 +396,7 @@ static h3_gpu_tensor *project_rows(h3_gpu *gpu, const char *prefix,
                                    h3_gpu_tensor *weight, h3_gpu_tensor *bias,
                                    const h3_gpu_tensor *coordinates,
                                    uint32_t rows, uint32_t rank,
-                                   uint32_t outputs, const float *delta,
+                                   uint32_t outputs, const float *delta, const float *bias_delta,
                                    char *error, size_t error_size);
 
 /* One curve-form projection: coordinates [rows, rank] times the projected
@@ -407,9 +407,15 @@ static h3_gpu_tensor *curve_projection(const h3_adaln_curve *curve,
                                        h3_gpu *gpu, const char *prefix,
                                        const h3_gpu_tensor *coordinates,
                                        uint32_t rows, uint32_t outputs,
-                                       const float *delta,
+                                       const h3_lora_set *loras, unsigned index,
                                        char *error, size_t error_size) {
-    uint32_t rank = h3_adaln_curve_rank(curve);
+    uint32_t rank = h3_adaln_curve_rank(curve), delta_rank = 0;
+    const float *delta = h3_lora_set_adaln_delta(loras, index, &delta_rank);
+    if (delta && delta_rank != rank) {
+        fail(error, error_size, "AdaLN projection %s requires rank %u, checkpoint uses %u",
+             prefix, delta_rank, rank);
+        return NULL;
+    }
     char weight_name[128], bias_name[128];
     snprintf(weight_name, sizeof(weight_name), "%s.weight", prefix);
     snprintf(bias_name, sizeof(bias_name), "%s.bias", prefix);
@@ -426,7 +432,8 @@ static h3_gpu_tensor *curve_projection(const h3_adaln_curve *curve,
         h3_adaln_curve_load_bias(curve, gpu, prefix, outputs, error,
                                  error_size);
     return project_rows(gpu, prefix, weight, bias, coordinates, rows, rank,
-                        outputs, delta, error, error_size);
+                        outputs, delta, h3_lora_set_adaln_bias(loras, index),
+                        error, error_size);
 }
 
 /* coordinates [rows, rank] times weight [outputs, rank]^T (plus a LoRA
@@ -436,7 +443,7 @@ static h3_gpu_tensor *project_rows(h3_gpu *gpu, const char *prefix,
                                    h3_gpu_tensor *weight, h3_gpu_tensor *bias,
                                    const h3_gpu_tensor *coordinates,
                                    uint32_t rows, uint32_t rank,
-                                   uint32_t outputs, const float *delta,
+                                   uint32_t outputs, const float *delta, const float *bias_delta,
                                    char *error, size_t error_size) {
     h3_gpu_tensor *wide = h3_gpu_tensor_new_f32(gpu, (size_t)rows * outputs);
     h3_gpu_tensor *result = h3_gpu_tensor_new_bf16(gpu, (size_t)rows * outputs);
@@ -445,7 +452,10 @@ static h3_gpu_tensor *project_rows(h3_gpu *gpu, const char *prefix,
         gpu, delta, (size_t)outputs * rank) : NULL;
     h3_gpu_tensor *patched = delta ? h3_gpu_tensor_new_f32(
         gpu, (size_t)outputs * rank) : NULL;
-    if (!weight || !bias || !wide || !result || (delta && (!patch || !patched))) {
+    h3_gpu_tensor *shift = bias_delta ? h3_gpu_tensor_from_f32(gpu, bias_delta, outputs) : NULL;
+    h3_gpu_tensor *shifted = bias_delta ? h3_gpu_tensor_new_f32(gpu, outputs) : NULL;
+    if (!weight || !bias || !wide || !result || (delta && (!patch || !patched)) ||
+        (bias_delta && (!shift || !shifted))) {
         if (!error || !*error)
             fail(error, error_size, "cannot allocate %s: %s", prefix,
                  h3_gpu_error(gpu));
@@ -455,8 +465,11 @@ static h3_gpu_tensor *project_rows(h3_gpu *gpu, const char *prefix,
         (delta && !gpu_op(gpu, h3_gpu_add_scaled_f32(gpu, patched, weight, patch,
                                                      1.0f, 1.0f, outputs * rank),
                           error, error_size, prefix)) ||
+        (bias_delta && !gpu_op(gpu, h3_gpu_add_scaled_f32(gpu, shifted, bias, shift,
+                                                           1.0f, 1.0f, outputs),
+                               error, error_size, prefix)) ||
         !gpu_op(gpu, h3_gpu_linear_f32(gpu, wide, coordinates,
-                                       delta ? patched : weight, bias,
+                                       delta ? patched : weight, bias_delta ? shifted : bias,
                                        rows, rank, outputs),
                 error, error_size, prefix) ||
         !gpu_op(gpu, h3_gpu_cast_f32_to_bf16(gpu, result, wide,
@@ -469,6 +482,8 @@ static h3_gpu_tensor *project_rows(h3_gpu *gpu, const char *prefix,
     free_tensor(&wide);
     free_tensor(&patch);
     free_tensor(&patched);
+    free_tensor(&shift);
+    free_tensor(&shifted);
     return result;
 failed:
     free_tensor(&weight);
@@ -476,6 +491,8 @@ failed:
     free_tensor(&wide);
     free_tensor(&patch);
     free_tensor(&patched);
+    free_tensor(&shift);
+    free_tensor(&shifted);
     free_tensor(&result);
     return NULL;
 }
@@ -522,24 +539,16 @@ h3_dit_schedule *h3_dit_schedule_precompute_curve(
     for (unsigned block = 0; block < H3_DIT_BLOCKS; block++) {
         char prefix[96];
         snprintf(prefix, sizeof(prefix), "blocks.%u.adaln_proj.linear", block);
-        uint32_t delta_rank = 0;
-        const float *delta = h3_lora_set_adaln_delta(loras, block, &delta_rank);
-        if (delta && delta_rank != rank) {
-            fail(error, error_size, "a LoRA's AdaLN curve branch expects a "
-                 "%u-dim curve, this checkpoint's curve is %u-dim",
-                 delta_rank, rank);
-            goto failed;
-        }
         schedule->blocks[block] = curve_projection(
             curve, overlay, gpu, prefix, coordinate_tensor, schedule->time_rows,
-            BLOCK_OUTPUT, delta, error, error_size);
+            BLOCK_OUTPUT, loras, block, error, error_size);
         if (!schedule->blocks[block]) goto failed;
         if (progress) progress((int)block + 1, (int)H3_DIT_BLOCKS,
                                progress_opaque);
     }
     schedule->final = curve_projection(
         curve, overlay, gpu, "final_layer.adaln_proj.linear", coordinate_tensor,
-        schedule->time_rows, FINAL_OUTPUT, NULL, error, error_size);
+        schedule->time_rows, FINAL_OUTPUT, loras, H3_LORA_FINAL, error, error_size);
     if (!schedule->final) goto failed;
     free(times);
     free(coordinates);
@@ -761,7 +770,7 @@ h3_dit_schedule *h3_dit_schedule_precompute_two_time(
             weights, gpu, name, BLOCK_OUTPUT, error, error_size) : NULL;
         schedule->blocks[block] = project_rows(
             gpu, prefix, weight, bias, coordinates, rows, time_dim,
-            BLOCK_OUTPUT, NULL, error, error_size);
+            BLOCK_OUTPUT, NULL, NULL, error, error_size);
         if (!schedule->blocks[block]) goto failed;
         if (progress) progress((int)block + 1, (int)block_count,
                                progress_opaque);
@@ -775,7 +784,7 @@ h3_dit_schedule *h3_dit_schedule_precompute_two_time(
             weights, gpu, "final_layer.adaln_proj.linear.bias", FINAL_OUTPUT,
             error, error_size) : NULL;
         schedule->final = project_rows(gpu, prefix, weight, bias, coordinates,
-                                       rows, time_dim, FINAL_OUTPUT, NULL,
+                                       rows, time_dim, FINAL_OUTPUT, NULL, NULL,
                                        error, error_size);
         if (!schedule->final) goto failed;
     }

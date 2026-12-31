@@ -17,11 +17,15 @@ import pipeline as g
 import model_paths as mp
 from model_paths import WEIGHTS, safe_header, PIKA, REMIX
 
+SINGULAR_ROW=json.loads(Path(__file__).with_name("tela_models.json").read_text())["singularity"]
+SINGULARITY=SINGULAR_ROW["file"]
 FILES = {
     PIKA: ("Pika H3 Flex · Ref2VA", "Comfy-Org/MiniMax-H3", "912b6e38b2092ec4d2e86d24183e0d59ea059d48",
            "loras/", 1956172304, "de3745ceb7d8d5c20898dd8fa3a05f1c0b00089ccd55297b2a8bab95c766b0e0"),
     REMIX: ("Remix Animate v2", "FX-FeiHou/MiniMax-H3-Remix", "0b74d0d234f0da1a02e6ff33ed0d273d75ade987",
-            "", 20970381776, "566efdd4507847112e66ffc6952623687f987d71e99fd9c359e51cc492965342")
+            "", 20970381776, "566efdd4507847112e66ffc6952623687f987d71e99fd9c359e51cc492965342"),
+    SINGULARITY: ("Singularity V3 · Ref2VA INT8", SINGULAR_ROW["repo"], SINGULAR_ROW["revision"],
+                  "", SINGULAR_ROW["size"], SINGULAR_ROW["sha256"])
 }
 CHUNK = 8 << 20
 PARALLEL = 6
@@ -78,6 +82,23 @@ def configured(name, cfg):
     except (OSError,ValueError):return None
     return path
 
+EXTRAS={"plato2":"2","plato4":"4","plato8":"8","ideogram":"ideo"}
+
+def extra_items():
+    import local_extras as ex
+    for action,variant in EXTRAS.items():
+        files=ex.paths(variant)
+        total=sum(ex.FILES[k]["size"] for k in files)
+        received=0
+        for k,p in files.items():
+            expected=ex.FILES[k]["size"]
+            pending=p.parent/("."+p.name+".parts")/"pending"
+            received+=expected if size(p)==expected else min(size(pending),expected)
+        label="Ideogram 4.6 dev" if variant=="ideo" else "Plato Keys · Qwen3-VL "+variant+"B"
+        root=ex.ROOT/("Ideogram-4.6" if variant=="ideo" else "Plato/"+variant+"B")
+        yield dict(name=action,single=True,action=action,label=label,path=str(root),custom=False,
+                   ready=ex.installed(variant),total=total,received=received)
+
 def status():
     rows = []
     cfg=mp.read()
@@ -85,8 +106,9 @@ def status():
         custom=configured(name,cfg)
         ready = bool(custom) or size(WEIGHTS/name) == total
         if custom:total=size(custom)
-        rows.append(dict(name=name,label=label,path=str(custom or WEIGHTS/name),custom=bool(custom),ready=ready,
+        rows.append(dict(name=name,single=name==SINGULARITY,label=label,path=str(custom or WEIGHTS/name),custom=bool(custom),ready=ready,
                          total=total,received=total if ready else count(name)))
+    rows.extend(extra_items())
     try:info = json.loads(state_file().read_text())
     except (OSError,ValueError):info = {}
     return dict(items=rows,busy=busy(),paused=paused().exists(),message=info.get("message",""))
@@ -95,11 +117,12 @@ def control(action):
     WEIGHTS.mkdir(mode=0o700,parents=True,exist_ok=True)
     if action == "pause":
         paused().touch()
-    elif action == "resume":
+    elif action in ("resume","singularity",*EXTRAS):
         if busy():return status()
         paused().unlink(missing_ok=True)
         with (WEIGHTS/".ref2va.log").open("ab") as out:
-            subprocess.Popen([sys.executable,"-ISBu",str(Path(__file__).resolve()),"download"],
+            python=[g.RUNTIME/".venv/bin/python","-IBu"] if action=="ideogram" else [sys.executable,"-ISBu"]
+            subprocess.Popen([*python,str(Path(__file__).resolve()),"download" if action=="resume" else action],
                              cwd=g.ROOT, env=g.CLEAN, stdin=subprocess.DEVNULL, stdout=out,
                              stderr=subprocess.STDOUT, start_new_session=True)
     else:raise ValueError("未知下载操作")
@@ -210,12 +233,24 @@ def main():
         except BlockingIOError:return
         try:
             cfg=mp.read()
+            if sys.argv[1] in EXTRAS:
+                import local_extras as ex
+                variant=EXTRAS[sys.argv[1]]
+                log("正在下载 "+sys.argv[1])
+                try:ex.install(variant)
+                except (InterruptedError,BlockingIOError):raise
+                except Exception as exc:
+                    if variant=="ideo":
+                        raise ValueError("请确认本机 Hugging Face 登录和 Ideogram 访问权限、磁盘空间及网络") from None
+                    raise ValueError("下载未完成，请检查空间和网络后继续 · "+type(exc).__name__) from None
+                log("本机模型文件已通过校验")
+                return
             linked=False
-            for name in FILES:
+            for name in ((SINGULARITY,) if sys.argv[1:]==["singularity"] else (PIKA,REMIX)):
                 if configured(name,cfg):linked=True
                 else:download(name)
-            log("下载完成，已跳过自定模型" if linked else "两份文件均已通过 SHA-256 校验")
+            log("下载完成，已跳过自定模型" if linked else "所选文件已通过 SHA-256 校验")
         except (ValueError,OSError) as e:log(str(e),True)
 
-if __name__ == "__main__" and sys.argv[1:] == ["download"]:
+if __name__ == "__main__" and len(sys.argv)==2 and sys.argv[1] in ("download","singularity",*EXTRAS):
     main()

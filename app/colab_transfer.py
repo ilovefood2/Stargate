@@ -71,10 +71,14 @@ if {bool(cfg['cache'])} and not cache.parents[1].is_dir(): raise RuntimeError('D
 env=dict(os.environ,SG_MODEL_DIR=str(cache))
 # An inherited OS stdout is not a Jupyter IOPub stream. Forward only
 # worker markers through the notebook thread; never print package logs.
-import threading
+import threading, signal
 with subprocess.Popen([sys.executable,'-Iu','worker.py'],cwd=work,env=env,
-                      stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as worker:
-    deadline=threading.Timer({cfg["minutes"]*60 if cfg.get("web") else 0},worker.kill)
+                      stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True) as worker:
+    def stop_job():
+        if worker.poll() is None:
+            try:os.killpg(worker.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+    deadline=threading.Timer({cfg["minutes"]*60 if cfg.get("web") else 0},stop_job)
     if {bool(cfg.get("web"))}:deadline.start()
     try:
         for line in iter(lambda:worker.stdout.readline(131072),b''):
@@ -83,7 +87,7 @@ with subprocess.Popen([sys.executable,'-Iu','worker.py'],cwd=work,env=env,
         if worker.wait():raise RuntimeError("Stargate worker failed")
     finally:
         deadline.cancel()
-        if worker.poll() is None:worker.kill()
+        stop_job()
 with (work/'result.zip').open('rb') as src:
     md=hashlib.sha256()
     n=0

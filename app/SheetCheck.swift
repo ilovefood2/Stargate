@@ -1,0 +1,109 @@
+// Geometry only. Vision reports joint locations, a face box and a person mask.
+// Return normalized top-left coordinates, never face embeddings or image pixels.
+import Foundation
+import ImageIO
+import Vision
+import CoreVideo
+
+enum CheckError: Error { case input, mask }
+
+func silhouette(_ mask: CVPixelBuffer) throws -> [String: Any] {
+    guard CVPixelBufferGetPixelFormatType(mask) == kCVPixelFormatType_OneComponent8,
+          CVPixelBufferLockBaseAddress(mask, .readOnly) == kCVReturnSuccess else { throw CheckError.mask }
+    defer { CVPixelBufferUnlockBaseAddress(mask, .readOnly) }
+    guard let base = CVPixelBufferGetBaseAddress(mask) else { throw CheckError.mask }
+    let w = CVPixelBufferGetWidth(mask), h = CVPixelBufferGetHeight(mask)
+    let stride = CVPixelBufferGetBytesPerRow(mask)
+    var top = h, bottom = -1, footLeft = w, footRight = -1
+    var soles = [Double](repeating:0, count:32)
+    for y in 0..<h {
+        let bytes = base.advanced(by:y*stride).assumingMemoryBound(to:UInt8.self)
+        var left = w, right = -1, count = 0
+        for x in 0..<w where bytes[x] >= 128 {
+            left = min(left,x)
+            right = x
+            count += 1
+        }
+        guard count >= max(2,w/80) else { continue }
+        top = min(top,y)
+        bottom = y
+        if y > h*4/5 {
+            footLeft = min(footLeft,left)
+            footRight = max(footRight,right)
+            for x in left...right where bytes[x] >= 128 {
+                soles[x*soles.count/w] = Double(y+1)/Double(h)
+            }
+        }
+    }
+    return ["top": Double(top)/Double(h), "bottom": Double(bottom+1)/Double(h),
+            "footLeft": Double(footLeft)/Double(w), "footRight": Double(footRight+1)/Double(w),
+            "soles": soles]
+}
+
+// A large face alone can also be the top half of a two-picture collage.
+func horizontalSplit(_ image: CGImage) throws -> Bool {
+    let w = 128, h = image.height
+    guard let context = CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w,
+        space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGImageAlphaInfo.none.rawValue),
+        let raw = context.data else {throw CheckError.input}
+    context.interpolationQuality = .high
+    context.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+    let p = raw.assumingMemoryBound(to:UInt8.self)
+    for y in (h/5)..<(h*9/10) {
+        var delta = 0, left = 0, right = 0
+        for x in 0..<w {
+            let i = y*w+x, value = abs(Int(p[i])-Int(p[i-w]))
+            delta += value
+            if x < w/6 {left += value}
+            if x >= w-w/6 {right += value}
+        }
+        if delta > w*16 && min(left,right) > (w/6)*7 {return true}
+    }
+    return false
+}
+
+func check(_ path: String) throws -> [String:Any] {
+    let url = URL(fileURLWithPath:path) as CFURL
+    guard let src = CGImageSourceCreateWithURL(url,nil),
+          let image = CGImageSourceCreateImageAtIndex(src,0,nil) else { throw CheckError.input }
+    let face = VNDetectFaceRectanglesRequest()
+    let pose = VNDetectHumanBodyPoseRequest()
+    let segment = VNGeneratePersonSegmentationRequest()
+    segment.qualityLevel = .accurate
+    segment.outputPixelFormat = kCVPixelFormatType_OneComponent8
+    try VNImageRequestHandler(cgImage:image).perform([face,pose,segment])
+    guard let mask = segment.results?.first?.pixelBuffer else { throw CheckError.mask }
+    var output: [String:Any] = ["mask":try silhouette(mask),"split":try horizontalSplit(image)]
+    output["faces"] = (face.results ?? []).map { obs -> [String:Double] in
+        let box = obs.boundingBox
+        var data = ["width": Double(box.width), "height": Double(box.height),
+                    "x": Double(box.midX), "y": Double(1-box.midY)]
+        if let yaw = obs.yaw {data["yaw"] = yaw.doubleValue}
+        return data
+    }
+    let keys: [(String,VNHumanBodyPoseObservation.JointName)] = [
+        ("ls",.leftShoulder),("rs",.rightShoulder),("lh",.leftHip),("rh",.rightHip),
+        ("lk",.leftKnee),("rk",.rightKnee),("la",.leftAnkle),("ra",.rightAnkle),
+        ("nose",.nose),("le",.leftEar),("re",.rightEar),("eyeL",.leftEye),("eyeR",.rightEye)]
+    output["poses"] = try (pose.results ?? []).map { body -> [String:[Double]] in
+        let points = try body.recognizedPoints(.all)
+        var joints: [String:[Double]] = [:]
+        for (name,key) in keys {
+            guard let p = points[key], p.confidence > 0 else {continue}
+            joints[name] = [Double(p.location.x),Double(1-p.location.y),Double(p.confidence)].map {
+                ($0*1000).rounded()/1000
+            }
+        }
+        return joints
+    }
+    return output
+}
+
+do {
+    guard CommandLine.arguments.count == 2 else { throw CheckError.input }
+    let result = try check(CommandLine.arguments[1])
+    FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:result))
+} catch {
+    FileHandle.standardError.write(Data("Unable to inspect character sheet view\n".utf8))
+    exit(1)
+}

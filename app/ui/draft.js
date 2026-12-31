@@ -47,7 +47,7 @@ async function installVideoDraft() {
       p.control?.source,p.control?.mask,p.control?.hint].filter(Boolean);
   }
   function valid(p) {
-    if (!p.model||!p.prompt?.trim()||p.prompt.length>8000||p.prompt.includes("\0")||
+    if (!p.model||!p.prompt?.trim()||p.prompt.length>(p.swap_engine==="metal"||p.longform?100000:8000)||p.prompt.includes("\0")||
         !Number.isInteger(p.seed)||p.seed< -1||p.seed>=2147483648||
         !Number.isInteger(p.steps)||p.steps<1||p.steps>40||
         !assets(p).every(id=>/^[0-9a-f]{32}\.[a-z0-9]{2,6}$/.test(id))) return false;

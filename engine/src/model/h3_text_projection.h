@@ -53,6 +53,8 @@ typedef struct {
     h3_text_tags tags;
     size_t input_width;      /* one hidden state's width */
     size_t output_width;
+    float *vision_weight, *vision_input, *vision_output;
+    int transposed;
     float *weight;           /* [tap_count * input_width, output_width] */
     float *input_mean;       /* [tap_count * input_width] */
     float *input_std;

@@ -12,10 +12,12 @@
 .sgLine>span{flex:1;min-width:85px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sgLine input[type=number]{width:74px;padding-inline:6px}
 .sgMuted{font-size:11px;color:var(--muted);line-height:1.65}
+#sfSizePreview{white-space:pre-line;line-height:1.65;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+#sfSizePreview::first-line{color:var(--accent-2);font-weight:600}
 #sgTrackLabel{overflow-wrap:anywhere}
 #sgFilm,#sgFilm *{box-sizing:border-box}
-#sgFilm{margin:auto;width:min(1210px,96vw);max-height:94vh;background:var(--panel);color:var(--text);border-radius:15px;border:1px solid var(--border-light);padding:0;font-size:13px;box-shadow:0 25px 70px #0008}
-#sgFilm::backdrop{background:#040811b8;backdrop-filter:blur(5px)}
+#sgFilm{margin:auto;width:min(1210px,96vw);max-height:94vh;background:var(--panel);color:var(--text);border-radius:15px;border:1px solid var(--border-light);padding:0;font-size:13px;box-shadow:0 25px 70px var(--shadow)}
+#sgFilm::backdrop{background:var(--backdrop);backdrop-filter:blur(5px)}
 #sgFilm[open]{display:flex;flex-direction:column}
 #sgFilm header,#sgFilm footer{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid var(--border)}
 #sgFilm footer{border-top:1px solid var(--border);border-bottom:none;min-height:44px;font-size:12px;overflow-wrap:anywhere}
@@ -67,7 +69,7 @@
 #sgOptions .sgLine{justify-content:space-between;margin-block:14px}
 #sgOptions .sgLine:has(input){justify-content:flex-start}
 #sgOptions select{max-width:55%}
-#sgOptions::backdrop{background:#050914b0}
+#sgOptions::backdrop{background:var(--backdrop)}
 #woFrames[hidden],#woSpeech[hidden],#woAt[hidden],#woRange[hidden],#woItems[hidden],#woLiveCard[hidden]{display:none!important}
 #woLiveCard{position:absolute;inset:0;background:var(--bg);display:grid;grid-template-rows:minmax(0,1fr) auto auto;place-items:center;padding:14px;margin:0}
 #woCache{font-size:12px;margin-top:12px}#woCache summary{cursor:pointer;color:var(--accent-2)}#woCacheDir{overflow-wrap:anywhere;user-select:text}#woCacheLoad{margin-top:8px}
@@ -80,11 +82,51 @@
 #sgPreferences{margin-left:auto}
 #modeGroup .seg{min-width:0;justify-content:center}
 #modeGroup .seg:not(.active):last-child{color:var(--accent-2);background:var(--accent-glow)}
-.sgLight{--bg:#eef1f8;--bg-2:#f6f8fc;--panel:#fff;--panel-2:#e8edf8;--border:#dbe0eb;--border-light:#bdc7d8;--text:#18223b;--muted:#465370;--dim:#606e85;--accent:#5942cf;--accent-2:#5639ba;--accent-glow:#755be51c;--green:#087752;--red:#a42f42;--amber:#995909;color-scheme:light}
-.sgLight :is(.topbar,.panel,.panel-footer,.preview-head,.history-head,.history-strip,.section,.segmented,.prompt,.input,.select,.ratio,.quality,.adv-toggle,.upload-box,.ref-card,.vg-source,.vg-ref,.vq,.mode-switch){background:var(--panel);color:var(--text)}
-.sgLight :is(.seg.active,.generate-btn,.sfGo){background:var(--accent);color:white}
-.sgLight :is(.ratio,.quality,.vq).active{color:var(--accent);background:var(--accent-glow);border-color:var(--accent)}
-.sgLight .preview-stage{background:var(--bg-2)}
-.sgLight .topbar :is(button,select){color:var(--text);background:var(--bg-2)}
-.sgLight :is(.sgLine, .swControls) :is(select,input,button){color:var(--text)}
-.sgLight :is(#sgBoard,#imageStudio,#maDialog,#pathDialog,#sgMcpPanel,#inspOverlay){--text:#edf0ff;--muted:#b7bed6;--panel:#151925;--panel-2:#1b2030;--bg:#0b0d12;--bg-2:#11141c;--border:#252b3d;--border-light:#323a52;--accent-2:#a296ff}
+
+/* Cached long-take versions */
+#takeOpen{padding:2px 6px;color:var(--accent-2)}
+#takeDialog{margin:auto;width:min(1040px,95vw);max-height:92vh;border:1px solid var(--border-light);border-radius:16px;padding:0;background:var(--panel);color:var(--text);font-size:13px;box-shadow:0 16px 60px var(--shadow)}
+#takeDialog::backdrop{background:var(--backdrop);backdrop-filter:blur(5px)}
+#takeDialog[open]{display:flex;flex-direction:column}
+#takeDialog [hidden]{display:none!important}
+#takeDialog :is(header,footer,.takeCaption,.takeRange){display:flex;align-items:center;gap:10px}
+#takeDialog :is(header,footer){padding:13px 20px}
+#takeDialog header{border-bottom:1px solid var(--border)}
+#takeDialog footer{border-top:1px solid var(--border)}
+#takeDialog strong{font-size:17px}
+#takeDialog :is(small,output,.takeCaption){color:var(--muted);font-size:12px}
+#takeDialog :is(button,select,input,textarea){color:var(--text);background:var(--bg-2);padding:7px 10px;border-radius:8px;border:1px solid var(--border-light);font:inherit}
+#takeDialog button{white-space:nowrap;cursor:pointer}
+#takeDialog button:hover{background:var(--hover)}
+#takeDialog :is(#takeClose,#takeSubmit,#takePlay){margin-left:auto}
+#takeDialog #takeSubmit{color:#fff;background:var(--accent);border-color:transparent}
+#takeDialog #takeSubmit:disabled{opacity:.5}
+#takeSource{padding:6px 20px 12px;line-height:1.6;border-bottom:1px solid var(--border);overflow:auto;flex-shrink:0;max-height:34vh}
+#takeFile{max-width:32%}
+#takeDialog #takeEncode{color:#fff;background:var(--accent)}
+#takeDialog .takeEmpty{padding:38px;max-width:640px;margin:auto;line-height:1.8}
+#takeDialog .takeEmpty p{margin:10px 0 18px;color:var(--muted)}
+#takeDialog .takeMain{display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:clamp(175px,24%,265px) minmax(0,1fr);min-height:0}
+#takeDialog .takeMain>aside,#takeDialog .takeMain>section{padding:16px;overflow:auto}
+#takeDialog aside{background:var(--bg-2);border-right:1px solid var(--border)}
+#takeDialog h3{font-size:13px;margin:0 0 12px}
+#takeTree{display:flex;flex-direction:column;gap:6px}
+#takeTree button{text-align:left;min-width:max-content}
+#takeTree small{display:block;margin-top:5px;font-size:11px}
+#takeDialog button:is([aria-current=true],[aria-pressed=true]){background:var(--selected);border-color:var(--accent-2);color:var(--selected-text)}
+#takeVideo{display:block;width:100%;height:clamp(150px,32vh,380px);background:#08090e;object-fit:contain;border-radius:10px}
+#takeDialog .takeCaption{margin:8px 0}
+#takeTrack{display:flex;gap:5px;overflow:auto;padding:3px 0 9px}
+#takeTrack button{font-size:12px;font-variant-numeric:tabular-nums}
+#takeDialog .takeRange{flex-wrap:wrap;margin:8px 0}
+#takeDialog label{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:12px}
+#takeDialog input{width:76px}
+#takeDialog #takeName{min-width:120px;flex:1}
+#takeDialog #takeCut{width:auto}
+#takeDialog #takeTree button{min-width:0;white-space:normal;overflow-wrap:anywhere}
+#takeDialog #takeFoot{flex-shrink:0}
+#takeDialog .takeCaption{flex-wrap:wrap}
+#takeDialog #takeCompare{margin-left:auto}
+#takeTexts label{display:block;margin:12px 0 0}
+#takeTexts textarea{display:block;font-size:13px;line-height:1.6;resize:vertical;width:100%;box-sizing:border-box;margin-top:5px;background:var(--inset)}
+#takeDialog :focus-visible{outline:2px solid var(--accent-2);outline-offset:1px}

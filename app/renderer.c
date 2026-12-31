@@ -18,13 +18,19 @@ static double seconds_now(void) {
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
 }
 static volatile int stopped;
+static double first, last;
+static int measured;
 static void cancel(int sig) { (void)sig; stopped = 1; }
 static int progress(const char *phase, int done, int total, void *unused) {
     (void)unused;
+    if (!strcmp(phase,"VAE input") || !strcmp(phase,"vision input") || !strcmp(phase,"guide input")) {
+        const char *kind = !strcmp(phase,"guide input") ? "关键帧" :
+                           !strcmp(phase,"vision input") ? "视觉编码" : "素材编码";
+        printf("INPUT %s %d/%d\n",kind,done,total);
+        return stopped;
+    }
     /* This worker uses the default one-step GPU submission window. Both
      * boundary callbacks can repeat, including the final denoise report. */
-    static double first, last;
-    static int measured;
     if (total > 0 && (!strcmp(phase, "denoise") || !strcmp(phase, "denoise enqueue"))) {
         double now = seconds_now();
         if (!done && !first) first = last = now;
@@ -128,47 +134,8 @@ static int extract_refmod(int argc,char **argv) {
     return 0;
 }
 
-int main(int argc, char **argv) {
-    setvbuf(stdout, NULL, _IOLBF, 0);
-    if (argc==3 && !strcmp(argv[1],"refmod-info")) return describe_refmod(argv[2]);
-    if (argc>1 && !strcmp(argv[1],"extract-refmod")) return extract_refmod(argc,argv);
-    if (argc==3 && !strcmp(argv[1],"inspect")) return inspect(argv[2]);
-    /* Header inspection only. This must not initialize Metal or load weights. */
-    if (argc==3 && !strcmp(argv[1],"describe")) {
-        h3_gguf_info f={0};
-        char error[512]={0};
-        if (!h3_gguf_inspect(argv[2],&f,error,sizeof error)) {
-            fprintf(stderr,"%s\n",error);
-            return 1;
-        }
-        printf("{\"dit\":%d,\"encoder\":%d,\"image\":%d,\"both\":%d,"
-               "\"blocks\":%d,\"flash\":%d,\"layers\":%d,\"vision\":%d}\n",
-               f.role==H3_GGUF_DIT,f.role==H3_GGUF_TEXT_ENCODER,f.still_image,
-               f.both_transformers,f.dit_blocks,f.hyperflow,f.text_layers,f.has_vision);
-        return 0;
-    }
-    if (argc==3 && (!strcmp(argv[1],"fl") || !strcmp(argv[1],"ref") || !strcmp(argv[1],"info"))) {
-        h3_gguf_info file={0};
-        char err[512]={0};
-        if (!h3_gguf_inspect(argv[2],&file,err,sizeof err)) {
-            fprintf(stderr,"无法识别模型 %s\n",err);return 1;
-        }
-        printf("%s · %s · %d blocks · %d text layers · vision %d\n",
-               file.hyperflow?"HyperFlow":"H3",file.main_type,file.dit_blocks,file.text_layers,file.has_vision);
-        if (!strcmp(argv[1],"info")) return 0;
-        if (file.hyperflow && file.dit_blocks==(!strcmp(argv[1],"ref")?49:47)) return 0;
-        fprintf(stderr,"文件与所选 HyperFlow 模型类型不匹配。\n");
-        return 1;
-    }
-    if (argc<5 || argc>14 || (strcmp(argv[1],"plan") && strcmp(argv[1],"render"))) {
-        fprintf(stderr,"Usage: renderer plan|render models output prompt [images...]\n");
-        return 2;
-    }
-    signal(SIGTERM,cancel);
-    signal(SIGINT,cancel);
-    puts("STAGE 读取模型索引与 Metal 设备");
-    h3_ctx *ctx = h3_load_dir(argv[2]);
-    if (!ctx) { fprintf(stderr,"模型或 Metal 初始化失败：%s\n", h3_last_error(NULL)); return 1; }
+static int render_one(h3_ctx *ctx,int argc,char **argv) {
+    first=last=0; measured=0;
     const h3_device_info *gpu = h3_device(ctx);
     if (gpu) printf("Metal · %s\n",gpu->name);
     h3_params p = H3_PARAMS_DEFAULT;
@@ -179,6 +146,9 @@ int main(int argc, char **argv) {
     p.steps = integer("STARGATE_RENDER_STEPS",4);
     p.seed = (uint64_t)integer("STARGATE_RENDER_SEED",42);
     p.ssd_streaming = 1;
+    p.text_projection = getenv("STARGATE_RENDER_PLATO");
+    p.text_encoder_directory = getenv("STARGATE_RENDER_DONOR");
+    p.token_reduction = integer("STARGATE_RENDER_REDUCE",0);
     const char *reuse = getenv("STARGATE_RENDER_REUSE");
     if (reuse && strcmp(reuse, "denoise")==0) p.denoise_reuse=2;
     if (reuse && strcmp(reuse, "core")==0) p.core_reuse=4;
@@ -192,9 +162,25 @@ int main(int argc, char **argv) {
     }
     p.first_frame = getenv("STARGATE_RENDER_FIRST");
     p.last_frame = getenv("STARGATE_RENDER_LAST");
+    p.reference_image_pixels = integer("STARGATE_RENDER_REF_PIXELS",0);
+    int guide_count = integer("STARGATE_RENDER_GUIDES",0);
+    if (guide_count<0 || guide_count>H3_MAX_GUIDES) {
+        fprintf(stderr,"关键帧数量无效\n");  return 2;
+    }
+    for (int i=0;i<guide_count;i++) {
+        char key[64];
+        snprintf(key,sizeof key,"STARGATE_RENDER_GUIDE_PATH%d",i);
+        p.guides[i].path=getenv(key);
+        snprintf(key,sizeof key,"STARGATE_RENDER_GUIDE_FRAME%d",i);
+        p.guides[i].frame=integer(key,-1);
+        p.guide_count++;
+    }
     p.forced_audio_path = getenv("STARGATE_RENDER_AUDIO");
     p.continue_latent_path = getenv("STARGATE_RENDER_CONTINUE_LATENT");
     p.continue_frames = integer("STARGATE_RENDER_OVERLAP", 5);
+    p.suffix_latent_path = getenv("STARGATE_RENDER_SUFFIX_LATENT");
+    p.suffix_frames = integer("STARGATE_RENDER_SUFFIX_FRAMES", 0);
+    p.latent_only = integer("STARGATE_RENDER_LATENT_ONLY", 0);
     p.save_latent_path = getenv("STARGATE_RENDER_SAVE_LATENT");
     if (integer("STARGATE_RENDER_FULL_REF", 0))
         p.reference_image_size = H3_REFERENCE_IMAGE_MAX;
@@ -226,7 +212,7 @@ int main(int argc, char **argv) {
         if(!path) break;
         if(p.reference_count>=12) {
             fprintf(stderr,"最多 12 份参考素材（含 RefMod）\n");
-            h3_free(ctx);return 1;
+            return 1;
         }
         snprintf(key,sizeof key,"STARGATE_RENDER_REFMOD_MEMBER%d",i);
         int member=integer(key,-1);
@@ -260,7 +246,7 @@ int main(int argc, char **argv) {
     const char *pika = getenv("STARGATE_RENDER_PIKA");
     if (pika) {
         static const float knots[] = {1.f, .972973f, .923077f, .8f, .571429f, .333333f, 0.f};
-        if (!lora.path || !p.reference_count || p.steps!=6 || lora.strength!=1.0f ||
+        if (!lora.path || !p.reference_count || p.steps!=6 || !(lora.strength>=-1.f && lora.strength<=2.f) ||
             (strcmp(pika,"lcm") && strcmp(pika,"euler"))) {
             fprintf(stderr,"Pika Ref2VA 参数无效\n");
             goto end;
@@ -300,12 +286,31 @@ int main(int argc, char **argv) {
     const char *mode = getenv("STARGATE_RENDER_METAL_MODE");
     h3_stream_config stream = metal_policy(mode, gpu, &plan,
                                             integer("STARGATE_RENDER_LOW_DISK",0));
+    if (getenv("STARGATE_RENDER_SPARK") || getenv("STARGATE_RENDER_DNA"))
+        stream.head_major = 0;
     if (stream.int8 || stream.cache_blocks || stream.head_major) {
         h3_plan adjusted = {0};
         p.stream = stream;
         if (h3_plan_generation(ctx,argv[4],&p,&adjusted) && adjusted.verdict == H3_PLAN_OK)
             plan = adjusted;
         else p.stream = (h3_stream_config){0};
+    }
+    if (getenv("STARGATE_RENDER_DNA")) {
+        /* Reserve the full cache ceiling when judging the memory margin.
+         * At most 50 layers x 7168 channels of K/V pairs in BF16. */
+        uint64_t bytes = plan.dit_reference_tokens * 50ull * 7168 * 4;
+        if (plan.verdict!=H3_PLAN_OK || bytes>(2ull<<30) ||
+            plan.memory_bytes<plan.peak_bytes+(4ull<<30) ||
+            integer("STARGATE_RENDER_LOW_DISK",0)) {
+            unsetenv("STARGATE_RENDER_DNA");
+            printf("DnA · 内存预算不足或参考超限，改用完整注意力\n");
+        } else {
+            plan.dit_bytes+=bytes;
+            if (plan.peak_bytes<plan.dit_bytes) {
+                plan.peak_bytes=plan.dit_bytes;
+                snprintf(plan.peak_stage,sizeof plan.peak_stage,"DiT + DnA");
+            }
+        }
     }
     if (p.stream.cache_blocks || p.stream.int8 || p.stream.head_major)
         printf("METAL %s · 最多缓存 %u 层 · 按实时内存分配\n",
@@ -314,6 +319,11 @@ int main(int argc, char **argv) {
     printf("PLAN %d×%d · %d 帧 · %d 步 · 峰值估算 %.1f / %.1f GiB · %s\n",
         p.width,p.height,p.frames,p.steps, plan.peak_bytes/1073741824.,plan.memory_bytes/1073741824.,plan.peak_stage);
     if (*plan.message) printf("%s\n",plan.message);
+    if (!strcmp(argv[1],"plan"))
+        printf("BUDGET %llu %llu %zu %zu %zu %.3f %d\n",
+               (unsigned long long)plan.peak_bytes,(unsigned long long)plan.memory_bytes,
+               plan.vision_tokens,plan.dit_tokens,plan.dit_reference_tokens,plan.dit_cost_ratio,
+               plan.verdict==H3_PLAN_TOO_LARGE ? 2 : plan.verdict==H3_PLAN_TIGHT ? 1 : 0);
     if (plan.verdict==H3_PLAN_TOO_LARGE) {
         fprintf(stderr,"超出内存预算，请降低尺寸或缩短视频。\n");goto end;
     }
@@ -321,6 +331,13 @@ int main(int argc, char **argv) {
     if (stopped) goto end;
     if (plan.verdict==H3_PLAN_TIGHT && integer("STARGATE_RENDER_LOW_DISK",0)) {
         fprintf(stderr,"任务接近内存上限且磁盘紧张，请降低尺寸或缩短视频。\n"); goto end;
+    }
+    if (!strcmp(argv[1],"batch")) {
+        unsigned targets=H3_CACHE_CONDITIONING|H3_CACHE_REFINED_TEXT;
+        if (plan.verdict==H3_PLAN_OK && !integer("STARGATE_RENDER_LOW_DISK",0) &&
+            plan.memory_bytes>plan.peak_bytes+(6ull<<30))
+            targets|=H3_CACHE_DIT|H3_CACHE_ADALN;
+        h3_cache_set_targets(ctx,targets);
     }
     const char *shader_dir=getenv("STARGATE_RENDER_SHADERS");
     if (shader_dir && chdir(shader_dir)) { perror("着色器目录");goto end; }
@@ -332,6 +349,89 @@ int main(int argc, char **argv) {
     h3_result_free(output);
     status=0;
 end:
-    h3_free(ctx);
     return status;
+}
+
+/* One serialized stream per compatible model set. Bounded binary records avoid shell
+ * parsing and make arbitrary prompt newlines and Unicode unambiguous. */
+static int batch(h3_ctx *ctx, char **args) {
+    for (;;) {
+        uint32_t n=0,ac=0;
+        size_t got=fread(&n,1,sizeof n,stdin);
+        if (!got && feof(stdin)) return 0;
+        if (got!=sizeof n || n<2 || n>160 || fread(&ac,sizeof ac,1,stdin)!=1 ||
+            ac<2 || ac>11 || ac>n) return 2;
+        char *items[160]={0},*av[15]={args[0],args[1],args[2]};
+        int ok=1;
+        for (unsigned i=0;i<n && ok;i++) {
+            uint32_t len=0;
+            if (fread(&len,sizeof len,1,stdin)!=1 || len>524288 ||
+                !(items[i]=calloc((size_t)len+1,1)) ||
+                fread(items[i],1,len,stdin)!=len || memchr(items[i],0,len)) {ok=0;break;}
+            if (i<ac) av[i+3]=items[i];
+            else {
+                char *eq=strchr(items[i],'=');
+                if (!eq || strncmp(items[i],"STARGATE_RENDER_",16)) {ok=0;break;}
+                *eq=0;
+                if (setenv(items[i],eq+1,1)) ok=0;
+            }
+        }
+        int rc=ok?render_one(ctx,(int)ac+3,av):2;
+        for (unsigned i=0;i<n;i++) {
+            if (items[i] && i>=ac) unsetenv(items[i]);
+            free(items[i]);
+        }
+        h3_cache_info info={0};
+        h3_cache_get_info(ctx,&info);
+        printf("METAL cache · DiT %d · embeddings %zu · AdaLN %zu MiB\n",
+               info.prepared_dit,info.embedding_entries,info.adaln_bytes>>20);
+        printf("SG_DONE %d\n",rc);
+        if (rc || stopped) return rc;
+    }
+}
+
+int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    if (argc==3 && !strcmp(argv[1],"refmod-info")) return describe_refmod(argv[2]);
+    if (argc>1 && !strcmp(argv[1],"extract-refmod")) return extract_refmod(argc,argv);
+    if (argc==3 && !strcmp(argv[1],"inspect")) return inspect(argv[2]);
+    /* Header inspection only. This must not initialize Metal or load weights. */
+    if (argc==3 && !strcmp(argv[1],"describe")) {
+        h3_gguf_info f={0};
+        char error[512]={0};
+        if (!h3_gguf_inspect(argv[2],&f,error,sizeof error)) {
+            fprintf(stderr,"%s\n",error);
+            return 1;
+        }
+        printf("{\"dit\":%d,\"encoder\":%d,\"image\":%d,\"both\":%d,"
+               "\"blocks\":%d,\"flash\":%d,\"layers\":%d,\"vision\":%d}\n",
+               f.role==H3_GGUF_DIT,f.role==H3_GGUF_TEXT_ENCODER,f.still_image,
+               f.both_transformers,f.dit_blocks,f.hyperflow,f.text_layers,f.has_vision);
+        return 0;
+    }
+    if (argc==3 && (!strcmp(argv[1],"fl") || !strcmp(argv[1],"ref") || !strcmp(argv[1],"info"))) {
+        h3_gguf_info file={0};
+        char err[512]={0};
+        if (!h3_gguf_inspect(argv[2],&file,err,sizeof err)) {
+            fprintf(stderr,"无法识别模型 %s\n",err);return 1;
+        }
+        printf("%s · %s · %d blocks · %d text layers · vision %d\n",
+               file.hyperflow?"HyperFlow":"H3",file.main_type,file.dit_blocks,file.text_layers,file.has_vision);
+        if (!strcmp(argv[1],"info")) return 0;
+        if (file.hyperflow && file.dit_blocks==(!strcmp(argv[1],"ref")?49:47)) return 0;
+        fprintf(stderr,"文件与所选 HyperFlow 模型类型不匹配。\n");
+        return 1;
+    }
+    if (!(argc==3 && !strcmp(argv[1],"batch")) && (argc<5 || argc>14 || (strcmp(argv[1],"plan") && strcmp(argv[1],"render")))) {
+        fprintf(stderr,"Usage: renderer plan|render models output prompt [images...]\n");
+        return 2;
+    }
+    signal(SIGTERM,cancel);
+    signal(SIGINT,cancel);
+    puts("STAGE 读取模型索引与 Metal 设备");
+    h3_ctx *ctx = h3_load_dir(argv[2]);
+    if (!ctx) { fprintf(stderr,"模型或 Metal 初始化失败：%s\n", h3_last_error(NULL)); return 1; }
+    int rc=!strcmp(argv[1],"batch")?batch(ctx,argv):render_one(ctx,argc,argv);
+    h3_free(ctx);
+    return rc;
 }

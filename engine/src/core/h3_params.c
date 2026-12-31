@@ -1,8 +1,31 @@
 /* Checking h3_params before any work (h3_valid_params). Split out of h3.c. */
 #include "h3_private.h"
+const char *h3_guide_error(const h3_params *p) {
+    if (p->reference_image_pixels != 0 && p->reference_image_pixels != 250000 &&
+        p->reference_image_pixels != 500000) return "invalid reference area";
+    if (p->guide_count > H3_MAX_GUIDES) return "too many guide frames";
+    if (p->guide_count && (p->continue_latent_path || p->suffix_latent_path))
+        return "frame guides need a single window";
+    for (size_t i = 0; i < p->guide_count; i++) {
+        int frame = p->guides[i].frame;
+        if (!p->guides[i].path || !*p->guides[i].path || frame < 0 || frame >= p->frames)
+            return "invalid guide frame or path";
+        if ((!frame && p->first_frame) || (frame == p->frames-1 && p->last_frame))
+            return "guide collides with an existing image anchor";
+        for (size_t j = 0; j < i; j++)
+            if (frame == p->guides[j].frame) return "duplicate guide frame";
+    }
+    return NULL;
+}
+
 int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
     if (!params) {
         h3_set_error(ctx, "generation parameters are required");
+        return 0;
+    }
+    const char *guide_error = h3_guide_error(params);
+    if (guide_error) {
+        h3_set_error(ctx, "%s", guide_error);
         return 0;
     }
     if (params->width < 32 || params->height < 32 ||
@@ -160,14 +183,24 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
         h3_set_error(ctx, "save_latent_path is empty");
         return 0;
     }
+    if (params->latent_only && !params->save_latent_path) {
+        h3_set_error(ctx, "deferred decoding requires a latent output");
+        return 0;
+    }
+    if (params->suffix_latent_path && (params->last_frame || params->initial_latent_path ||
+        !*params->suffix_latent_path || params->suffix_frames < 5 || params->suffix_frames > 90 ||
+        (params->suffix_frames - 5) % 17)) {
+        h3_set_error(ctx, "invalid suffix or conflicting end anchors");
+        return 0;
+    }
     if (params->continue_latent_path) {
         int frames = params->continue_frames;
         if (!*params->continue_latent_path ||
-            (frames != 5 && frames != 22 && frames != 39 && frames != 56) ||
+            (frames != 5 && frames != 22 && frames != 39 && frames != 56 && frames != 90) ||
             params->continue_audio_frames < 0 ||
             params->continue_audio_frames > 240) {
-            h3_set_error(ctx, "continuation needs a latent file, 5, 22, 39 "
-                              "or 56 frames, and 0-240 frames of sound");
+            h3_set_error(ctx, "continuation needs a latent file, 5, 22, 39, "
+                              "56 or 90 frames, and 0-240 frames of sound");
             return 0;
         }
         /* References are fine: they shape who and what appears, while the

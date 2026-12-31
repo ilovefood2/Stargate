@@ -13,6 +13,9 @@ extern "C" {
 #define H3_DEFAULT_WIDTH 864
 #define H3_DEFAULT_HEIGHT 480
 #define H3_DEFAULT_FRAMES 56
+#define H3_MAX_GUIDES 9
+/* VAE anchors at target pixel frames, distinct from numbered prompt references. */
+typedef struct { const char *path; int frame; } h3_image_guide;
 #define H3_DEFAULT_STEPS 20
 #define H3_DEFAULT_DIT_LAYERS 50
 #define H3_MIN_DIT_LAYERS 35
@@ -198,6 +201,9 @@ typedef struct {
     const h3_reference *references;
     size_t reference_count;
     h3_reference_image_size reference_image_size;
+    int reference_image_pixels; /* 0 = original sizing, else a target area for MATCH. */
+    h3_image_guide guides[H3_MAX_GUIDES];
+    size_t guide_count;
     /* Evaluate one of every N denoiser steps. 1 is the close-reference path,
      * 2 is the validated fast path, and 3 is the aggressive fast path. */
     int denoise_reuse;
@@ -313,7 +319,7 @@ typedef struct {
     /* Clip continuation. save_latent_path: also write this generation's
      * final latents (before decoding) to that file. continue_latent_path: a
      * file written that way by an earlier generation at the same size; the
-     * last continue_frames frames of it (5, 22, 39 or 56) are pinned at the
+     * last continue_frames frames of it (5, 22, 39, 56 or 90) are pinned at the
      * start of this clip, and the last continue_audio_frames frames' worth
      * of its sound (0 = continue_frames) end where they end, so this clip
      * carries on from it. Its first continue_frames frames repeat the
@@ -324,6 +330,11 @@ typedef struct {
     const char *continue_latent_path;
     int continue_frames;
     int continue_audio_frames;
+    /* End the target on the leading AV steps of another take. */
+    const char *suffix_latent_path;
+    int suffix_frames;
+    /* Defer both VAEs to a single streamed decode of an assembled chain. */
+    int latent_only;
     /* Optional stop request: when non-NULL, the caller may set *flag to
      * non-zero from any thread, and the generation stops at the next DiT
      * block or step (after finishing the GPU work already in flight) or the
@@ -545,8 +556,8 @@ void h3_cache_get_info(const h3_ctx *ctx, h3_cache_info *info);
 /* Continuing a video that wasn't generated here: writes a latent file like
  * the one save_latent_path writes, from the end of the video at
  * video_path, for a generation at render_width x render_height to continue
- * (continue_latent_path with continue_frames up to carry_frames: 22, 39 or
- * 56). Its last carry_frames frames (24 fps, scaled to fill the canvas and
+ * (continue_latent_path with continue_frames up to carry_frames: 22, 39,
+ * 56, 73 or 90). Its last carry_frames frames (24 fps, scaled to fill the canvas and
  * centred) are encoded with the model's video VAE in the layout generated
  * clips have - 17-frame chunks and a 5-frame one, each starting afresh -
  * and the sound under them (silence without an audio track) with the audio

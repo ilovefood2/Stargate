@@ -1383,3 +1383,48 @@ int h3_gpu_gqa_causal_bf16(h3_gpu *opaque, h3_gpu_tensor *output,
     gpu.stats = stats;
     return 1;
 }
+
+int sg_sparse(h3_gpu *opaque,h3_gpu_tensor *out,const h3_gpu_tensor *q,
+              const h3_gpu_tensor *k,const h3_gpu_tensor *v,h3_gpu_tensor *scratch,
+              uint32_t rows,uint32_t heads,uint32_t prefix,uint32_t keep,
+              uint32_t skip0,uint32_t skip1) {
+    H3GPU *gpu=GPU(opaque);
+    size_t count=(size_t)rows*heads*128;
+    uint32_t blocks=(rows-prefix+127)/128;
+    struct {uint32_t data[7];} args={{rows,heads,prefix,blocks,keep,skip0,skip1}};
+    if (!blocks || blocks>512 || keep>blocks || !keep || prefix>=rows ||
+        !h3_gpu_require_command(gpu) || gpu.headMajorSDPAInputs ||
+        !h3_gpu_require_bf16(gpu,q,count,@"Spark Q") ||
+        !h3_gpu_require_bf16(gpu,k,count,@"Spark K") ||
+        !h3_gpu_require_bf16(gpu,v,count,@"Spark V") ||
+        !h3_gpu_require_bf16(gpu,out,count,@"Spark output") || !scratch ||
+        TENSOR(scratch).elements<(size_t)blocks*heads*(256+keep)) return 0;
+    NSUInteger offset=(NSUInteger)blocks*heads*256*sizeof(float);
+    if (!h3_gpu_dispatch_1d(gpu,@"sg_pool",blocks*heads*32,^(id<MTLComputeCommandEncoder> e){
+        [e setBuffer:TENSOR(q).buffer offset:0 atIndex:0];
+        [e setBuffer:TENSOR(k).buffer offset:0 atIndex:1];
+        [e setBuffer:TENSOR(scratch).buffer offset:0 atIndex:2];
+        [e setBytes:&args length:sizeof(args) atIndex:3];
+    }))return 0;
+    id<MTLComputePipelineState> route=h3_gpu_pipeline(gpu,@"sg_select");
+    id<MTLComputePipelineState> attn=h3_gpu_pipeline(gpu,@"sg_attend");
+    if (!route || !attn || route.maxTotalThreadsPerThreadgroup<256 || attn.threadExecutionWidth!=32)return 0;
+    id<MTLComputeCommandEncoder> e=[gpu.command computeCommandEncoder];
+    [e setComputePipelineState:route];
+    [e setBuffer:TENSOR(scratch).buffer offset:0 atIndex:0];
+    [e setBuffer:TENSOR(scratch).buffer offset:offset atIndex:1];
+    [e setBytes:&args length:sizeof(args) atIndex:2];
+    [e dispatchThreadgroups:MTLSizeMake(blocks*heads,1,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
+    [e endEncoding];
+    e=[gpu.command computeCommandEncoder];
+    [e setComputePipelineState:attn];
+    [e setBuffer:TENSOR(q).buffer offset:0 atIndex:0];
+    [e setBuffer:TENSOR(k).buffer offset:0 atIndex:1];
+    [e setBuffer:TENSOR(v).buffer offset:0 atIndex:2];
+    [e setBuffer:TENSOR(out).buffer offset:0 atIndex:3];
+    [e setBuffer:TENSOR(scratch).buffer offset:offset atIndex:4];
+    [e setBytes:&args length:sizeof(args) atIndex:5];
+    [e dispatchThreads:MTLSizeMake((NSUInteger)rows*heads*32,1,1) threadsPerThreadgroup:MTLSizeMake(128,1,1)];
+    [e endEncoding];
+    return 1;
+}

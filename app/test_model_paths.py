@@ -75,11 +75,12 @@ class ModelSettings(unittest.TestCase):
             self.assertEqual(alt["clip"],self.paths["clip"])
             self.assertEqual(alt["vae"],self.paths["video"])
             self.assertEqual(alt["audio_vae"],self.paths["audio"])
-        self.assertEqual(self.job("viggle")["viggle"],self.paths["viggle"])
+        # Relocated weights can be symlinks to a mounted data volume.
+        self.assertTrue(Path(self.job("viggle")["viggle"]).samefile(self.real["viggle"]))
         with patch.object(j,"video_file",return_value="source"):
             up=j.resolve(dict(params=dict(mode="viggle_2x",source_video="video")))
-            self.assertEqual(up["relay"],self.paths["relay"])
-            self.assertEqual(up["decoder"],self.paths["decoder"])
+            self.assertTrue(Path(up["relay"]).samefile(self.real["relay"]))
+            self.assertTrue(Path(up["decoder"]).samefile(self.real["decoder"]))
         mp.save({k:str(v) for k,v in mp.DEFAULTS.items()})
         self.assertEqual(mp.read(),{})
 

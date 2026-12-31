@@ -41,7 +41,7 @@ LORA = {
     "swap": "minimax_h3_character_swap_v1.1_ref2va_fro.safetensors",
     "motion": "minimax_h3_motion_transfer_v1.0_ref2va.safetensors",
 }
-CLEAN = {k: v for k, v in os.environ.items() if not k.startswith(("STARGATE_RENDER_", "STARGATE_TEST_", "H3", "PIH3_"))}
+CLEAN = {k: v for k, v in os.environ.items() if not k.startswith(("STARGATE_POOL", "STARGATE_RENDER_", "STARGATE_TEST_", "H3", "PIH3_"))}
 CLEAN["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 child = None
 log = None

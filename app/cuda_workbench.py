@@ -266,6 +266,14 @@ def video(s,files,previous,pool):
     v=pool.get("video-vae",weights.vae,files["video"])
     a=pool.get("audio-vae",weights.vae,files["audio"])
     pos,z=condition(s,clip,v,a,previous)
+    if s.get("magi_input"):
+        from comfy.nested_tensor import NestedTensor
+        stage("MAGI-2 to H3 video encoding")
+        x,y=z["samples"].unbind()
+        source=v.encode(footage(s["magi_input"],s["frames"]))
+        if source.shape!=x.shape or not torch.isfinite(source).all():raise ValueError("H3 source shape")
+        z["samples"]=NestedTensor((source.to(x),y))
+        z["noise_mask"]=NestedTensor((torch.ones_like(x),torch.zeros_like(y)))
     neg=None
     if s.get("cfg",1)>1:
         neg=clip.encode_from_tokens_scheduled(clip.tokenize(s.get("negative_prompt") or " "))
@@ -278,6 +286,9 @@ def video(s,files,previous,pool):
     # All windows of this job share the pinned weights and sampler. Each
     # condition, noise generator and step cache is constructed per window.
     model,sigmas=pool.get("denoiser",network,s,files)
+    if s.get("magi_input"):
+        if not .10<=s["magi_refine"]<=.35:raise ValueError("H3 strength")
+        sigmas=torch.linspace(s["magi_refine"],0,s["steps"]+1)
     samples=solve(s,model,pos,z,sigmas,neg)
     if s.get("refine"):
         from comfy_extras.nodes_hunyuan import LatentUpscaleModelLoader

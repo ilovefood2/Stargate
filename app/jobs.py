@@ -1,6 +1,6 @@
 """Resolve only local catalog entries and private media IDs into worker inputs."""
 from pathlib import Path
-import sys, re, os, json, secrets, math, tempfile, signal
+import sys, re, os, json, secrets, math, tempfile, signal, subprocess
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import pipeline as g
 import swap
@@ -9,7 +9,7 @@ import advanced
 from pipeline import ROOT, MODELS, HISTORY, require, local, say, ff, GIB
 import model_paths as mp
 import model_scan
-from optional_weights import FILES, PIKA, REMIX
+from optional_weights import FILES, PIKA, REMIX, SINGULARITY
 import image_models as images_backend
 from model_paths import RT, WEIGHTS, VIG, RELAY, DEC
 UPLOADS=RT/"uploads"
@@ -18,6 +18,8 @@ FL="minimax_h3_fl2va_Q4_K.gguf"
 REF="minimax_h3_ref2va_pruned_int8_convrot.safetensors"
 FL_INT8="minimax_h3_fl2va_pruned_int8_convrot.safetensors"
 REMIX_REF="minimax_h3_ref2va_remix_animate_v2.safetensors"
+FUSION8="minimax_h3_ref2v_turbo_fusion_8step_v1.0_pruned_comfyui.safetensors"
+FUSION_TABLE="c02a6c11888297688c1e6278185ea1f947023acfc69f9003bbcdcec9a229a8e7"
 REF_TURBO="minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"
 CLIP="Qwen3-VL-32B-H3-L0-49-Q4_K_M.gguf"
 ORIGINAL_CLIP="stargate_default_"+CLIP
@@ -39,10 +41,16 @@ def catalog(cfg=None):
             try:mp.inspect("extra",p)
             except (OSError,ValueError):continue
         loras[p.name]=p
-    for filename,group,key in ((PIKA,loras,PIKA),(REMIX,models,REMIX_REF)):
+    for filename,group,key in ((SINGULARITY,models,SINGULARITY),(PIKA,loras,PIKA),(REMIX,models,REMIX_REF)):
         file=WEIGHTS/filename
         if file.is_file() and not file.is_symlink() and file.stat().st_size==FILES[filename][-2]:
             group[key]=file
+    # Keep this adapter out of the flat directory scanned by legacy renderers.
+    fusion=WEIGHTS/"LightX2V"/FUSION8
+    if fusion.is_file() and not fusion.is_symlink() and fusion.stat().st_size==5220193444:
+        try:mp.inspect("ref8",fusion)
+        except (OSError,ValueError):pass
+        else:loras[FUSION8]=fusion
     for p in sorted(WEIGHTS.glob("*")):
         if not p.is_file() or not re.fullmatch(r'[\w .-]+\.(gguf|safetensors)',p.name):continue
         n=p.name.lower()
@@ -84,6 +92,7 @@ def catalog_ui(remote=False):
             return dict(name=k,format=v.suffix[1:].lower(),path="CUDA · "+k,available=True,size_gb=round(colab_workbench.size(v)/GIB,2))
         return dict(name=k,format=v.suffix[1:].lower(),path=str(v),available=size>0,size_gb=round(size/GIB,2))
     def lora(k,v):
+        if k==FUSION8:return dict(**info(k,v),label="LightX2V Turbo Fusion · Full",steps=8,variant="ref2v",fusion=True)
         if k==PIKA:return dict(**info(k,v),label=FILES[PIKA][0],steps=6,variant="ref2v",pika=True)
         match=re.search(r"(\d+)[_ -]?step",k,re.I)
         return dict(**info(k,v),label=v.name if k.startswith("library_") else k,
@@ -91,8 +100,8 @@ def catalog_ui(remote=False):
                     extra=mp.is_extra_lora(k))
     preferred={mp.custom_id(slot,cfg[slot]) for slot in mp.MAIN if slot in cfg}
     if CLIP in clips:clips={CLIP:clips[CLIP],**clips}
-    return dict(models=[dict(**info(k,v),preferred=k in preferred,remix=k==REMIX_REF,
-                             label=FILES[REMIX][0] if k==REMIX_REF else v.name if k in preferred or k.startswith("library_") else k,
+    return dict(models=[dict(**info(k,v),preferred=k in preferred,remix=k==REMIX_REF,singularity=k==SINGULARITY,fusion_base=k==REF,
+                             label=FILES[SINGULARITY][0] if k==SINGULARITY else FILES[REMIX][0] if k==REMIX_REF else v.name if k in preferred or k.startswith("library_") else k,
                              family="hyperflow" if "hyperflow" in k.lower() else "minimax-h3",
                              variant="ref2va" if "ref2va" in k.lower() else "fl2va") for k,v in models.items()],
                 loras=[lora(k,v) for k,v in loras.items()],text_encoders=list(clips),
@@ -109,12 +118,37 @@ def video_file(name):
     folder=HISTORY/name[:-4]
     require(not folder.is_symlink(),"无效作品目录")
     return location("video.mp4",folder)
+METAL_AREA = 1344*768
+
+def fit_canvas(w,h):
+    """Round the sampling canvas to 32px blocks without changing the delivery target."""
+    if w*h<=METAL_AREA:return w,h
+    scale=math.sqrt(METAL_AREA/(w*h))
+    a,b=[max(128,round(n*scale/32)*32) for n in (w,h)]
+    while a*b>METAL_AREA:
+        if a/w>=b/h:a-=32
+        else:b-=32
+    return a,b
+
 def resolve(data, *, remote=False):
+    if "take_edit" in data:
+        require(not remote and "cloud" not in data and (data["params"].get("longform") or {}).get("chain")
+                and data["params"].get("mode") in ("t2v","ref2v","i2v","flf2v"),"镜头操作仅支持本机长视频")
+    if "take_import" in data:
+        require(not remote and "cloud" not in data and "take_edit" not in data,"仅支持本地导入")
+    if data.get("params",{}).get("character_sheet"):
+        require(data["params"].get("mode")=="image" and not remote and "cloud" not in data,
+                "人物设定图仅支持本机图片生成")
     if "cloud" in data:
         import cloud
         return cloud.resolve(data,media)
     p=data["params"]
     mode=p["mode"]
+    require("magi_refine_source" not in p,"MAGI-2 精修须在 Hyperstack 工作台单独确认")
+    if mode=="magi2":
+        import magi
+        require(not remote,"请通过 Hyperstack 工作台提交 MAGI-2")
+        return magi.resolve(data,media)
     if mode=="face_preview":
         return swap.preview_plan(p,media)
     cfg=mp.read()
@@ -132,6 +166,9 @@ def resolve(data, *, remote=False):
             import colab_workbench as wb
             return str(wb.default_file(slot))
         return local(v)
+    if "take_import" in data or (data.get("take_edit") or {}).get("action")=="export":
+        import takes
+        return takes.codec_plan(data,chosen)
     if mode=="test_viggle":
         native=not cfg.get('ref2va',{}).get('flash') and mp.path(cfg,'ref2va').suffix.lower()=='.safetensors'
         model=chosen('ref2va') if native else local(mp.DEFAULTS['ref2va'])
@@ -147,10 +184,18 @@ def resolve(data, *, remote=False):
     require(seed<2**31,"种子超出范围")
     p["seed"]=seed
     if mode=="image":
+        if p.get("image_engine")=="ideogram":
+            import local_extras
+            return local_extras.image_spec(p,seed,remote)
         if p.get("image_engine")=="h3":
             import h3_stills
-            return h3_stills.resolve(cfg,p,seed,media,remote=remote)
-        return images_backend.resolve(mp.path(cfg,"image"),p,seed,media,remote=remote)
+            result=h3_stills.resolve(cfg,p,seed,media,remote=remote)
+        else:
+            result=images_backend.resolve(mp.path(cfg,"image"),p,seed,media,remote=remote)
+        if p.get("character_sheet"):
+            import character_sheet
+            return character_sheet.configure(result)
+        return result
     quality=p.get("quality","native")
     require(quality in ("native","1080","60","4k","fit24","fit60"),"未知导出选项")
     crf=p.get("crf",14)
@@ -165,11 +210,17 @@ def resolve(data, *, remote=False):
     name=data["model"]
     ref=mode in ("ref2v","viggle")
     flash="hyperflow" in name.lower()
-    require(name in models and ("ref2va" in name.lower())==ref,"模型与所选模式不匹配")
+    expected="Ref2VA" if ref else "FL2VA"
+    require(isinstance(name,str) and name in models,
+            f"所选模型不在当前计算平台的列表中，请重新选择 {expected} 模型")
+    require(("ref2va" in name.lower())==ref,
+            f"当前模式需要 {expected}，请重新选择对应模型")
     slot="ref2va" if ref else "fl2va"
     custom=slot in cfg and name==mp.custom_id(slot,cfg[slot])
     prompt=p["prompt"].strip()
-    require(0<len(prompt)<=8000 and "\0" not in prompt,"请输入提示词，最多 8000 字")
+    multi=(mode=="viggle" and p.get("swap_engine")=="metal") or p.get("longform")
+    require(0<len(prompt)<=(100000 if multi else 8000) and "\0" not in prompt and
+            all(len(part.strip())<=8000 for part in prompt.split("||")),"请输入提示词，每窗最多 8000 字")
     clip=p.get("clip_name") or CLIP
     require(clip in clips,"找不到文本编码器")
     if clip!=CLIP and not (remote and wb.is_virtual(clips[clip])):mp.inspect("clip",clips[clip])
@@ -190,6 +241,12 @@ def resolve(data, *, remote=False):
             p=dict(p,refs=dict(images=p["ref_images"],videos=[dict(video=p["source_video"]), *[dict(video=x) for x in p.get("swap_videos",[])]],audios=p.get("swap_sounds",[])))
     if name==REMIX_REF:
         require(mode=="ref2v" and ((remote and wb.is_virtual(models[name])) or not mp.inspect("ref2va",models[name])),"Remix Animate v2 仅支持参考生成")
+    if p.get("swap_preset")=="fusion8":
+        require(p.get("lora_name")==FUSION8,"Turbo Fusion · 8 需要匹配的 LoRA")
+    if p.get("lora_name")==FUSION8:
+        require(name==REF and mode=="ref2v","Turbo Fusion · 8 需要原版 MiniMax-H3 Ref2VA INT8")
+        require(p.get("swap_preset") in (None,"fusion8") and not p.get("tela_curve"),
+                "Turbo Fusion · 8 请使用独立采样方案")
     if p.get("lora_name")==PIKA:require(mode=="ref2v","Pika Ref2VA 仅支持参考生成")
     if mode=="viggle":
         require(not p.get("prompt_only_images"),"仅提示词参考图需要 Metal 换人")
@@ -199,7 +256,7 @@ def resolve(data, *, remote=False):
         return dict(spec,backend="mps",source=media(p["source_video"]),images=[media(i) for i in p["ref_images"]],short_edge=se,viggle=chosen("viggle"))
     w,h=int(p["width"]),int(p["height"])
     seconds=float(p.get("seconds",p.get("length",124)/24))
-    require(0.2<=seconds<=(120 if "swap" in spec else 600 if p.get("longform") else 15.1) and 128<=w<=2048 and 128<=h<=2048 and w%32==h%32==0 and w*h<=2100000,"请检查时长和分辨率")
+    require(0.2<=seconds<=(120 if "swap" in spec else 600 if p.get("longform") else 20 if p.get("finish_op")=="extend" and not remote else 15.1) and 128<=w<=2048 and 128<=h<=2048 and w%32==h%32==0 and w*h<=2100000,"请检查时长和分辨率")
     frames=max(5,round(24*seconds))
     steps=int(p["steps"])
     require(1<=steps<=40 and (not flash or steps in (4,6,8)),"请检查步数，HyperFlow 支持 4/6/8 步")
@@ -211,14 +268,22 @@ def resolve(data, *, remote=False):
     if lora:
         require(not flash and lora in loras and ("ref2v" in lora.lower())==ref,"LoRA 与模型不匹配")
         if lora==PIKA:
-            require(steps==6 and strength==1.0 and method in ("euler","lcm"),
-                    "Pika 需要 6 步、强度 1.0 以及 LCM 或 Euler 采样器")
+            require(steps==6 and -1<=strength<=2 and method in ("euler","lcm"),
+                    "Pika 需要 6 步、强度 −1 至 2 以及 LCM 或 Euler 采样器")
             rows=None if remote and wb.is_virtual(loras[lora]) else mp.safe_header(loras[lora])[0]
             # The fused Q/K/V matrices pack three separate rank-128 projections.
             require(rows is None or len(rows)==416 and all(row.get("dtype")=="BF16" and
                 (384 if ".attn.qkv_proj." in key else 128) in row["shape"] for key,row in rows.items()),
                     "Pika 权重应为 H3 Flex Ref2VA rank 128 BF16")
             spec["pika"]=method
+        if lora==FUSION8:
+            require(steps==8 and method=="euler","Turbo Fusion 需要 Euler 8 步")
+            if not (remote and wb.is_virtual(models[name])):
+                require(mp.fusion_base_matches(models[name],FUSION_TABLE),
+                        "Turbo Fusion · 8 需要原版 MiniMax-H3 Ref2VA INT8")
+            if not (remote and wb.is_virtual(loras[lora])):
+                _,meta=mp.safe_header(loras[lora])
+                require(meta.get("pruned_table_sha256")==FUSION_TABLE,"Turbo Fusion · 8 需要匹配的 LoRA")
         if lora==REF_TURBO:require(steps==4,"Ref2V Turbo 需要 4 步。如需原生采样，请取消 LoRA。")
         if lora in (PI2,PI4):require(steps==(2 if lora==PI2 else 4),"Pi-H3 适配器与步数不匹配，请更换适配器或取消 LoRA")
         turbo=re.search(r"turbo[_ -]?(\d+)[_ -]?step",lora,re.I)
@@ -237,18 +302,43 @@ def resolve(data, *, remote=False):
         spec["soundtrack"]=media(p["soundtrack"])
         require(g.probe(spec["soundtrack"])[2],"所选文件没有音轨")
     if not spec.get("swap"):spec["mute"]=bool(p.get("mute",False))
-    native=(method=="euler" or lora==PIKA) and (name in (FL,FL_INT8,REF,REMIX_REF) or
+    native=(method=="euler" or lora==PIKA) and (name in (FL,FL_INT8,REF,REMIX_REF,SINGULARITY) or
                ((custom or name.startswith("library_")) and not flash) or
                (flash and name.lower().endswith(".gguf")))
     if advanced.configure(p,spec,cfg,media,remote=remote):native=False
+    single=not remote and mode in ("t2v","i2v","flf2v","ref2v") and not any(
+        p.get(k) for k in ("longform","finish_op","refine","swap_engine"))
+    if spec.get("guides") and not remote:
+        require(single,"指定帧仅支持单段生成，不能与分窗或二采同时使用")
+    if single and (p.get("local_render")=="mps" or
+                   (spec.get("guides") and w*h>METAL_AREA and quality=="native")):
+        native=False
+    if single and native and w*h>METAL_AREA and quality in ("1080","60","fit24","fit60","4k"):
+        spec["requested_canvas"]=[w,h]
+        w,h=fit_canvas(w,h)
+        spec.update(width=w,height=h)
     if ref and (not (images or videos) or len(images)+len(videos)+len(sounds)>12 or len(sounds)+sum(bool(v.get('audio')) for v in videos)>3):native=False
+    if lora==FUSION8:require(native,"Turbo Fusion 需要原生 H3 Euler 采样")
     if not native and (lora==PIKA or name==REMIX_REF):
         raise ValueError("此组合需要原生 Metal 和默认 H3 编码器，至少一张图片或一条视频，最多 12 份参考素材。Remix 不带 Pika 时请用 Euler。")
     if not native and lora in (PI2,PI4):raise ValueError("Pi-H3 加速器需搭配原生 Metal 模型、Q4 编码器与 Euler，其他采样器请选择不使用 LoRA")
-    if native:require(steps>=2 and w*h<=768*1344,"Metal 最少 2 步，生成画布上限为 1344 × 768 像素总量")
+    if native:
+        # The cloud workbench also uses the native H3 plan for continuation,
+        # but CUDA renders it. The shared 2.1 MP / 2048 edge limit applies above.
+        cloud_extend=remote and p.get("finish_op")=="extend"
+        require(steps>=2 and (cloud_extend or w*h<=METAL_AREA),
+                "Metal 最少 2 步，生成画布上限为 1344 × 768 像素总量")
     require(native or not spec.get("swap"),"此换人模式需要原生 Metal、默认 H3 编码器与匹配的采样器")
     if ref:require(native or len(videos)<=3,"4 条视频参考需要 Metal；最多 12 份素材和 3 条音轨")
     spec["backend"]="metal" if native else "mps"
+    if single and native:
+        # Decoder consumes a complete 22-frame chunk. Export trims to the requested duration.
+        spec["frames"]=max(22,spec["frames"])
+    if single and p.get("ref_pixels"):
+        require(type(p["ref_pixels"]) is int and p["ref_pixels"] in (250000,500000) and
+                native and ref and images and p.get("ref_size","match")=="match",
+                "参考图像素优化需要 Metal 参考生成和匹配画布")
+        spec["ref_pixels"]=p["ref_pixels"]
     if native:
         # Keep legacy jobs and scripts on their original arithmetic.
         metal_mode=p.get("metal_mode","original")
@@ -300,11 +390,17 @@ def resolve(data, *, remote=False):
         require(0<=shift<=100,"音频偏移范围为 0–100")
         if shift:spec["audio_shift"]=shift
     if p.get("finish_op"):
+        require(not remote or p.get("finish_op")!="extend" or
+                (p.get("overlap",39)!=90 and round(seconds*24)+p.get("overlap",39)<=362),
+                "90 帧衔接和分窗续写仅支持本机 Metal")
         import finishing
         finishing.configure(spec,p)
     if p.get("longform"):
         import longform
-        longform.configure(spec,p)
+        longform.configure(spec,p,allow_short="take_edit" in data)
+        import takes
+        takes.setup(spec,p,remote)
+        if spec.get("chain"):takes.plan(spec,data)
     advanced.reuse(p,spec,remote=remote and not data.get("hosted"))
     if p.get("live_preview"):
         require(native and method=="euler","逐步预览需要 Metal Euler")
@@ -314,6 +410,20 @@ def resolve(data, *, remote=False):
                 and p["tela_curve"] in ("25","turbo8"),"请选择标准 25 步或 Turbo 8 步预设")
         spec["sigmas"]=swap.preset_curve(p["tela_curve"],steps)
         spec.setdefault("audio_shift",3)
+    if p.get("save_steps") and not remote:
+        require((single or spec.get("longform")) and not spec.get("chain") and native
+                and (method=="euler" or spec.get("pika")) and not (flash or spec.get("reuse")
+                or spec.get("soundtrack") or spec.get("refmods") or lora in (PI2,PI4) or spec.get("guides")),
+                "本机断点支持 H3 Euler 或 Pika，请关闭镜头树、步复用、Pi、强制音轨、RefMod 和指定帧")
+        spec["save_steps"]=True
+    if not remote and native:
+        if p.get("resident") and not spec.get("chain") and (single or spec.get("longform") or spec.get("swap")):
+            spec["resident"]=True
+        if p.get("reduce_tokens") and not (flash or spec.get("swap") or spec.get("pika") or lora in (PI2,PI4)):
+            spec["reduce_tokens"]=True
+    if not remote:
+        import local_extras
+        local_extras.configure(spec,p,native and not flash,single)
     if ref and native:spec["fl_base"]=str(mp.path(cfg,"fl2va"))
     if ref and native:validate_reference_audio(spec)
     return spec
@@ -373,25 +483,227 @@ def _reference_filter(cap):
     return "fps=24,tpad=stop_mode=clone:stop=18,"+scale
 
 
-def metal(s,dest,tmp):
-    ref=s["mode"]=="ref2v"
-    model=g.model_view(tmp,ref,s)
-    env={"STARGATE_RENDER_"+k.upper():str(s[k]) for k in ("width","height","steps","seed","frames","first","last","lora","strength","pika","reuse") if k in s}
+def metal_env(s,dest):
+    env={"STARGATE_RENDER_"+k.upper():str(s[k]) for k in ("width","height","steps","seed","frames","first","last","lora","strength","pika","reuse","spark","dna","plato","donor","start_step","end_step","from_state","spectral_scale","sigma_file") if k in s}
     env.update(STARGATE_RENDER_SHADERS=str(g.BIN.parent.parent/"Resources"),STARGATE_RENDER_LOW_DISK=str(int(g.shutil.disk_usage(dest).free<8*GIB)))
     if s.get("metal_mode") in ("quality","int8"):
         env["STARGATE_RENDER_METAL_MODE"]=s["metal_mode"]
+    if s.get("reduce_tokens"):env["STARGATE_RENDER_REDUCE"]="1"
     refmods.environment(s,env)
+    env["STARGATE_RENDER_GUIDES"]=str(len(s.get("guides",[])))
+    for i,guide in enumerate(s.get("guides",[])):
+        env[f"STARGATE_RENDER_GUIDE_PATH{i}"]=guide["path"]
+        env[f"STARGATE_RENDER_GUIDE_FRAME{i}"]=str(guide["frame"])
+    if s.get("ref_pixels"):env["STARGATE_RENDER_REF_PIXELS"]=str(s["ref_pixels"])
     for index in s.get("prompt_only_images",[]):
         env[f"STARGATE_RENDER_PROMPT_ONLY{index-1}"]="1"
-        say(f"STAGE <Picture {index}> · 仅视觉提示词，不参与 VAE 参考编码")
     if s.get("preview_file"):env["STARGATE_RENDER_PREVIEW"]=str(s["preview_file"])
     if s.get("full_ref"):env["STARGATE_RENDER_FULL_REF"]="1"
-    for key in ("save_latent","continue_latent","overlap","sigmas","audio_shift"):
+    if s.get("refine_amount"):
+        env["STARGATE_RENDER_REFINE"]=str(s["refine_amount"])
+    for key in ("save_latent","continue_latent","overlap","sigmas","audio_shift",
+                "latent_only","suffix_latent","suffix_frames","initial"):
         if s.get(key):env["STARGATE_RENDER_"+key.upper()]=str(s[key])
     for i,(adapter,strength) in enumerate(s.get("extra_loras",[])):
-        say(f"STAGE 附加 LoRA · {Path(adapter).name} × {strength:.3g}")
         env[f"STARGATE_RENDER_EXTRA_LORA{i}"]=adapter
         env[f"STARGATE_RENDER_EXTRA_STRENGTH{i}"]=str(strength)
+    return env
+
+
+def video_plan(body):
+    """Read the same model headers and image geometry as the renderer. No weights or queue."""
+    import duration
+    require(isinstance(body,dict) and set(body)<={"model","params","auto_face","auto_relay"}
+            and isinstance(body.get("params"),dict),"请检查本机预检参数")
+    p=body["params"]
+    require(p.get("mode") in ("ref2v","t2v","i2v","flf2v") and not p.get("finish_op")
+            and not p.get("longform"),"仅预检本机单段视频")
+    duration.apply(p,media)
+    s=resolve(body)
+    info=dict(backend=s["backend"],canvas=[s["width"],s["height"]],quality=s["quality"],
+              seconds=s["seconds"],images=len(s["images"]),guides=[v["frame"] for v in s.get("guides",[])],
+              frames=s["frames"],steps=s["steps"],requested=[p["width"],p["height"]],
+              ref_pixels=s.get("ref_pixels",0),ref_max=s.get("full_ref",False))
+    if s["backend"]!="metal" or s["videos"] or s["sounds"] or s.get("soundtrack") or s.get("refine"):
+        return info
+    with tempfile.TemporaryDirectory(prefix="sg-plan-") as d:
+        folder=Path(d)
+        model=g.model_view(folder,s["mode"]=="ref2v",s)
+        env=metal_env(s,ROOT)
+        if s.get("live_preview"):env["STARGATE_RENDER_PREVIEW"]=str(folder/"preview.jpg")
+        try:
+            result=subprocess.run([g.BIN,"plan",model,folder/"check.mp4",s["prompt"],*s["images"]],
+                                  env={**g.CLEAN,**env},capture_output=True,text=True,errors="replace",timeout=40)
+        except subprocess.TimeoutExpired:
+            raise ValueError("Metal 预检超时，请检查模型磁盘") from None
+        line=next((line for line in result.stdout.splitlines() if line.startswith("BUDGET ")),None)
+        if not line:
+            raise ValueError((result.stderr.strip().splitlines() or ["Metal 预检失败"])[-1][:200])
+        _,peak,ram,vision,tokens,refs,cost,level=line.split()
+        require(result.returncode==0 or level=="2","Metal 预检失败")
+        info.update(peak=round(int(peak)/GIB,1),ram=round(int(ram)/GIB,1),vision=int(vision),
+                    tokens=int(tokens),ref_tokens=int(refs),cost=float(cost),level=int(level))
+    return info
+
+
+def pool_key(s):
+    import hashlib
+    models=[]
+    for k in ("model","clip","vae","audio_vae","fl_base","lora","plato","donor"):
+        if not s.get(k):continue
+        path=Path(s[k])
+        st=path.stat()
+        models.append((k,str(path.resolve()),st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns))
+    for adapter,weight in s.get("extra_loras",[]):
+        models.append((adapter,weight,Path(adapter).stat().st_mtime_ns))
+    return hashlib.sha256(repr((models,s["mode"]=="ref2v",s.get("strength"),s.get("metal_mode"),s.get("spark"),s.get("spectral"),s.get("dna"))).encode()).hexdigest()
+
+
+class QueueRenderer:
+    """Single consumer. The server retains both pipe ends between matching jobs."""
+    def __init__(self):
+        self.session=self.folder=self.key=None
+
+    def close(self):
+        if self.session:
+            self.session.__exit__()
+            self.session=None
+        if self.folder:
+            self.folder.cleanup()
+            self.folder=None
+        self.key=None
+
+    def prepare(self,body):
+        if body.get("params",{}).get("resident") and not body.get("cloud"):
+            s=resolve(body)
+            if s.get("resident") and s["backend"]=="metal":
+                key=pool_key(s)
+                if not self.session or self.key!=key or self.session.proc.poll() is not None:
+                    self.close()
+                    self.folder=tempfile.TemporaryDirectory(dir=RT,prefix=".metal-pool-")
+                    self.session=MetalSession(s,Path(self.folder.name))
+                    self.session.start()
+                    self.key=key
+                proc=self.session.proc
+                fds=(proc.stdin.fileno(),proc.stdout.fileno())
+                info=[key,proc.pid,*fds,str(self.session.model)]
+                return dict(env=dict(g.CLEAN,STARGATE_POOL=json.dumps(info)),pass_fds=fds)
+        self.close()
+        return dict(env=g.CLEAN)
+
+
+class BorrowedRenderer:
+    def __init__(self,pid,writer,reader):
+        self.pid=pid
+        self.stdin=os.fdopen(writer,"wb",buffering=0)
+        self.stdout=os.fdopen(reader,"rb")
+    def poll(self):return None
+    def terminate(self):
+        try:os.kill(self.pid,signal.SIGTERM)
+        except ProcessLookupError:pass
+
+
+class MetalSession:
+    """Own a timeline renderer or borrow one from the serial queue."""
+    def __init__(self,s,folder):
+        self.spark=s.get("spark")
+        pool=os.environ.pop("STARGATE_POOL",None)
+        if pool:
+            key,pid,writer,reader,model=json.loads(pool)
+            require(key==pool_key(s),"常驻模型已改变，请重试")
+            self.model=Path(model)
+            self.proc=BorrowedRenderer(pid,writer,reader)
+            say(f"STAGE Metal · 队列常驻 · PID {pid}")
+        else:
+            self.model=g.model_view(folder,s["mode"]=="ref2v",s)
+            self.proc=None
+
+    def start(self):
+        env=dict(g.CLEAN)
+        if self.spark:env["STARGATE_RENDER_SPARK"]=str(self.spark)
+        self.proc=subprocess.Popen([g.BIN,"batch",self.model],env=env,bufsize=0,
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+
+    def __enter__(self):return self
+
+    def __exit__(self,*_):
+        if self.proc is not None:
+            proc=self.proc
+            try:
+                try:proc.stdin.close()
+                except BrokenPipeError:pass
+                if isinstance(proc,BorrowedRenderer):return
+                try:proc.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            finally:proc.stdout.close()
+
+    def run(self,argv,env):
+        import struct
+        g.check_stop()
+        if self.proc is None:
+            self.start()
+            say(f"STAGE Metal · 同一任务跨窗口保留模型 · PID {self.proc.pid}")
+        proc=g.child=self.proc
+        try:
+            fields=[str(x) for x in argv]+[k+"="+str(v) for k,v in env.items()]
+            data=bytearray(struct.pack("<II",len(fields),len(argv)))
+            for x in fields:
+                b=x.encode("utf-8")
+                require(len(b)<=524288 and b"\0" not in b,"渲染参数无效")
+                data+=struct.pack("<I",len(b))+b
+            pending=memoryview(data)
+            while pending:
+                sent=proc.stdin.write(pending)
+                require(sent,"Metal 管道关闭")
+                pending=pending[sent:]
+            proc.stdin.flush()
+            last=""
+            for line in iter(proc.stdout.readline,b""):
+                value=line.decode("utf8","replace").strip()
+                if value.startswith("SG_DONE "):
+                    g.check_stop()
+                    require(value=="SG_DONE 0",last or "Metal 跨窗生成失败")
+                    return
+                if value:
+                    if not value.startswith("METAL cache"):last=value[:380]
+                    say(value)
+            g.check_stop()
+            raise ValueError(last or "Metal 进程已退出")
+        finally:g.child=None
+
+
+def step_path(s):
+    import hashlib
+    paths=[s.get(k) for k in ("model","clip","vae","audio_vae","lora","first","last","fl_base")]
+    paths+=s["images"]+s["sounds"]+[v for pair in s["videos"] for v in pair]+[v for v,_ in s.get("extra_loras",[])]
+    if s.get("donor"):paths.extend(sorted(Path(s["donor"]).glob("*")))
+    state={k:v for k,v in s.items() if k not in ("preview_file","live_preview","quality","crf")}
+    def identity(p):
+        st=Path(p).stat()
+        return st.st_dev,st.st_ino,st.st_mtime_ns,st.st_ctime_ns,st.st_size
+    if s.get("longform"):state["crf"]=s.get("crf",14)
+    state["identity"]=[identity(p) for p in paths if p and Path(p).exists()]
+    state["renderer"]=identity(g.BIN)
+    key=hashlib.sha256(json.dumps(state,sort_keys=True,default=str).encode()).hexdigest()
+    folder=g.RUNTIME/"metal-steps"
+    require(not folder.is_symlink(),"本机断点目录无效")
+    folder.mkdir(mode=0o700,exist_ok=True)
+    path=folder/(key+".step")
+    require(not path.is_symlink(),"本机断点文件无效")
+    return path
+
+
+def metal(s,dest,tmp,session=None):
+    model=session.model if session else g.model_view(tmp,s["mode"]=="ref2v",s)
+    env=metal_env(s,dest)
+    for index in s.get("prompt_only_images",[]):
+        say(f"STAGE <Picture {index}> · 仅视觉提示词，不参与 VAE 参考编码")
+    for adapter,strength in s.get("extra_loras",[]):
+        say(f"STAGE 附加 LoRA · {Path(adapter).name} × {strength:.3g}")
+    if s.get("requested_canvas"):
+        say(f"STAGE Metal 内部采样 {s['width']} × {s['height']} · 导出 {s['quality']}")
     def sound(path,key):
         out=tmp/(key+".wav")
         if key=="AUDIO":
@@ -415,22 +727,34 @@ def metal(s,dest,tmp):
         if a:sound(a,"BOUND"+str(i))
     for i,a in enumerate(s["sounds"]):sound(a,"SOUND"+str(i))
     if s.get("soundtrack"):sound(s["soundtrack"],"AUDIO")
-    if s.get("finish_op"):
+    if s.get("finish_op") or s.get("pin_source"):
         import finishing
         finishing.prepare(s,model,tmp,env)
-    if s.get("pika"):say("STAGE Pika H3 Flex · "+s["pika"]+" · 6 步 · 强度 1.0")
+    if s.get("pika"):say("STAGE Pika H3 Flex · "+s["pika"]+" · 6 步 · 强度 "+str(s.get("strength",1)))
     say("STAGE Metal · 检查统一内存和模型")
     output=dest/"native.mp4"
     if s.get("refine"):
         env["STARGATE_RENDER_SAVE_LATENT"]=str(tmp/"first.h3lt")
         output=tmp/"draft.mp4"
-    g.run([g.BIN,"render",model,output,s["prompt"],*s["images"]],env)
+    cache=(s.get("step_file") or step_path(s)) if s.get("save_steps") else None
+    if cache:
+        say(f"STAGE Metal · 断点续算请复用种子 {s['seed']} 与相同参数")
+        env["STARGATE_RENDER_CHECKPOINT"]=str(cache)
+    args=[output,s["prompt"],*s["images"]]
+    if session:session.run(args,env)
+    else:g.run([g.BIN,"render",model,*args],env)
+    if cache:
+        env.pop("STARGATE_RENDER_CHECKPOINT")
+        if not s.get("step_file"):cache.unlink(missing_ok=True)
     if s.get("refine"):advanced.second_pass(s,model,dest,tmp,env)
     if s.get("finish_op"):finishing.complete(s,dest,tmp)
 
 def work(data,dest):
     dest=Path(dest)
     s=resolve(data)
+    if s.get("magi"):
+        import magi
+        return magi.render(s,dest,data.get("_photos"))
     if s["backend"]=="cloud":
         import cloud
         return cloud.render(s,data["_photos"],dest)
@@ -442,18 +766,39 @@ def work(data,dest):
     if s["backend"]=="metal_scale":
         import scale
         return scale.render(s,dest)
+    if s.get("character_sheet"):
+        import character_sheet,h3_stills
+        return character_sheet.render(s,dest,images_backend.render if s["backend"]=="mlx" else h3_stills.render)
+    if s["backend"]=="ideogram":
+        import local_extras
+        return local_extras.image_render(s,dest)
     if s["backend"]=="h3_image":
         import h3_stills
         return h3_stills.render(s,dest)
     if s["backend"]=="mlx":return images_backend.render(s,dest)
-    if "clip" in s:say("ENCODER "+s["clip"])
+    if "clip" in s:say("ENCODER "+s.get("donor",s["clip"]))
     if data["params"].get("duration_mode")=="auto":say(f"PLAN 自动时长 · {s['seconds']:.3g} 秒 · {s['frames']} 帧采样")
     g.room(dest,(5 if s["quality"]=="4k" else 3)*GIB)
     with g.model_lock(),tempfile.TemporaryDirectory(dir=dest,prefix=".scratch-") as scratch:
         if s.get("live_preview"):s["preview_file"]=str(dest/"preview.jpg")
-        if s.get("longform"):
+        if s.get("spectral"):
+            import metal_passes
+            with MetalSession(s,Path(scratch)) as session:
+                metal_passes.spectral(s,dest,Path(scratch),metal,session)
+        elif s.get("resident"):
+            import longform
+            from functools import partial
+            with MetalSession(s,Path(scratch)) as session:
+                timeline=longform if s.get("longform") else swap
+                if s.get("longform") or s.get("swap"):
+                    timeline.render(s,dest,Path(scratch),partial(metal,session=session))
+                else:metal(s,dest,Path(scratch),session=session)
+        elif s.get("longform"):
             import longform
             longform.render(s,dest,Path(scratch),metal)
+        elif s.get("extend_windows"):
+            import finishing
+            finishing.extend_windows(s,dest,Path(scratch),metal)
         elif s.get("swap") and s["backend"]=="metal":
             swap.render(s,dest,Path(scratch),metal)
         elif s["backend"]=="metal":metal(s,dest,Path(scratch))

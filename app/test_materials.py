@@ -145,6 +145,10 @@ class LocalFiles(unittest.TestCase):
                 spec = resolve(sampler_name=method)
                 self.assertEqual(spec["backend"],"metal")
                 self.assertEqual(spec["pika"],method)
-            for bad in [dict(steps=4),dict(sampler_name="heun"),dict(lora_strength=0.75),dict(mode="t2v"),dict(mode="viggle")]:
+                checkpoint=resolve(sampler_name=method,save_steps=True)
+                self.assertTrue(checkpoint["save_steps"])
+                self.assertEqual(jobs.metal_env(checkpoint,self.root)["STARGATE_RENDER_PIKA"],method)
+            self.assertEqual(resolve(lora_strength=0.75)["strength"],0.75)
+            for bad in [dict(steps=4),dict(sampler_name="heun"),dict(lora_strength=2.1),dict(lora_strength=-1.1),dict(mode="t2v"),dict(mode="viggle")]:
                 with self.assertRaises(ValueError):resolve(**bad)
             self.assertNotIn("pika",resolve(steps=20,lora_name=None,sampler_name="euler"))

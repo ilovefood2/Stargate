@@ -1,6 +1,9 @@
-"""Opt-in long video rendering, retaining only one H3 continuation latent."""
+"""Windowed H3 rendering, with optional persistent timeline caches on Metal."""
 from pathlib import Path
 import re
+import os
+import errno
+import shutil
 import tempfile
 
 import pipeline as g
@@ -79,7 +82,7 @@ def _select_videos(s,part,n):
     say("STAGE 参考视频 · "+(", ".join(f"Video {i+1}" for i in indices) or "本窗不使用视频"))
 
 
-def configure(s, p):
+def configure(s, p, *, allow_short=False):
     opts = p["longform"]
     require(isinstance(opts,dict) and s["mode"] in ("t2v","ref2v","i2v","flf2v")
             and s["backend"]=="metal" and not any(s.get(k) for k in ("swap","refine","finish_op")),
@@ -89,7 +92,9 @@ def configure(s, p):
             "长视频窗口或重叠帧数无效")
     require(p.get("duration_mode") != "auto", "长视频需指定时长")
     count = round(s["seconds"]*24)
-    require(360 < count <= 14400, "长视频需超过 15 秒，最长 600 秒")
+    require((21 if allow_short else 360) < count <= 14400, "长视频需超过 15 秒，最长 600 秒")
+    if opts.get("chain") and opts.get("loop"):
+        count=max(374,min(14399,17*((count+8)//17)))
     # Every window and overlap is 5 mod 17. Align the whole FLF timeline
     # so the final anchor actually lands on the last retained output frame.
     if s["mode"]=="flf2v":
@@ -147,7 +152,23 @@ def _trim(source, path, skip, end, crf):
        "-crf",str(crf),"-threads","3","-video_track_timescale","48000",path)
 
 
+def _cache_link(src,dst):
+    # The work folder and checkpoints may be on different volumes.
+    try:
+        os.link(src,dst)
+    except OSError as exc:
+        if exc.errno not in (errno.EXDEV,errno.ENOTSUP,errno.EPERM):raise
+        with tempfile.TemporaryDirectory(dir=dst.parent) as d:
+            partial=Path(d)/"copy"
+            shutil.copyfile(src,partial)
+            os.replace(partial,dst)
+
+
 def render(s,dest,tmp,metal,*,collect=False):
+    if s.get("chain"):
+        import takes
+        require(not collect,"镜头树仅在本机 Metal 可用")
+        return takes.render(s,dest,tmp,metal)
     cfg=s["longform"]
     parts=cfg["parts"]
     previous=None
@@ -155,15 +176,44 @@ def render(s,dest,tmp,metal,*,collect=False):
     crf=min(s.get("crf",14),13)
     disk_rate=32 if crf==0 else 12 if crf<10 else 6
     g.room(dest,5*GIB + int(s["seconds"]*1024**2*disk_rate))
-    for i,(start,frames,end,skip) in enumerate(parts):
+    folder=None
+    joint=s.get("join_mode") in ("warmup","average")
+    if joint:
+        import metal_passes
+        for i,video in metal_passes.joint(s,tmp,metal):
+            clip=tmp/f"shot{i}.mov"
+            _trim(video,clip,parts[i][3],parts[i][2],crf)
+            playlist.append("file "+clip.name+"\n")
+    elif s.get("save_steps") and not collect:
+        import jobs,take_latent
+        folder=jobs.step_path(s).with_suffix(".windows")
+        require(not folder.is_symlink(),"无效的分窗缓存")
+        folder.mkdir(mode=0o700,exist_ok=True)
+        require(all(not x.is_symlink() for x in folder.iterdir()),"断点目录包含链接")
+    for i,(start,frames,end,skip) in enumerate([] if joint else parts):
         g.check_stop()
         g.room(dest,4*GIB)
         say(f"STAGE 长视频 · {i+1}/{len(parts)} · {(start+skip)/24:.2f}–{(start+end)/24:.2f} s · {skip} 帧衔接")
-        with tempfile.TemporaryDirectory(dir=tmp,prefix="long-") as folder:
-            work=Path(folder)
+        if folder:
+            cached=folder/f"shot{i}.mov"
+            tail=folder/f"tail{i}.h3lt"
+            if cached.is_file():
+                info,seconds,sound=probe(cached)
+                require(info and int(info["nb_frames"])==end-skip and sound,"分窗断点损坏")
+                if i+1<len(parts):
+                    take_latent.check(tail,s["width"],s["height"],frames)
+                    previous=tail
+                _cache_link(cached,tmp/cached.name)
+                playlist.append("file "+cached.name+"\n")
+                say(f"PROGRESS 断点复用窗口 {i+1}/{len(parts)}")
+                continue
+        with tempfile.TemporaryDirectory(dir=tmp,prefix="long-") as directory:
+            work=Path(directory)
             prompt=cfg["prompts"][i] if len(cfg["prompts"])>1 else cfg["prompts"][0]
             part=dict(s,frames=frames,seconds=frames/24,continue_latent=previous,overlap=skip,
                       seed=(s["seed"]+i)%2147483648,prompt=prompt)
+            if i==0 and s.get("extend_windows"):
+                part.update(pin_source=True,overlap=s["overlap"])
             final=i==len(parts)-1
             if i:
                 part.pop("first",None)
@@ -176,15 +226,25 @@ def render(s,dest,tmp,metal,*,collect=False):
                 metal(part,tmp/f"cloud-{i}",work)
                 (tmp/f"cloud-{i}").mkdir()
                 continue
+            if folder:part["step_file"]=folder/f"{i}.step"
             metal(part,work,work)
             g.check_stop()
-            if previous:
+            if previous and not folder:
                 previous.unlink()
             previous=part.get("save_latent")
             if previous:
                 require(previous.is_file() and previous.stat().st_size, "没有可续写的音画潜变量")
             clip=tmp/f"shot{i}.mov"
             _trim(work/"native.mp4",clip,skip,end,crf)
+            if folder:
+                if previous:
+                    take_latent.check(previous,s["width"],s["height"],frames)
+                    tail.unlink(missing_ok=True)
+                    _cache_link(previous,tail)
+                    previous.unlink()
+                    previous=tail
+                _cache_link(clip,cached)
+                part["step_file"].unlink(missing_ok=True)
             playlist.append("file "+clip.name+"\n")
         say(f"PROGRESS 长视频窗口 {i+1}/{len(parts)}")
     if collect:
@@ -203,3 +263,4 @@ def render(s,dest,tmp,metal,*,collect=False):
     require(info and int(info.get("nb_frames",0))==s["frames"] and abs(seconds-s["seconds"])<.045
             and sound,"长视频帧数、时长或音频不符")
     joined.rename(dest/"native.mp4")
+    if folder:shutil.rmtree(folder,ignore_errors=True)

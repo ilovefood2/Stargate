@@ -8,6 +8,7 @@ const studioLocale = (() => {
   let english = false;
   const lookup = s => Object.hasOwn(labels, s) ? labels[s] : s;
   const formats = [
+    [/^人物设定图 (\d+\/4)$/, "Sheet $1"], [/^重试 (\d+\/2)$/, "Retry $1"],
     [/^(\d+) 字$/, "$1 characters"], [/^(\d+) 个作品$/, "$1 videos"],
     [/^(\d+) 条 · (\d+) 个分类$/, "$1 prompts · $2 categories"],
     [/^点击条目插入提示词 · 内容来源：(.*)$/, "Click to insert a prompt · Source $1"],

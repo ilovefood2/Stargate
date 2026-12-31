@@ -73,6 +73,7 @@ class Workbench(unittest.TestCase):
                 self.assertNotIn(str(self.root).encode(),z.read("job.json"))
                 self.assertNotIn(self.movie.encode(),z.read("job.json"))
                 job=json.loads(z.read("job.json"))
+                self.assertEqual("tela_sm80.py" in z.namelist(),job.get("gpu") in ("A100","H100","H200") and "tela" in job)
                 self.received.append(job)
             with zipfile.ZipFile(tmp/"result.zip","w") as z:
                 for i,p in enumerate(job["parts"]):
@@ -122,6 +123,25 @@ class Workbench(unittest.TestCase):
         self.assertIn(jobs.CLIP,info["text_encoders"])
         for m in info["models"]:self.assertTrue(m["available"])
         self.assertNotIn(jobs.REMIX_REF,jobs.catalog()[0])
+
+    def test_fusion_eight_is_distinct_from_turbo_and_pika(self):
+        self.assertNotIn(jobs.FUSION8,jobs.catalog()[3])
+        info=jobs.catalog_ui(remote=True)
+        self.assertEqual([m["name"] for m in info["models"] if m.get("fusion_base")],[jobs.REF])
+        self.assertEqual([l["name"] for l in info["loras"] if l.get("fusion")],[jobs.FUSION8])
+        (self.root/self.img).write_bytes(b"reference")
+        body=request("ref2v",steps=8,lora_name=jobs.FUSION8,
+                     refs=dict(images=[self.img],videos=[],audios=[]))
+        spec=jobs.resolve(body)
+        self.assertEqual(spec["weights"]["adapter"],wb.CATALOG[jobs.FUSION8])
+        self.assertEqual(spec["steps"],8)
+        self.assertNotIn("pika",spec)
+        self.assertAlmostEqual(cuda_workbench.schedule(spec)[-2],12/19)
+        for bad in (dict(steps=4),dict(sampler_name="heun"),dict(tela_curve="turbo8")):
+            with self.assertRaises(ValueError):
+                jobs.resolve(dict(body,params=dict(body["params"],**bad)))
+        with self.assertRaises(ValueError):
+            jobs.resolve(dict(body,model=jobs.REMIX_REF))
 
     def test_custom_schedule_no_override(self):
         raw=request(steps=3,sigmas=[1,.72,.12,0],audio_shift=7)
@@ -218,6 +238,32 @@ class Workbench(unittest.TestCase):
         out=self.render(request(finish_op="extend",finish_source=self.name,overlap=22,seconds=1))
         self.assertTrue(self.received[1]["parts"][0]["tail"].endswith(".mp4"))
         self.assertAlmostEqual(g.probe(out/"video.mp4")[1],5.5,places=2)
+
+    def test_hd_extension_preserves_source_dimensions(self):
+        self.samples()
+        src=self.root/self.name[:-4]/"video.mp4"
+        for width,height,w,h in [(2560,1440,1920,1088),(1080,1920,1088,1920)]:
+            with self.subTest(source=(width,height)):
+                clip=self.root/"fixture.mp4"
+                g.ff("-f","lavfi","-i",f"color=c=red:s={width}x{height}:r=24",
+                     "-t","1.25","-c:v","libx264","-preset","ultrafast",clip)
+                clip.replace(src)
+                data=request(finish_op="extend",finish_source=self.name,overlap=22,seconds=.5,
+                             width=w,height=h,extend_source_size=True)
+                spec=jobs.resolve(data)
+                self.assertEqual(spec["join_size"],(width,height))
+                self.assertIn(f"{width} × {height}",str(wb.review(spec)["notes"]))
+                out=self.render(data)
+                part=self.received[-1]["parts"][0]
+                self.assertEqual((part["width"],part["height"]),(w,h))
+                v,secs,a=g.probe(out/"video.mp4")
+                self.assertEqual((v["width"],v["height"],int(v["nb_frames"]),a),(width,height,42,True))
+                self.assertAlmostEqual(secs,1.75,places=2)
+        ref=request("ref2v",finish_op="extend",finish_source=self.name,overlap=22,
+                    width=1088,height=1920,refs=dict(images=[self.img],videos=[],audios=[]))
+        self.assertEqual(jobs.resolve(ref)["backend"],"cloud")
+        with self.assertRaises(ValueError):
+            jobs.resolve(request(width=2048,height=1088,finish_op="extend",finish_source=self.name))
 
     def test_image_and_mask(self):
         self.samples()

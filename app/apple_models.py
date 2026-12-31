@@ -47,7 +47,8 @@ def trim_if_requested():
         print("MPS 缓存暂未回收",exc,flush=True)
 def progress(v,total,*args,**kwargs):
     trim_if_requested()
-    print(f'PROGRESS torch {v}/{total}',flush=True)
+    stage="图片采样" if sys.argv[3:4]==["ideogram"] else "torch"
+    print(f'PROGRESS {stage} {v}/{total}',flush=True)
 comfy.utils.set_progress_bar_global_hook(progress)
 print('Apple backend',mm.get_torch_device(),flush=True)
 def vae(p,part=None):
@@ -318,11 +319,13 @@ def prepare_vig(s):
     return pos,latent,n
 
 def prepare_h3(s):
+    print("STAGE 加载文本编码器")
     clip=loadclip(Path(s['clip']))
     pos,z=condition_h3(s,clip)
     if s.get("guides"):
         enc=vae(s["vae"],"encode")
-        for item in s["guides"]:
+        for i,item in enumerate(s["guides"],1):
+            print(f"STAGE 关键帧 {i}/{len(s['guides'])} · #{item['frame']}")
             pos=h3.MiniMaxH3AddGuide.execute(pos,z,item["frame"],vae=enc,image=image(item["path"]))[0]
     neg=None
     if s.get("cfg",1)>1:
@@ -333,16 +336,37 @@ def prepare_h3(s):
     return (pos,neg),z
 
 def condition_h3(s,clip):
+    print("STAGE 加载素材编码器")
     v=vae(s['vae'],'encode')
     w,h,f=s['width'],s['height'],s['frames']
     if s['mode']!='ref2v':
         return h3.MiniMaxH3ImageToVideo.execute(clip,v,s['prompt'],w,h,f,image(s.get('first')),image(s.get('last'))).result
     a=vae(s['audio_vae'])
-    imgs={str(i):image(k) for i,k in enumerate(s['images'])}
+    imgs={}
+    for i,k in enumerate(s['images']):
+        print(f"STAGE 读取参考图 {i+1}/{len(s['images'])}")
+        imgs[str(i)]=image(k)
     videos={f'ref_video_{i}':footage(k,f) for i,(k,_) in enumerate(s['videos'])}
     bound={f'ref_video_audio_{i}':sound(k,f/24) for i,(_,k) in enumerate(s['videos']) if k}
     audios={str(i):sound(k,f/24) for i,k in enumerate(s['sounds'])}
-    return h3.MiniMaxH3ReferenceToVideo.execute(clip,s['prompt'],w,h,f,'match',v,a,imgs,videos,bound,audios).result
+    # The bundled reference node calls VAE.encode once per still, then per video.
+    # Wrap only the interfaces the node calls, without retaining encoder instances.
+    from types import SimpleNamespace
+    count=0
+    def encode_visual(*args,**kw):
+        nonlocal count
+        count+=1
+        print(f"STAGE 素材编码 {count}/{len(imgs)+len(videos)}")
+        return v.encode(*args,**kw)
+    def tokens(*args,**kw):
+        print("STAGE 视觉与提示词分词")
+        return clip.tokenize(*args,**kw)
+    def text(*args,**kw):
+        print("STAGE 视觉与提示词编码")
+        return clip.encode_from_tokens_scheduled(*args,**kw)
+    prompt_encoder=SimpleNamespace(tokenize=tokens,encode_from_tokens_scheduled=text)
+    return h3.MiniMaxH3ReferenceToVideo.execute(prompt_encoder,s['prompt'],w,h,f,'match',
+                                                SimpleNamespace(encode=encode_visual),a,imgs,videos,bound,audios).result
 
 def apply_control(s,model):
     import folder_paths
@@ -369,6 +393,39 @@ def apply_control(s,model):
              ctrl["strength"],ctrl["start"],ctrl["end"],control_video=hint,
              mask=None if mask is None else mask.mean(-1),source_video=read("source"))[0]
 
+def guided_model(s,model):
+    guide=s.get("guidance_mode")
+    if guide:
+        print("STAGE H3 · MPS CFG · "+guide,flush=True)
+        if guide=="zero_star":
+            from comfy_extras.nodes_cfg import CFGZeroStar
+            model=CFGZeroStar.execute(model)[0]
+        elif guide=="tcfg":
+            from comfy_extras.nodes_tcfg import TCFG
+            model=TCFG.execute(model)[0]
+        elif guide=="norm":
+            # Audio and video are packed as [B, 1, N]. Normalize over features,
+            # not the singleton channel axis.
+            def normalize(args):
+                out=args["denoised"]
+                norm=lambda t:torch.linalg.vector_norm(t.float().flatten(1),dim=1)
+                ratio=(norm(args["cond_denoised"])/norm(out).clamp_min(1e-8)).clamp(max=1.)
+                return out*ratio.to(out).reshape((-1,)+(1,)*(out.ndim-1))
+            model=model.clone()
+            model.set_model_sampler_post_cfg_function(normalize)
+        elif guide=="apg":
+            from comfy_extras.nodes_apg import APG
+            model=APG.execute(model,0.,5.,0.)[0]
+        else:raise ValueError("Unknown guidance")
+    if s.get("slg"):
+        from comfy_extras.nodes_slg import SkipLayerGuidanceDiT
+        opt=s["slg"]
+        require(max(opt["layers"])<len(model.model.diffusion_model.blocks),"SLG 层号超出模型范围")
+        layers=",".join(map(str,opt["layers"]))
+        print("STAGE H3 · MPS SLG · "+layers,flush=True)
+        model=SkipLayerGuidanceDiT.execute(model,opt["strength"],opt["start"],opt["end"],layers)[0]
+    return model
+
 def sample_h3(s,pos,latent):
     if s['mode']=='viggle':
         model,vg=vig_model(s['model'],s['viggle'])
@@ -389,8 +446,10 @@ def sample_h3(s,pos,latent):
         else:model=getmodel(s['model'])
         if s.get('lora'):
             weights=comfy.utils.load_torch_file(s['lora'],safe_load=True)
-            model=comfy.sd.load_bypass_lora_for_models(model,None,weights,s['strength'],0.)[0]
+            loader=comfy.sd.load_lora_for_models if s.get("lora_mount")=="merge" else comfy.sd.load_bypass_lora_for_models
+            model=loader(model,None,weights,s['strength'],0.)[0]
         sigmas=sample.BasicScheduler.execute(model,'simple',s['steps'],1.)[0]
+    model=guided_model(s,model)
     positive,negative=pos
     if s.get("control"):
         print("STAGE H3 Fun ControlNet · MPS")
@@ -434,6 +493,26 @@ def restore(x):
 def phase(s,dest,stage,tmp):
     import comfy.nested_tensor
     require(mm.get_torch_device().type=='mps' or os.environ.get('STARGATE_TEST_CPU')=='1','未检测到 Apple MPS 设备，请从 Finder 启动Stargate')
+    if stage=='ideogram':
+        from comfy_extras.nodes_ideogram4 import ideogram4_sigmas
+        print("STAGE Ideogram · Qwen3-VL 8B 编码提示词",flush=True)
+        clip=comfy.sd.load_clip(ckpt_paths=[s["clip"]],clip_type=comfy.sd.CLIPType.IDEOGRAM4)
+        pos=clip.encode_from_tokens_scheduled(clip.tokenize(s["prompt"]))
+        del clip
+        free()
+        w,h=s["width"],s["height"]
+        sigmas=ideogram4_sigmas(s["steps"],w,h,0.,1.75)
+        print("STAGE Ideogram 4.6 · INT8 · Euler",flush=True)
+        model=getmodel(s["model"])
+        latent={"samples":torch.zeros(1,128,h//16,w//16)}
+        samples=solve(model,pos,latent,sample.RandomNoise.execute(s["seed"])[0],"euler",sigmas)["samples"].cpu()
+        del model,pos
+        free()
+        print("STAGE FLUX.2 VAE · 解码图片",flush=True)
+        pixels=vae(s["vae"]).decode(samples)[0].float().cpu()
+        require(tuple(pixels.shape)==(h,w,3) and torch.isfinite(pixels).all().item(),"Ideogram 解码失败")
+        Image.fromarray(pixels.mul(255).round().clamp(0,255).byte().numpy()).save(dest/"image.png")
+        return
     if stage=='relay':
         require(s['mode']=='viggle_2x','任务类型不符')
         return upscale(s,dest)

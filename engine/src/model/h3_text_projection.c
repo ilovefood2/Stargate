@@ -86,6 +86,9 @@ static float *read_values(const h3_st_header *header, const char *name,
 
 void h3_text_projection_free(h3_text_projection *projection) {
     if (!projection) return;
+    free(projection->vision_weight);
+    free(projection->vision_input);
+    free(projection->vision_output);
     free(projection->weight);
     free(projection->input_mean);
     free(projection->input_std);
@@ -304,6 +307,48 @@ int h3_text_projection_load(const char *path, h3_text_projection *projection,
              "mlp.2.weight and mlp.2.bias)");
         goto done;
     }
+    const char *version = h3_st_metadata(&header, "plato.format_version");
+    if (version && !strcmp(version,"1")) {
+        const h3_st_tensor *w = h3_st_find(&header,"weight");
+        const char *kind = h3_st_metadata(&header,"plato.method");
+        size_t in = w && w->ndim == 2 ? w->shape[1] : 0;
+        size_t out = H3_TEXT_HIDDEN_SIZE;
+        if (!kind || strcmp(kind,"ridge") || (in!=2048 && in!=2560 && in!=4096)) {
+            fail(error,error_size,"unsupported Plato key");
+            goto done;
+        }
+        projection->input_width=in;
+        projection->output_width=out;
+        projection->depth=projection->taps[0]=in==2048 ? 28 : 36;
+        projection->tap_count=1;
+        projection->tags=H3_TEXT_TAGS_QUOTES;
+        projection->transposed=1;
+        #define GETKEY(field,name,n,m) do { \
+            projection->field=read_values(&header,name,n,m,error,error_size); \
+            if (!projection->field) goto done; \
+        } while (0)
+        GETKEY(weight,"weight",out,in);
+        GETKEY(input_mean,"mu_x",in,0);
+        GETKEY(output_mean,"mu_y",out,0);
+        GETKEY(vision_weight,"weight_vision",out,in);
+        GETKEY(vision_input,"mu_x_vision",in,0);
+        GETKEY(vision_output,"mu_y_vision",out,0);
+        GETKEY(sink,"token0_sink",out,0);
+        #undef GETKEY
+        projection->input_std=malloc(in*sizeof(float));
+        projection->output_std=malloc(out*sizeof(float));
+        float *scale=read_values(&header,"scale",1,0,error,error_size);
+        if (!scale || !projection->input_std || !projection->output_std || !isfinite(*scale)) {
+            free(scale);
+            fail(error,error_size,"invalid Plato scale or allocation");
+            goto done;
+        }
+        for (size_t i=0;i<in;i++) projection->input_std[i]=1.f;
+        for (size_t i=0;i<out;i++) projection->output_std[i]=*scale;
+        free(scale);
+        ok=1;
+        goto done;
+    }
     if (h3_st_find(&header, "R")) {
         ok = load_platos_key(&header, projection, error, error_size);
         goto done;
@@ -496,10 +541,10 @@ int h3_text_projection_accumulate(const h3_text_projection *projection,
                 (bf16_value(hidden[token * input_width + column]) -
                  projection->input_mean[offset + column]) /
                 projection->input_std[offset + column];
-    cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)tokens,
-                (int)output_width, (int)input_width, 1.0f, standardized,
+    cblas_sgemm(CblasRowMajor, CblasNoTrans, projection->transposed ? CblasTrans : CblasNoTrans,
+                (int)tokens, (int)output_width, (int)input_width, 1.0f, standardized,
                 (int)input_width, projection->weight + offset * output_width,
-                (int)output_width, 1.0f, sum, (int)output_width);
+                (int)(projection->transposed ? input_width : output_width), 1.0f, sum, (int)output_width);
     if (projection->mlp_width) {
         /* mlp(z) = GELU(z @ A^T + a) @ B^T + b, the exact (erf) GELU. */
         size_t width = projection->mlp_width;

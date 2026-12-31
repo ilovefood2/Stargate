@@ -103,6 +103,20 @@ def safe_header(p):
     return rows, meta
 
 
+def fusion_base_matches(path, expected):
+    # The adapter was projected onto a specific 8-dimensional time table.
+    # A different Ref2VA checkpoint can have the same shape but a different basis.
+    rows,_=safe_header(path)
+    table=rows.get("adaln_t_table",{})
+    if table.get("dtype")!="F32" or table.get("shape")!=[1025,8]:return False
+    a,b=table["data_offsets"]
+    if b-a!=1025*8*4:return False
+    with path.open("rb") as f:
+        header_size=int.from_bytes(f.read(8),"little")
+        f.seek(8+header_size+a)
+        return hashlib.sha256(f.read(b-a)).hexdigest()==expected
+
+
 def _int8_encoder(rows):
     """Match the aliases and dimensions accepted by h3_text_encoder and h3_vision_encoder."""
     reason = "需要 H3 的 50 层 Qwen3-VL 32B INT8 编码器和完整视觉模块"
