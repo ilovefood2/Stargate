@@ -429,6 +429,7 @@ const stargateBoard = (() => {
   }
   function show(view) {
     cameraStop();
+    mediaViews.release(dialog);
     tab = view;
     dialog.innerHTML = '<header><h2 id="sbTitle">'+tr("分镜工作台","Storyboard studio")+'</h2><nav>'+
       Object.entries(views).map(([k,t])=>'<button data-tab="'+k+'" aria-pressed="'+(k===tab)+'">'+tr(...t)+'</button>').join("")+
@@ -444,13 +445,15 @@ const stargateBoard = (() => {
     if (!rows.length) rows.push(shot(currentPrompt()));
     show(view);
     if (!dialog.open) dialog.showModal();
+    if(view==="gallery")drawGallery();
     const [list,stats,groups] = await Promise.all([post({op:"list"}),post({op:"timings"}),post({op:"folders"})]);
     folders=groups.folders||{};
     timings=stats.timings || {};
     presets=list.presets; stars=new Set(list.stars);
+    if (!dialog.open)return;
     if (tab==="gallery") {
       await loadHistory();
-      if (tab==="gallery") {fillFolders();drawGallery();}
+      if (dialog.open && tab==="gallery") {fillFolders();drawGallery();}
     } else if (tab==="presets") drawPresets();
     else if (!batch) updateCount();
   }
@@ -600,27 +603,42 @@ const stargateBoard = (() => {
         if ($("sbTrash")) $("sbTrash").disabled=!!batch || !selected.length;
       }
     });
-    drawGallery();
+    if(dialog.open)drawGallery();
   }
   function drawGallery() {
+    if(!dialog.open||tab!=="gallery")return;
     const list=$("sbList"), history=state.history;
     selected=selected.filter(n=>history.some(r=>r.name===n));
     const names=history.filter(({name,settings:p})=>
       (!starred || stars.has(name)) && (!filter || p.mode===filter) && (!folder || folders[name]===folder) &&
       [name,folders[name],p.prompt,p.model,p.seed,p.lora_name,p.sampler_name].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
-    list.innerHTML=names.map(({name,settings:p},i)=>{
-      const selectedAt=selected.indexOf(name);
-      const canReuse=!p.finish_op && p.model && ["t2v","i2v","flf2v","ref2v","viggle"].includes(p.mode);
-      return '<article data-i="'+i+'"><button data-act="pick" aria-label="'+tr("选择","Select")+'" aria-pressed="'+(selectedAt!==-1)+'">'+
-        (selectedAt===-1?"+":selectedAt+1)+'</button><video muted playsinline controls preload="metadata" src="'+escapeHtml(API+"/api/output/"+encodeURIComponent(name))+'#t=0.1"></video>'+
-        '<section><b>'+escapeHtml([folders[name],name].filter(Boolean).join(" · "))+'</b><small>'+escapeHtml(itemName(p))+
-        (timings[name]?tr(" · 渲染 "," · Render ")+timings[name]+"s":"")+'</small><small>'+escapeHtml([p.model,p.lora_name,p.backend].filter(Boolean).join(" · "))+'</small>'+
-        '<p>'+escapeHtml(p.prompt || p.sources?.join(" · ") || "")+'</p></section><aside>'+
-        '<button data-act="star" aria-pressed="'+stars.has(name)+'">'+(stars.has(name)?"★ ":"☆ ")+tr("收藏","Favorite")+'</button>'+
-        '<button data-act="preview">'+tr("预览","View")+'</button>'+
-        (canReuse ? '<button data-act="reuse">'+tr("复用参数","Reuse")+'</button><button data-act="again">'+tr("换种子生成","New seed")+'</button>':"")+
-        '</aside></article>';
-    }).join("") || '<p>'+tr("没有匹配的作品","No matching videos")+'</p>';
+    const reuse=p=>!p.finish_op&&p.model&&["t2v","i2v","flf2v","ref2v","viggle"].includes(p.mode);
+    mediaViews.sync(list,names,row=>row.name+"@"+(row.cover_version||"")+"-"+!!reuse(row.settings),
+      ({name,settings:p,cover_version})=>{
+        const article=document.createElement("article");
+        article.dataset.coverUrl="/api/history/cover/"+encodeURIComponent(name);
+        article.dataset.version=cover_version||"";
+        article.innerHTML='<button data-act="pick" aria-label="'+tr("选择","Select")+'"></button>'+
+          '<button class="sbCover" data-act="play" aria-label="'+tr("播放","Play")+'"><span data-cover-target>▷</span></button>'+
+          '<section><b></b><small></small><small></small><p></p></section><aside>'+
+          '<button data-act="star"></button><button data-act="preview">'+tr("预览","View")+'</button>'+
+          (reuse(p)?'<button data-act="reuse">'+tr("复用参数","Reuse")+'</button><button data-act="again">'+tr("换种子生成","New seed")+'</button>':"")+
+          '</aside>';
+        return article;
+      },(article,{name,settings:p},i)=>{
+        article.dataset.i=i;
+        const selectedAt=selected.indexOf(name),pick=article.querySelector('[data-act="pick"]'),star=article.querySelector('[data-act="star"]');
+        pick.setAttribute("aria-pressed",String(selectedAt!==-1));
+        pick.textContent=selectedAt===-1?"+":selectedAt+1;
+        star.setAttribute("aria-pressed",String(stars.has(name)));
+        star.textContent=(stars.has(name)?"★ ":"☆ ")+tr("收藏","Favorite");
+        const fields=article.querySelector("section").children;
+        const values=[[folders[name],name].filter(Boolean).join(" · "),
+          itemName(p)+(timings[name]?tr(" · 渲染 "," · Render ")+timings[name]+"s":""),
+          [p.model,p.lora_name,p.backend].filter(Boolean).join(" · "),p.prompt||p.sources?.join(" · ")||""];
+        values.forEach((v,n)=>{if(fields[n].textContent!==v)fields[n].textContent=v});
+      });
+    if(!names.length)list.innerHTML='<p>'+tr("没有匹配的作品","No matching videos")+'</p>';
     function count() {
       $("sbTrash").disabled=working || !!batch || !selected.length;
       $("sbAssign").disabled=$("sbUnassign").disabled=!selected.length;
@@ -632,6 +650,20 @@ const stargateBoard = (() => {
     for (const b of list.querySelectorAll("[data-act]")) b.onclick=safe(async()=>{
       const {name,settings:p}=names[b.closest("article").dataset.i];
       switch (b.dataset.act) {
+        case "play": {
+          const previous=list.querySelector("video");
+          if(previous){
+            mediaViews.release(previous.parentElement);
+            previous.previousElementSibling.hidden=false;
+            previous.remove();
+          }
+          const player=document.createElement("video");
+          player.src=API+"/api/output/"+encodeURIComponent(name);
+          player.controls=player.muted=player.playsInline=true;
+          b.hidden=true;b.after(player);
+          player.play().catch(()=>{});
+          break;
+        }
         case "pick":
           if (selected.includes(name)) selected=selected.filter(v=>v!==name);
           else if (selected.length<128) selected.push(name);
@@ -668,7 +700,8 @@ const stargateBoard = (() => {
   }
   dialog.addEventListener("close",()=>{
     cameraStop();
-    dialog.querySelectorAll("video").forEach(v=>v.pause());
+    mediaViews.release(dialog);
+    if(tab==="gallery")$("sbList").replaceChildren();
   });
 
   function currentPrompt() {
@@ -908,17 +941,9 @@ const stargateBoard = (() => {
     startJobPolling(); syncGenerateButton();
     return response.job_id;
   }
-  async function completed(id, progress) {
-    for (;;) {
-      const poll=await api("/api/job/"+id);
-      if (poll.status==="done") {
-        if (state.activeJobs.includes(id)) {forgetVideoJob(id);syncGenerateButton();}
-        return id+".mp4";
-      }
-      if (!["running","queued"].includes(poll.status)) throw Error(poll.error || poll.status);
-      progress(poll.status==="queued"?tr("排队中","Queued"):(poll.note || "")+" "+(poll.progress||0)+"%");
-      await new Promise(resolve=>setTimeout(resolve,2000));
-    }
+  function completed(id, progress) {
+    return waitForVideoJob(id,poll=>progress(poll.status==="queued"?tr("排队中","Queued"):
+      (poll.note||"")+" "+(poll.progress||0)+"%"));
   }
   async function prepare(plan, previous) {
     const {model,params:p,source,range}=plan;

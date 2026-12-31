@@ -130,6 +130,7 @@ window.magiStudio=(()=>{
       refs:media(),video_audio:val("Mode")==="ref2v"&&el("Audio").checked});
     busy=true;refresh();
     try{
+      window.requireMediaReady?.();
       const result=await window.stargateCompute.submit({model:refine?"minimax_h3_fl2va_pruned_int8_convrot.safetensors":"magi2_qtip_2bit",params});
       if(!result.job_id)throw Error(result.error||"未返回任务编号");
       state.currentJob=result.job_id;state.activeJobs.push(result.job_id);

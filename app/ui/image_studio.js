@@ -205,6 +205,7 @@ imageStudio.innerHTML = `
     <div id="imCanvas"><div id="imEmpty"><svg viewBox="0 0 32 32" width="48" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="26" height="26" rx="5"/><circle cx="11" cy="11" r="3"/><path d="m4 25 8-8 4 4 6-8 7 10"/></svg>
       <strong>图片预览</strong><p>输入提示词生成图片，也可以添加参考图进行编辑。</p></div><img alt="生成的图片" id="imOutput" hidden></div>
     <div class="im-row" id="imActions" hidden><span id="imMeta"></span><button id="imReuse">复用参数</button><button id="imReveal">在访达显示</button><button id="imSend">用作首帧</button><button id="imToRef">用于参考生成</button><button id="imToSwap">用于人物替换</button></div>
+    <div class="jobReceipts" id="imReceipts" role="status"></div>
     <div class="im-library"><strong id="imCount">图片库</strong><div id="imStrip"></div></div>
   </div>
   </div>`;
@@ -287,6 +288,7 @@ function imControls() {
   $("imRun").disabled = imState.loading || !imState.ready || (sheet && (remote || count>limit));
   $("imRun").textContent = sheet ? "生成设定图" : !count ? "生成图片" : edit ? "按指令编辑" : "根据底图生成";
   $("imStop").hidden = !busy;
+  if(!busy)$("imStop").disabled=false;
   if (!busy) $("imProgress").hidden = $("imTiming").hidden = true;
   $("imageStudioButton").classList.toggle("running", busy);
   $("imCommand").textContent = remote?(videoCloud.provider()==="deepinfra"?"Qwen Image 3.0 Pro":h3?"MiniMax H3 Image · CUDA":"Qwen Image 2.1 · CUDA"):h3 ? "MiniMax H3 Image · Metal" : "mflux-generate-qwen-2.1" + (edit ? "-edit" : "");
@@ -522,7 +524,7 @@ function selectPicture(pic) {
   $("imEmpty").hidden = !!pic;
   $("imOutput").hidden = $("imActions").hidden = !pic;
   if (pic) {
-    $("imOutput").src = imageUrl(pic.name);
+    if(imageStudio.open && $("imOutput").src!==imageUrl(pic.name))$("imOutput").src=imageUrl(pic.name);
     const steps=pic.image_engine==="h3" && pic.image_strength!=null?"最多 6 步":pic.steps+" 步";
     $("imMeta").textContent = (pic.character_sheet ? (document.documentElement.lang==="en"?"Character sheet":"人物设定图")+" · " : "") + pic.width + " × " + pic.height + " · " + steps + " · " + pic.seed;
     $("imMeta").title = pic.image_engine === "ideogram" ? "Ideogram 4.6 dev · MPS" : pic.image_engine === "h3" ? "MiniMax H3 Image · Metal" : [pic.image_label, pic.image_engine === "generate" ? "标准生成" : "指令编辑",
@@ -535,12 +537,12 @@ function imCard(pic) {
   const card = document.createElement("div");
   card.dataset.name = pic.name;
   const view = document.createElement("button"),
-    img = document.createElement("img"),
     trash = document.createElement("button");
-  img.loading = "lazy";
-  img.src = imageUrl(pic.name);
-  img.alt = pic.name;
-  view.appendChild(img);
+  card.dataset.coverUrl="/api/still-cover/"+encodeURIComponent(pic.name);
+  card.dataset.version=String(pic.cover_version||"");
+  view.dataset.coverTarget="";
+  view.setAttribute("aria-label",pic.name);
+  view.textContent="▧";
   view.translate = false;
   view.title = (pic.prompt || "").slice(0, 150);
   view.onclick = () => {
@@ -575,8 +577,11 @@ function imCard(pic) {
   card.append(view, trash);
   return card;
 }
+let imageRevision=0;
 async function refreshImages(prefer = null) {
+  const revision=++imageRevision;
   const data = await api("/api/images");
+  if(revision!==imageRevision)return;
   const m = data.model;
   if (imState.model?.bits && !m.bits) $("imQuantize").value = "4";
   imState.ideogram=data.ideogram;
@@ -587,7 +592,7 @@ async function refreshImages(prefer = null) {
   $("imPath").textContent = m.path;
   $("imPath").title = m.path;
   $("imCount").textContent = "图片库 · " + data.items.length;
-  $("imStrip").replaceChildren(...data.items.map(imCard));
+  if(imageStudio.open)mediaViews.sync($("imStrip"),data.items,p=>p.name+"@"+(p.cover_version||""),imCard);
   selectPicture(
     data.items.find((x) => x.name === (prefer || imState.selected?.name)) || data.items[0] || null,
   );
@@ -613,6 +618,7 @@ async function pollImage() {
     const job = await api("/api/job/" + id);
     if (id !== imState.job) return;
     if (["done", "error", "cancelled"].includes(job.status)) {
+      reportCleanup(id,job);
       imState.lastJob = id;
       imState.job = null;
       if (imState.batch) {
@@ -629,7 +635,10 @@ async function pollImage() {
       if (!imageStudio.open) toast(message, done ? "success" : "error");
       return;
     }
-    imProgress(job);
+    if(job.status==="cancelling"){
+      $("imStop").disabled=true;
+      imNote("正在停止，等待清理确认…");
+    }else imProgress(job);
   } catch (e) {
     if (imState.job && id !== imState.job) return;
     $("imProgress").hidden = $("imTiming").hidden = true;
@@ -676,6 +685,11 @@ $("imBackend").onchange = () => {
   imControls();
 };
 $("imClose").onclick = () => imageStudio.close();
+imageStudio.addEventListener("close",()=>{
+  if(imageStudio.open)return;
+  $("imStrip").replaceChildren();
+  $("imOutput").removeAttribute("src");
+});
 $("imSettings").onclick = () => window.showModelPaths("image");
 $("imChoose").onclick = () => $("imFile").click();
 $("imClear").onclick = () => imReferences([]);
@@ -790,6 +804,7 @@ $("imRun").onclick = async () => {
       params.mask_invert=$("imMaskInvert").checked;
       params.mask_feather=$("imMaskFeather").valueAsNumber;
     }
+    ++imageRevision;
     const batch=imState.batch={params,seeds,ids:[],saved:0,stopped:false};
     imBatchStatus(batch);
     imState.loading = true;
@@ -865,14 +880,14 @@ for(const [id,target] of [["imToRef","ref"],["imToSwap","swap"]]){
 $("imSend").onclick = async () => {
   try {
     if (uploaded.first && !studioLocale.confirm("将当前视频首帧换成这张图片？")) return;
-    const picture=imState.selected, data=await imShare(picture);
-    imageStudio.close();
-    document.querySelector('#modeGroup [data-mode="i2v"]').click();
-    uploaded.first = data.path;
-    const img = document.createElement("img");
-    img.src = imageUrl(picture.name);
-    img.alt = "首帧";
-    $("thumbFirst").replaceChildren(img);
+    const picture=imState.selected,ticket=beginMediaImport("first");
+    try{
+      const data=await imShare(picture);
+      if(!ticket.current()||!imageStudio.open||picture!==imState.selected)return;
+      imageStudio.close();
+      document.querySelector('#modeGroup [data-mode="i2v"]').click();
+      setFrame("first",data.path);
+    }finally{ticket.end()}
     toast("已设为视频首帧", "success");
   } catch (e) {
     imNote(e.message, true);

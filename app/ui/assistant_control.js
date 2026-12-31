@@ -62,12 +62,14 @@
         copy[index-1]={path:id,url,preview:url,vurl:url,file:{name:id}};
       }
       if(imageStudio.open)imReferences(copy);
-      else if(isFrame){uploaded[slot]=null;$(slot==="first"?"thumbFirst":"thumbLast").textContent="+"}
+      else if(isFrame)setFrame(slot,null);
       else if(isSwap){
+        entries.filter(x=>!copy.includes(x)).forEach(releaseRef);
+        invalidateMediaImport(slot);
         if(slot==="source")v.source=null;
         else v.refs=copy.concat(Array(9-copy.length).fill(null));
         renderViggleRefs();
-      }else{state.refAssets[slot]=copy;renderRefs()}
+      }else{entries.filter(x=>!copy.includes(x)).forEach(releaseRef);state.refAssets[slot]=copy;renderRefs()}
     }
     return form();
   }

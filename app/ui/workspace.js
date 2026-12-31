@@ -155,7 +155,7 @@ const workspaceTools=(()=>{
   };
   $("woLastOnly").onclick=()=>{
     if (!uploaded.last)return toast(tr("请先选择尾帧","Choose a last frame first"),"error");
-    uploaded.first=null;$("thumbFirst").textContent="+";
+    setFrame("first",null);
   };
   const refHelp=document.createElement("p");
   refHelp.id="woRefHelp";refHelp.className="sgMuted";

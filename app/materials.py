@@ -52,17 +52,32 @@ def video_cover(path):
         return _video_cover(str(path), cover_version(path))
 
 
-@lru_cache(maxsize=96)
-def _video_cover(path, version):
-    _, seconds, _ = probe(path)
+def image_cover(path):
+    with _cover_slots:
+        return _video_cover(str(path), cover_version(path), image=True)
+
+
+def asset_cover(path):
+    kind = content_type(Path(path).name).split("/")[0]
+    require(kind in ("image","video"), "不支持该封面类型")
+    if kind=="image":return image_cover(path)
+    with _cover_slots:
+        return _video_cover(str(path), cover_version(path), fit=True)
+
+
+@lru_cache(maxsize=192)
+def _video_cover(path, version, image=False, fit=False):
+    seconds = 0 if image else probe(path)[1]
+    scale = ("scale=360:288:force_original_aspect_ratio=decrease" if image or fit else
+             "scale=300:168:force_original_aspect_ratio=increase,crop=300:168")
     if not math.isfinite(seconds) or seconds < 0:
         seconds = 0
     # Match the old 0.1 s still, including clips too short for that offset.
     for offset in (["0.1", "0"] if seconds > 0.1 else ["0"]):
         result = subprocess.run([
-            "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-ss", offset,
+            "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", *([] if image else ["-ss", offset]),
             "-i", path, "-map", "0:v:0", "-frames:v", "1", "-an", "-sn",
-            "-vf", "scale=300:168:force_original_aspect_ratio=increase,crop=300:168",
+            "-map_metadata", "-1", "-vf", scale,
             "-threads", "1", "-q:v", "3", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1",
         ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=CLEAN, timeout=10)
         if result.returncode == 0 and result.stdout.startswith(b"\xff\xd8"):
@@ -75,6 +90,7 @@ class Library:
         self.folder = Path(uploads)
         self.db = self.folder.parent / "materials.sqlite3"
         self.lock = threading.RLock()
+        self.indexed = False
 
     @contextmanager
     def connect(self):
@@ -118,6 +134,7 @@ class Library:
     def list(self):
         with self.connect() as db:
             self.sync(db)
+            self.indexed = True
             groups = [dict(id=i, category=c, name=n)
                       for i, c, n in db.execute("SELECT * FROM groups_ ORDER BY id")]
             memberships = {}
@@ -132,7 +149,7 @@ class Library:
                 kind = content_type(name).split("/")[0]
                 prefix = dict(image="图片", video="视频", audio="音频")[kind]
                 fallback = prefix + " " + time.strftime("%m-%d %H.%M", time.localtime(added/1e9))
-                items.append(dict(path=name, size=size, kind=kind, name=title or fallback+" · "+name[:5],
+                items.append(dict(path=name, size=size, kind=kind, cover_version=d, name=title or fallback+" · "+name[:5],
                                   added=added//1000000, groups=memberships.get(d, []),
                                   hidden=bool(hidden), copies=copies))
             return dict(items=items, groups=groups)
@@ -201,15 +218,28 @@ class Library:
             f.flush()
             digest = h.hexdigest()
             with self.connect() as db:
-                self.sync(db)
+                # Serialize lookup and insert across instances. A refresh reconciles
+                # files added externally; a batch doesn't rescan for every upload.
+                db.execute("BEGIN IMMEDIATE")
+                if not self.indexed:
+                    self.sync(db)
                 if group is not None:
                     require(type(group) is int and db.execute("SELECT 1 FROM groups_ WHERE id=?", (group,)).fetchone(),
                             "所选分组不存在")
                 db.execute("INSERT OR IGNORE INTO items(digest,added) VALUES(?,?)", (digest, time.time_ns()))
-                row = db.execute("SELECT path FROM files WHERE digest=? ORDER BY path LIMIT 1", (digest,)).fetchone()
-                if row:
-                    path = row[0]
-                else:
+                duplicate=False
+                for path,stored,stamp in db.execute("SELECT path,bytes,stamp FROM files WHERE digest=? ORDER BY path",(digest,)).fetchall():
+                    candidate=self.folder/path
+                    try:
+                        st=candidate.lstat()
+                        if (MEDIA_ID.fullmatch(path) and not candidate.is_symlink() and candidate.is_file()
+                                and (stored,stamp)==(st.st_size,st.st_mtime_ns)):
+                            duplicate=True
+                            break
+                    except OSError:
+                        pass
+                    db.execute("DELETE FROM files WHERE path=?",(path,))
+                if not duplicate:
                     path = uuid.uuid4().hex+"."+ext
                     os.link(f.name, self.folder/path)
                     db.execute("INSERT INTO files VALUES(?,?,?,?)",
@@ -217,7 +247,8 @@ class Library:
                 db.execute("UPDATE items SET hidden=0,title=coalesce(title,?) WHERE digest=?", (name or None,digest))
                 if group is not None:
                     db.execute("INSERT OR IGNORE INTO members VALUES(?,?)", (digest,group))
-                return dict(path=path, duplicate=bool(row))
+            self.indexed=True
+            return dict(path=path, duplicate=duplicate)
 
     def last_frame(self, video, title):
         # Keep only the last decoded frame. Seeking by rounded duration can

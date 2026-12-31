@@ -288,6 +288,15 @@ def send_result(work):
 
 
 def serve():
+    try:_serve()
+    except Stop as exc:
+        # The process group and temporary directories have unwound. Keep the
+        # acknowledgement distinct from both errors and a successful download.
+        if str(exc)=="disconnect":send("SG_CLEANED")
+        raise
+
+
+def _serve():
     os.umask(0o077)
     req=read_request()
     def stop(*_):raise Stop("timeout")

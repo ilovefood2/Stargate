@@ -67,8 +67,8 @@ function fmtGB(e) {
 function syncGenerateButton() {
   const e = $("btnGenerate"),
     t = state.activeJobs.length;
-  ((e.disabled = !state.serviceReady || t >= 8 || !!state.catalogLoading || !!state.submitting),
-    ($("genLabel").textContent = t ? "加入队列 · " + t : "生成视频"),
+  ((e.disabled = !state.serviceReady || t >= 8 || !!state.catalogLoading || !!state.submitting || mediaImports.size>0),
+    ($("genLabel").textContent = mediaImports.size ? "正在导入素材…" : t ? "加入队列 · " + t : "生成视频"),
     (e.title = state.serviceReady
       ? t
         ? "依次执行，避免占满内存"
@@ -78,10 +78,16 @@ function syncGenerateButton() {
     ($("btnStop").style.display = t ? "block" : "none"));
 }
 async function checkService() {
+  if(state.checkingService)return state.checkingService;
+  const check=readService();
+  state.checkingService=check;
+  try{return await check}finally{state.checkingService=null}
+}
+async function readService() {
   let e = !1,
     t = !1;
   try {
-    const health = await api("/api/health");
+    const health = await api("/api/health",{signal:globalThis.AbortSignal?.timeout?.(10000)});
     e = !!health.comfy_connected;
     t = true;
     window.stargateCompute?.syncRuntime?.(health);
@@ -96,7 +102,7 @@ async function checkService() {
           : "本地服务未就绪 · 若长时间无反应请查看 任务日志")),
     syncGenerateButton());
   try {
-    const e = await api("/api/system");
+    const e = await api("/api/system",{signal:globalThis.AbortSignal?.timeout?.(10000)});
     if (e.ok) {
       e.gpu && ($("gpuChip").textContent = "GPU " + e.gpu);
       const t = (e, t) => {
@@ -517,26 +523,58 @@ function updateModeUI() {
     t && renderViggleRefs());
 }
 let uploaded = { first: null, last: null };
-async function uploadImageFile(e, t) {
-  if (!e) return;
-  if (!e.type || !e.type.startsWith("image/"))
-    return void toast("请拖入图片文件（png / jpg / webp）", "error");
-  const a = new FileReader();
-  ((a.onload = async (a) => {
-    $(t).innerHTML = `<img src="${a.target.result}">`;
-    const s = new FormData();
-    s.append("file", e);
-    try {
-      const e = await api("/api/upload", { method: "POST", body: s });
-      ((uploaded["thumbFirst" === t ? "first" : "last"] = e.path), toast("图片已上传", "success"));
-    } catch (e) {
-      toast("上传失败: " + e.message, "error");
-    }
-  }),
-    a.readAsDataURL(e));
+// A slot has exactly one current import. Commit its preview and opaque asset
+// ID together, and keep the last valid pair on failure.
+const mediaImports=new Map();
+function beginMediaImport(slot){
+  const ticket=Symbol();
+  mediaImports.set(slot,ticket);
+  syncGenerateButton();
+  return {
+    current:()=>mediaImports.get(slot)===ticket,
+    end(){if(this.current())invalidateMediaImport(slot)}
+  };
+}
+function invalidateMediaImport(slot){
+  if(mediaImports.delete(slot))syncGenerateButton();
+}
+function requireMediaReady(){
+  if(mediaImports.size)throw Error("请等待素材导入完成");
+}
+window.requireMediaReady=requireMediaReady;
+function releaseRef(item){
+  for(const url of new Set([item?.preview,item?.vurl,item?.url]))
+    if(url?.startsWith("blob:"))URL.revokeObjectURL(url);
+}
+const localMediaURL=id=>API+"/api/asset/"+encodeURIComponent(id);
+function setFrame(slot,id){
+  invalidateMediaImport(slot);
+  uploaded[slot]=id;
+  const target=$(slot==="first"?"thumbFirst":"thumbLast");
+  if(!id){target.textContent="+";return}
+  const img=new Image();
+  img.src=localMediaURL(id);
+  target.replaceChildren(img);
+}
+async function uploadImageFile(file,target) {
+  if(!file)return;
+  if(!isKindFile(file,"images"))return toast("请拖入图片文件（png / jpg / webp）","error");
+  const slot=target==="thumbFirst"?"first":"last", ticket=beginMediaImport(slot);
+  try{
+    const id=await uploadRefFile(file);
+    if(!ticket.current())return;
+    const img=new Image();
+    img.src=localMediaURL(id);
+    await img.decode();
+    if(!ticket.current())return;
+    setFrame(slot,id);
+    toast("图片已上传","success");
+  }catch(error){if(ticket.current())toast("上传失败: "+error.message,"error")}
+  finally{ticket.end()}
 }
 function handleFile(e, t) {
   uploadImageFile(e.target.files[0], t);
+  e.target.value="";
 }
 function bindDrop(e, t) {
   const a = $(e),
@@ -604,54 +642,53 @@ async function uploadViggleRefs(input, slot=-1) {
   if (before.filter(Boolean).length+files.length-(replace?1:0)>limit)
     return toast("角色替换支持 1 条源视频，Metal 最多 9 张图片，Viggle 最多 4 张","error");
   fillingViggle=true;
+  const pending=beginMediaImport("portraits");
   try {
     const paths=[];
     for(const file of files)paths.push(await uploadRefFile(file));
-    if(state.viggle.refs!==refs || before.some((item,i)=>refs[i]!==item))
+    if(!pending.current()||state.viggle.refs!==refs || before.some((item,i)=>refs[i]!==item))
       return toast("参考图已变动，请重新添加","error");
-    if(replace?.url?.startsWith("blob:"))URL.revokeObjectURL(replace.url);
+    releaseRef(replace);
     paths.forEach((path,i)=>{
       const index=replace?slot:refs.findIndex(x=>!x);
-      refs[index]={path,url:URL.createObjectURL(files[i]),promptOnly:!!replace?.promptOnly};
+      refs[index]={path,url:localMediaURL(path),promptOnly:!!replace?.promptOnly};
     });
     renderViggleRefs();
     toast("参考图已上传","success");
   }catch(e){toast(e.message,"error")}
-  finally{fillingViggle=false}
+  finally{fillingViggle=false;pending.end()}
 }
-function uploadViggleSource(e) {
-  if (!e) return;
-  if (!e.type || !e.type.startsWith("video/"))
-    return void toast("请选择视频文件（mp4 / webm / mov）", "error");
-  const t = URL.createObjectURL(e),
-    a = document.createElement("video");
-  ((a.preload = "metadata"),
-    (a.onloadedmetadata = async () => {
-      const s = a.duration;
-      if ((URL.revokeObjectURL(t), !Number.isFinite(s) || s < 0.208))
-        return void toast("视频过短（至少 0.21 秒）", "error");
-      const n = new FormData();
-      n.append("file", e);
-      try {
-        const t = await api("/api/upload", { method: "POST", body: n });
-        (state.viggle.source && state.viggle.source.url && URL.revokeObjectURL(state.viggle.source.url),
-          (state.viggle.source = { path: t.path, url: URL.createObjectURL(e), dur: s }));
-        const a = $("vgSource");
-        (a.classList.add("has"),
-          (a.querySelector(".vg-src-icon").textContent = "✅"),
-          (a.querySelector(".vg-src-text").textContent = `${e.name} · ${s.toFixed(1)} 秒（点击可更换）`),
-          ($("vgSrcInfo").textContent = `${s.toFixed(1)} 秒`),
-          ($("vgSrcTag").style.display = ""),
-          swapStudio.refresh(),
-          toast("源视频已上传", "success"));
-      } catch (e) {
-        toast("上传失败: " + e.message, "error");
-      }
-    }),
-    (a.src = t));
+async function uploadViggleSource(file) {
+  if(!file)return;
+  if(!isKindFile(file,"videos"))return toast("请选择视频文件（mp4 / webm / mov）","error");
+  const ticket=beginMediaImport("source");
+  try{
+    const temp=URL.createObjectURL(file);
+    let dur;
+    try{dur=await mediaViews.duration(temp)}finally{URL.revokeObjectURL(temp)}
+    if(!ticket.current())return;
+    if(dur<0.208)throw Error("视频过短（至少 0.21 秒）");
+    const path=await uploadRefFile(file);
+    if(!ticket.current())return;
+    setSwapSource(path,dur,file.name);
+    swapStudio.refresh();
+    toast("源视频已上传","success");
+  }catch(error){if(ticket.current())toast("上传失败: "+error.message,"error")}
+  finally{ticket.end()}
+}
+function setSwapSource(path,dur,name){
+  invalidateMediaImport("source");
+  releaseRef(state.viggle.source);
+  state.viggle.source={path,url:localMediaURL(path),dur};
+  const el=$("vgSource");
+  el.classList.add("has");
+  el.querySelector(".vg-src-icon").textContent="✓";
+  el.querySelector(".vg-src-text").textContent=name+" · "+dur.toFixed(1)+" 秒";
+  $("vgSrcInfo").textContent=dur.toFixed(1)+" 秒";
+  $("vgSrcTag").style.display="";
 }
 function bindVigglePanel() {
-  ($("vgFileSource").addEventListener("change", (e) => uploadViggleSource(e.target.files[0])),
+  ($("vgFileSource").addEventListener("change", (e) => {uploadViggleSource(e.target.files[0]);e.target.value=""}),
     $("vgSource").addEventListener("click", (e) => {
       const t = e.target.closest("[data-vg-tag]");
       if (t) return (e.preventDefault(), e.stopPropagation(), void insertPrompt(t.dataset.vgTag));
@@ -689,7 +726,7 @@ function bindVigglePanel() {
         const e = parseInt(a.dataset.vgDel),
           t = state.viggle.refs[e];
         return (
-          t && t.url && URL.revokeObjectURL(t.url),
+          releaseRef(t),
           (state.viggle.refs.splice(e,1),state.viggle.refs.push(null)),
           void renderViggleRefs()
         );
@@ -759,11 +796,7 @@ function bindRefPanel() {
         "video-audio" === t
           ? ((state.refAssets.videos[s].audioFile = null), (state.refAssets.videos[s].audioPath = null))
           : (function () {
-              const n = state.refAssets[t].splice(parseInt(s), 1);
-              if (n && n[0] && n[0].vurl)
-                try {
-                  URL.revokeObjectURL(n[0].vurl);
-                } catch (e) {}
+              releaseRef(state.refAssets[t].splice(parseInt(s),1)[0]);
             })(),
         void renderRefs()
       );
@@ -816,66 +849,49 @@ function bindRefPanel() {
 function isFileDrag(e) {
   return e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
 }
-async function handleRefFiles(e, t, slot=-1) {
-  const current=state.refAssets[e][slot];
-  if(current && t.length===1 && isKindFile(t[0],e)){
-    try{
-      const file=t[0],path=await uploadRefFile(file);
-      if(state.refAssets[e][slot]!==current)return;
-      const key=e==="videos"?"vurl":e==="images"?"preview":null;
-      if(key && current[key]?.startsWith("blob:"))URL.revokeObjectURL(current[key]);
-      state.refAssets[e][slot]={...current,path,file,...(key?{[key]:URL.createObjectURL(file)}:{})};
-      renderRefs();
-    }catch(err){toast(err.message,"error")}
-    return;
-  }
-  const a = state.refAssets[e],
-    s = REF_LIMITS[e] - a.length;
-  if (s <= 0)
-    return void toast(
-      ("images" === e ? "参考图片" : "videos" === e ? "参考视频" : "独立音频") + "已达上限",
-      "error",
-    );
-  const n = t.filter((t) => isKindFile(t, e)).slice(0, s);
-  if (n.length) {
-    for (const t of n)
-      try {
-        const s = await uploadRefFile(t);
-        if ("videos" === e) {
-          const n = { file: t, path: s, audioFile: null, audioPath: null };
-          try {
-            n.vurl = URL.createObjectURL(t);
-          } catch (e) {}
-          a.push(n);
-        } else {
-          const n = { file: t, path: s };
-          ("images" === e &&
-            (n.preview = await new Promise((e) => {
-              const a = new FileReader();
-              ((a.onload = (t) => e(t.target.result)), a.readAsDataURL(t));
-            })),
-            a.push(n));
-        }
-      } catch (e) {
-        toast("上传失败: " + e.message, "error");
-      }
-    (renderRefs(), toast("已添加 " + n.length + " 个参考素材", "success"));
-  } else toast(`请拖入${"images" === e ? "图片" : "videos" === e ? "视频" : "音频"}文件`, "error");
-}
-async function handleBoundAudio(e, t) {
-  if (isKindFile(e, "audios"))
-    try {
-      const a = await uploadRefFile(e);
-      ((state.refAssets.videos[t].audioFile = e),
-        (state.refAssets.videos[t].audioPath = a),
-        renderRefs(),
-        toast(`已为 Video ${t + 1} 绑定音轨`, "success"));
-    } catch (e) {
-      toast("上传失败: " + e.message, "error");
+async function handleRefFiles(kind, input, slot=-1) {
+  const list=state.refAssets[kind],old=list[slot];
+  const replace=old && input.length===1;
+  const files=Array.from(input).filter(f=>isKindFile(f,kind)).slice(0,replace?1:REF_LIMITS[kind]-list.length);
+  if(!files.length)return toast(list.length>=REF_LIMITS[kind]?"素材数量已达上限":"请检查素材类型","error");
+  const ticket=beginMediaImport("refs-"+kind+"-"+slot);
+  try{
+    const entries=[];
+    for(const file of files){
+      const path=await uploadRefFile(file);
+      if(!ticket.current()||list!==state.refAssets[kind])return;
+      const item={file:{name:file.name,type:file.type},path};
+      if(kind==="videos")item.vurl=localMediaURL(path);
+      if(kind==="images")item.preview=localMediaURL(path);
+      entries.push(item);
     }
-  else toast("请上传音频文件（wav / mp3 / m4a）", "error");
+    if(replace){
+      if(list[slot]!==old)return;
+      releaseRef(old);
+      list[slot]={...old,...entries[0]};
+    }else{
+      if(list.length+entries.length>REF_LIMITS[kind])throw Error("素材数量已达上限");
+      list.push(...entries);
+    }
+    renderRefs();
+    toast("已添加 "+entries.length+" 个参考素材","success");
+  }catch(err){if(ticket.current())toast("上传失败: "+err.message,"error")}
+  finally{ticket.end()}
+}
+async function handleBoundAudio(file,index) {
+  if(!isKindFile(file,"audios"))return toast("请上传音频文件（wav / mp3 / m4a）","error");
+  const item=state.refAssets.videos[index], ticket=beginMediaImport("audio-"+index);
+  try{
+    const path=await uploadRefFile(file);
+    if(!ticket.current()||!item||item!==state.refAssets.videos[index])return;
+    item.audioFile={name:file.name};item.audioPath=path;
+    renderRefs();
+    toast("已为 Video "+(index+1)+" 绑定音轨","success");
+  }catch(err){if(ticket.current())toast("上传失败: "+err.message,"error")}
+  finally{ticket.end()}
 }
 function renderRefs() {
+  mediaViews.release($("refVideos"));
   scheduleTiming();
   const e = state.refAssets;
   (($("refImgCount").textContent = `${e.images.length} / 9`),
@@ -891,9 +907,10 @@ function renderRefs() {
           n = e.audioPath
             ? `<div class="ref-audio-slot has-audio" data-audio-slot="${t}" title="点击更换音轨"><span class="slot-tag">${escapeHtml(s)}</span> ${escapeHtml(e.audioFile.name)}<button class="ref-del" data-ref-del="video-audio" data-ref-idx="${t}" title="移除音轨">×</button></div>`
             : `<div class="ref-audio-slot" data-audio-slot="${t}" title="点击上传绑定音轨"><span class="slot-tag">${escapeHtml(s)}</span> + 绑定音轨</div>`;
-        return `<div class="ref-card filled" draggable="true" tabindex="0" data-ref-drop="videos" data-idx="${t}">\n      <button class="ref-del" data-ref-del="videos" data-ref-idx="${t}" title="移除">×</button>\n      ${e.vurl ? `<video class="ref-preview video" src="${e.vurl}" muted preload="metadata"></video>` : `<div class="ref-media">${escapeHtml(e.file.name)}</div>`}\n      <div class="ref-foot"><span class="ref-tag" data-ref-copy="${a}" title="点击插入提示词">${escapeHtml(a)}</span><span class="ref-name">${escapeHtml(e.file.name)}</span></div>\n      ${n}\n      <input type="file" id="refAudioFile-${t}" accept="audio/*" hidden />\n    </div>`;
+        return `<div class="ref-card filled" draggable="true" tabindex="0" data-ref-drop="videos" data-idx="${t}">\n      <button class="ref-del" data-ref-del="videos" data-ref-idx="${t}" title="移除">×</button>\n      ${e.vurl ? `<span class="ref-preview video" data-cover-url="/api/asset-cover/${encodeURIComponent(e.path)}"><span data-cover-target>▷</span></span>` : `<div class="ref-media">${escapeHtml(e.file.name)}</div>`}\n      <div class="ref-foot"><span class="ref-tag" data-ref-copy="${a}" title="点击插入提示词">${escapeHtml(a)}</span><span class="ref-name">${escapeHtml(e.file.name)}</span></div>\n      ${n}\n      <input type="file" id="refAudioFile-${t}" accept="audio/*" hidden />\n    </div>`;
       })
       .join("") + addCardHTML("videos");
+  mediaViews.watch($("refVideos"));
   $("refAudios").innerHTML =
     e.audios
       .map((e, t) => {
@@ -931,6 +948,7 @@ async function clearVram() {
   }
 }
 function videoDraft(forBoard=false) {
+  requireMediaReady();
   if(state.catalogLoading)throw Error("正在同步模型，请稍候");
   currentModeModel();
   const a = 32 * Math.round((parseInt($("width").value) || 1344) / 32),
@@ -1003,16 +1021,13 @@ async function generate() {
   (($("btnGenerate").disabled = !0),
     ($("genLabel").textContent = "提交中…"),
     ($("emptyState").style.display = "none"),
-    ($("resultVideo").style.display = "none"),
     ($("progressOverlay").style.display = "flex"),
     ($("progressFill").style.width = "5%"),
     ($("progressText").textContent = "正在提交任务…"));
   try {
     const body={model:state.currentModel?.name || "",params:r,...(correctFace?{auto_face:true}:{}),auto_relay:extraVideo.requestRelay(r)};
     if (!videoCloud.active() && window.reviewLocalVideo && !(await window.reviewLocalVideo(body))) {
-      $("progressOverlay").style.display="none";
-      if ($("resultVideo").getAttribute("src")) $("resultVideo").style.display="";
-      else $("emptyState").style.display="";
+      restorePreview();
       return;
     }
     const t = await videoCloud.submit(body);
@@ -1022,7 +1037,7 @@ async function generate() {
       (state.currentJob = t.job_id),
       state.activeJobs.push(t.job_id),
       addGenPlaceholder(t.job_id, r.prompt),
-      ($("progressOverlay").style.display = "none"),
+      restorePreview(),
       syncGenerateButton(),
       toast(
         t.duration_plan ? "已加入队列 · 自动 " + t.duration_plan.seconds + " 秒" : "已加入生成队列",
@@ -1031,11 +1046,15 @@ async function generate() {
       startJobPolling());
     return t.job_id;
   } catch (e) {
-    $("progressOverlay").style.display="none";
-    if ($("resultVideo").getAttribute("src")) $("resultVideo").style.display="";
-    else $("emptyState").style.display="";
+    restorePreview();
     (syncGenerateButton(), toast(e.message, "error"));
   } finally {state.submitting=false;syncGenerateButton()}
+}
+function restorePreview(){
+  $("progressOverlay").style.display="none";
+  const player=$("resultVideo"), hasVideo=!!player.getAttribute("src");
+  player.style.display=hasVideo?"block":"none";
+  $("emptyState").style.display=hasVideo?"none":"flex";
 }
 function addGenPlaceholder(e, prompt = "视频任务") {
   try {
@@ -1062,24 +1081,44 @@ function addGenPlaceholder(e, prompt = "视频任务") {
     t.prepend(s);
   } catch (e) {}
 }
+// Standalone and storyboard jobs share the same poller and terminal events.
+const jobObservers=new Map();
+function waitForVideoJob(id,progress){
+  return new Promise((resolve,reject)=>{
+    jobObservers.set(id,{progress,resolve,reject});
+    pollActiveJobs();
+  });
+}
 function startJobPolling() {
   state.pollTimer || (state.pollTimer = setInterval(pollActiveJobs, 2e3));
 }
 async function pollActiveJobs() {
+  if(state.polling)return state.polling;
+  const round=pollVideoRound();
+  state.polling=round;
+  try{return await round}finally{state.polling=null}
+}
+async function pollVideoRound(){
   if (!state.activeJobs.length) return (clearInterval(state.pollTimer), void (state.pollTimer = null));
   for (const e of [...state.activeJobs]) {
     let t = null;
     try {
-      t = await api("/api/job/" + e);
+      t = await api("/api/job/" + e,{signal:globalThis.AbortSignal?.timeout?.(10000)});
     } catch (e) {
       continue;
     }
     if (!state.activeJobs.includes(e)) continue;
+    if(state.stopping?.has(e)&&["queued","running"].includes(t.status))continue;
+    if(t.status==="cancelling"){
+      showStopping(e,t.elapsed);
+      continue;
+    }
     workspaceTools.progress(e,t);
     if(t.status==="running")window.renderStage?.(e,t);
     const a = document.getElementById("histGen-" + e),
       s = a ? a.querySelector(".hg-text") : null;
     if ("running" === t.status || "queued" === t.status) {
+      jobObservers.get(e)?.progress(t);
       if (s && a) {
         const e = Math.round((Date.now() - Number(a.dataset.start || Date.now())) / 1e3),
           n = a.querySelector(".hg-bar i");
@@ -1139,17 +1178,67 @@ function handleResult(e) {
   workspaceTools.notify();
   (toast("生成完成！", "success"), loadHistory());
 }
+function showStopping(id,elapsed){
+  (state.stopping??=new Set()).add(id);
+  const label=document.documentElement.lang==="en"?"Stopping · Checking cleanup…":"正在停止 · 等待清理确认…";
+  const card=$("histGen-"+id);
+  if(card){
+    card.querySelector(".hg-text").textContent=label;
+    card.querySelector(".hg-cancel").disabled=true;
+  }
+  jobObservers.get(id)?.progress({status:"cancelling",note:label});
+  if(elapsed!=null)window.renderStage?.(id,{note:label,elapsed});
+}
+function reportCleanup(id,job){
+  if(!job?.cloud)return;
+  const en=document.documentElement.lang==="en",tr=(zh,eng)=>en?eng:zh;
+  const ssh=["hyperstack","deepinfra_ssh"].includes(job.provider);
+  const web=job.web_runtime||["web_check","web_attached"].includes(job.allocation);
+  const canceled=job.status==="cancelled";
+  if(!ssh&&!web&&!job.release_warning&&!job.retained&&!canceled&&!job.released)return;
+  const status=canceled?tr("本机任务已停止","Local task stopped"):job.status==="done"?tr("已完成","Completed"):tr("任务失败","Failed");
+  const parts=[id.slice(-8),status];
+  let warn=false;
+  if(ssh||web){
+    warn=job.remote_cleanup!=="confirmed";
+    parts.push(warn?tr("远端清理未确认，请检查会话","Remote cleanup unconfirmed. Check session"):
+      tr("远端任务文件已清理","Remote job files cleared"));
+    parts.push(ssh?tr("SSH 任务不会退租，节点可能继续计费","SSH node rental continues until ended separately"):
+      tr("网页环境请在 Colab 手动终止","Terminate the web runtime in Colab"));
+  }else if(job.retained)parts.push(tr("保留环境可能继续计费","Retained runtime may still incur charges"));
+  else if(job.released)parts.push(tr("已确认释放 GPU","GPU release confirmed"));
+  else if(job.provider==="colab"&&(["not_requested","unavailable","rejected"].includes(job.allocation)||job.no_active_sessions))
+    parts.push(tr("未新建或未发现活动会话","No allocation or active session found"));
+  else if(job.provider!=="deepinfra"){
+    warn=true;parts.push(tr("GPU 释放未确认，请检查云平台","GPU release unconfirmed. Check provider"));
+  }
+  for(const panel of [$("jobReceipts"),job.image?$("imReceipts"):null]){
+    if(!panel)continue;
+    const line=document.createElement("div"),dismiss=document.createElement("button");
+    line.className=warn?"warning":"";
+    line.textContent=parts.join(" · ");
+    dismiss.type="button";dismiss.textContent="×";
+    dismiss.setAttribute("aria-label",tr("关闭这条提示","Dismiss notice"));
+    dismiss.onclick=()=>line.remove();
+    line.append(dismiss);panel.prepend(line);
+    const ordinary=panel.querySelectorAll("div:not(.warning)");
+    if(ordinary.length>4)ordinary[ordinary.length-1].remove();
+  }
+}
 function forgetVideoJob(id,completed=null) {
+  state.stopping?.delete(id);
+  const observer=jobObservers.get(id);
+  jobObservers.delete(id);
+  if(completed?.status==="done")observer?.resolve(completed.result?.videos?.[0]?.filename||id+".mp4");
+  else observer?.reject(Error(completed?.error||"已取消"));
+  reportCleanup(id,completed);
   window.clearRenderStage?.(id);
   if(typeof studioTools!=="undefined")studioTools.onJobSettled?.(id,completed);
   workspaceTools.dismissPreview(id);
   state.activeJobs = state.activeJobs.filter((job) => job !== id);
   state.currentJob = state.activeJobs.at(-1) || null;
   document.getElementById("histGen-" + id)?.remove();
-  if (!state.activeJobs.length) {
-    $("progressOverlay").style.display = "none";
-    if (!$("resultVideo").getAttribute("src")) $("emptyState").style.display = "flex";
-  }
+  if (!state.activeJobs.length&&!state.submitting)restorePreview();
 }
 async function cancelVideoJobs(ids) {
   if (!ids.length) return;
@@ -1163,20 +1252,22 @@ async function cancelVideoJobs(ids) {
     try {
       const result = await api("/api/cancel/" + id, { method: "POST" });
       if (result.ok && state.activeJobs.includes(id)) {
-        forgetVideoJob(id);
+        if(result.pending)showStopping(id);
+        else forgetVideoJob(id);
         count++;
       }
     } catch (err) { toast("取消失败 · " + err.message, "error"); }
   }
   syncGenerateButton();
-  if (count) toast("已取消 " + count + " 个视频任务", "");
+  if (count&&!state.stopping?.size)toast("已取消 " + count + " 个视频任务", "");
   loadHistory();
 }
 function stop() { return cancelVideoJobs([...state.activeJobs]); }
 function reuseSettings(e) {
   if (e) {
     if(e.mode==="magi2" || e.magi_refine_source)return window.magiStudio.open(e);
-    if(e.mode==="flf2v" && !e.image_path){uploaded.first=null;$("thumbFirst").textContent="+"}
+    if(e.mode==="flf2v" && !e.image_path)setFrame("first",null);
+    if(e.mode==="flf2v" && !e.last_image_path)setFrame("last",null);
     restoreVideoMedia(e);
     $("macExport").value = e.quality || "native";
     if (
@@ -1227,62 +1318,17 @@ function reuseSettings(e) {
 }
 // A row of native <video> layers may turn blank when WebKit recomposites
 // the scroller. Use stills here; only the selected movie needs a player.
-let historyRevision = 0, loadingCovers = 0;
-function loadVisibleCovers() {
-  if (loadingCovers >= 2) return;
-  const strip = $("historyStrip"), view = strip.getBoundingClientRect();
-  if (!view.width) return;
-  // Prefetch two neighbours. Recompute the range after each decode, so a
-  // quick scroll doesn't leave the latest viewport behind a queue of old ones.
-  for (const card of strip.querySelectorAll(".hist-card:not([data-cover])")) {
-    const rect = card.getBoundingClientRect();
-    if (rect.left > view.right + 300) break;
-    if (rect.right >= view.left - 300) loadCover(card);
-    if (loadingCovers >= 2) break;
-  }
-}
-$("historyStrip").addEventListener("scroll", loadVisibleCovers, {passive:true});
-window.addEventListener("resize", loadVisibleCovers);
-window.addEventListener("focus", loadVisibleCovers);
-document.addEventListener("visibilitychange", loadVisibleCovers);
-
-async function loadCover(card) {
-  ++loadingCovers;
-  card.dataset.cover = "pending";
-  try {
-    const data = await api("/api/history/cover/" + encodeURIComponent(card.title));
-    if (!card.isConnected) return;
-    if (!data.jpeg) throw Error();
-    const image = new Image();
-    image.alt = "";
-    image.src = "data:image/jpeg;base64," + data.jpeg;
-    await image.decode();
-    if (!card.isConnected) return;
-    const thumb = card.querySelector(".hist-thumb");
-    thumb.removeAttribute("title");
-    thumb.replaceChildren(image);
-    if (Number.isFinite(data.seconds) && data.seconds > 0) {
-      card.querySelector(".hist-dur").textContent = Math.round(10 * data.seconds) / 10 + "s";
-    }
-    card.dataset.cover = "ready";
-  } catch {
-    // Keep the playable card and its buttons. Allow retry on the next refresh.
-    card.dataset.cover = "failed";
-    card.querySelector(".hist-thumb").title = "封面暂不可用，点击播放";
-  } finally {
-    --loadingCovers;
-    loadVisibleCovers();
-  }
-}
+let historyRevision = 0;
 
 function historyCard(item, reusable, regenerate) {
   const card = document.createElement("div");
   card.className = "hist-card";
   card.title = item.name;
   card.dataset.url = API + "/api/output/" + encodeURIComponent(item.name);
+  card.dataset.coverUrl = "/api/history/cover/" + encodeURIComponent(item.name);
   card.dataset.version = item.cover_version || "";
   card.innerHTML = `
-    <span class="hist-thumb" aria-hidden="true">▷</span>
+    <span class="hist-thumb" data-cover-target aria-hidden="true">▷</span>
     <button type="button" class="hist-trash" title="移到废纸篓">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>删除</button>
     <span class="hist-dur"></span>
@@ -1331,7 +1377,7 @@ function syncHistoryCards(strip, items) {
     if (caption.textContent !== label) caption.textContent = label;
     if (card.dataset.cover === "failed") delete card.dataset.cover;
   }
-  loadVisibleCovers();
+  mediaViews.watch($("historyStrip"));
 }
 
 async function loadHistory() {
@@ -1422,7 +1468,7 @@ $("historyStrip").addEventListener(
       const strip = $("historyStrip");
       ++historyRevision;
       for (const item of strip.querySelectorAll(".hist-card")) if (item.title === name) item.remove();
-      loadVisibleCovers();
+      mediaViews.watch($("historyStrip"));
       state.history = state.history.filter((item) => item.name !== name);
       $("histCount").textContent = state.history.length ? state.history.length + " 个作品" : "";
       if (!state.history.length && !state.activeJobs.length) await loadHistory();

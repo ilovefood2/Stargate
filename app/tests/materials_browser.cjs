@@ -13,7 +13,7 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("n
       if(opts?.body)window.last=JSON.parse(opts.body);
       return {groups:[],items:["a","b","c","d","e"].map((path,i)=>({path,name:path,kind:"image",groups:[],hidden:i>=3}))};
     }
-  `+fs.readFileSync(path.join(__dirname,"..","ui","materials.js"),"utf8"));
+  `+fs.readFileSync(path.join(__dirname,"..","ui","media_views.js"),"utf8")+"\n;"+fs.readFileSync(path.join(__dirname,"..","ui","materials.js"),"utf8"));
   $("#mediaBrowse").click();await tick();
   $("#maFolder").click();assert.equal(w.folder,"uploads");
   $(".maCard").click();$("#maInvert").click();

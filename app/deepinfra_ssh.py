@@ -80,6 +80,14 @@ class Connection:
         self.transport=None
         self.channel=None
         self.cancel=threading.Event()
+        self.cleaned=False
+
+    def request_stop(self):
+        # Stop publishing input/heartbeat bytes but preserve the return path
+        # for a bounded cleanup acknowledgement from this job's own runner.
+        self.cancel.set()
+        if self.channel:
+            with contextlib.suppress(Exception):self.channel.shutdown_write()
 
     def close(self):
         self.cancel.set()
@@ -153,22 +161,31 @@ class Connection:
             self.channel.sendall(json.dumps(req).encode()+b"\n")
             with self.channel.makefile("rb") as stream:
                 if message(stream.readline(256))!=b"SG_READY":raise Error("远端工作目录未就绪")
-                self.exchange(stream,src,size,stage,event)
-                report["remote_cleanup"]="confirmed"
+                try:
+                    self.exchange(stream,src,size,stage,event)
+                finally:
+                    if self.cleaned:report["remote_cleanup"]="confirmed"
 
     def exchange(self,stream,src,size,stage,event):
         step=-1
         with src.open("rb") as f:
             while buf:=f.read(BLOCK):
-                self.channel.sendall(buf)
+                if self.cancel.is_set():break
+                try:self.channel.sendall(buf)
+                except (OSError,EOFError):
+                    if self.cancel.is_set():break
+                    raise
                 pct=int(100*f.tell()/size)
                 if pct//10!=step:
                     stage(f"{self.label} · 上传 {pct}%")
                     step=pct//10
         while True:
             line=message(stream.readline(65552))
+            if line==b"SG_CLEANED":
+                self.cleaned=True
+                raise Error("远端任务已停止并清理")
             if line==b"SG_PING":
-                self.channel.sendall(b"+")
+                if not self.cancel.is_set():self.channel.sendall(b"+")
             elif line.startswith((b"SG_STAGE ",b"SG_PREVIEW ")):event(line,self.label)
             else:break
         match=re.fullmatch(rb"SG_RESULT ([0-9]{1,11}) ([0-9a-f]{64})",line)
@@ -190,6 +207,7 @@ class Connection:
                     step=pct//10
         if sha.hexdigest()!=match[2].decode("ascii"):raise Error("SSH 返回文件校验失败")
         if message(stream.readline(256))!=b"SG_DONE":raise Error("未收到远端清理确认")
+        self.cleaned=True
         temp.replace("result.zip")
 
 
@@ -200,9 +218,13 @@ async def render(cfg,stage,event,report,failure):
     try:
         await asyncio.shield(work)
     except asyncio.CancelledError:
-        client.close()
+        stage(client.label+" · 正在停止并等待远端清理确认")
+        client.request_stop()
         with contextlib.suppress(Exception):
-            await asyncio.wait_for(asyncio.shield(work),12)
+            await asyncio.wait_for(asyncio.shield(work),18)
+        if client.cleaned:
+            report["remote_cleanup"]="confirmed"
+            stage(client.label+" · 已确认本次远端任务清理完成")
         raise
     except Error as exc:
         raise failure(str(exc)) from None

@@ -57,6 +57,7 @@
 #mediaLibrary #maGrid .maCard:hover {border-color:var(--accent-2)}
 #mediaLibrary #maGrid .maCard[aria-pressed=true] {border-color:var(--accent-2); background:var(--selected)}
 .maThumb {aspect-ratio:4/3;position:relative;width:100%;background:var(--inset);display:grid;place-items:center;overflow:hidden}
+.maCover{position:absolute;inset:0;display:grid;place-items:center;font-size:22px;color:var(--muted)}
 .maThumb :is(img,video) {position:absolute;width:100%;height:100%;object-fit:contain;pointer-events:none}
 .maThumb i,.maKind {position:absolute;font-style:normal;background:#070a13bb;color:white;font-size:10px;padding:3px 6px;border-radius:5px;bottom:6px;left:6px}
 .maThumb i {border-radius:50%;background:var(--accent);font-weight:600;top:6px;right:6px;width:21px;height:21px;left:auto;display:grid;place-items:center;padding:0}

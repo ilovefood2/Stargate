@@ -14,7 +14,7 @@ w.HTMLMediaElement.prototype.load = () => {};
 w.HTMLElement.prototype.scrollIntoView = () => {};
 w.HTMLElement.prototype.setPointerCapture = () => {};
 w.HTMLCanvasElement.prototype.getContext = () => ({drawImage(...args){frames.push(args)}});
-const scripts = ["language.js","workbench.js","model_settings.js","image_studio.js","duration.js","longform.js",
+const scripts = ["language.js","media_views.js","workbench.js","model_settings.js","image_studio.js","duration.js","longform.js",
   "materials.js","swap.js","refmods.js","finishing.js","scale.js","advanced.js","workspace.js"];
 w.eval("const studioEnglish="+read("en.json")+";\n"+scripts.map(read).join("\n;\n")+
   ";\nwindow.ex={state,studioTools,swapStudio,videoDraft,updateModeUI,renderViggleRefs,selectModelForMode,$,bindVigglePanel,reuseSettings};");

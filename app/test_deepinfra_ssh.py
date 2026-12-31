@@ -121,6 +121,41 @@ class Settings(unittest.TestCase):
             self.assertEqual(connection.channel.getvalue(),b"ok+")
         finally:os.chdir(before)
 
+    def test_half_close_still_reads_own_cleanup_receipt(self):
+        from unittest.mock import Mock
+        path=self.root/"empty"
+        path.write_bytes(b"")
+        for response,expected in [(b"SG_CLEANED\nSG_ERROR disconnect\n",True),
+                                  (b"SG_ERROR disconnect\n",False),(b"",False)]:
+            link=ssh.Connection("hyperstack")
+            link.channel=Mock()
+            link.request_stop()
+            link.channel.shutdown_write.assert_called_once()
+            link.channel.close.assert_not_called()
+            with self.assertRaises(ssh.Error):
+                link.exchange(io.BytesIO(response),path,0,lambda *_:None,lambda *_:None)
+            self.assertEqual(link.cleaned,expected)
+
+    def test_cancel_waits_for_receipt_and_never_reports_vm_release(self):
+        async def attempt(cleaned):
+            started=threading.Event()
+            conn=ssh.Connection("hyperstack")
+            report={}
+            def work(*_):
+                started.set()
+                if conn.cancel.wait(2):
+                    conn.cleaned=cleaned
+                    raise ssh.Error("closed")
+            with patch.object(ssh,"Connection",return_value=conn),patch.object(conn,"transfer",side_effect=work):
+                task=asyncio.create_task(ssh.render(dict(provider="hyperstack",index=0),lambda *_:None,None,report,ssh.Error))
+                self.assertTrue(await asyncio.to_thread(started.wait,2))
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):await task
+            self.assertEqual(report["remote_cleanup"],"confirmed" if cleaned else "unknown")
+            self.assertFalse(report["rental_managed"])
+            self.assertNotIn("released",report)
+        for cleaned in (True,False):asyncio.run(attempt(cleaned))
+
     def test_remote_packet_allowlist(self):
         data=io.BytesIO()
         with zipfile.ZipFile(data,"w") as z:z.writestr("../override",b"bad")
@@ -368,7 +403,7 @@ print('SG_STAGE complete',flush=True)
         p=self.start(True)
         p.stdin.close()
         p.wait(timeout=10)
-        self.assertIn(b"SG_ERROR disconnect",p.stdout.read())
+        self.assertIn(b"SG_CLEANED\nSG_ERROR disconnect",p.stdout.read())
         self.assertFalse(list(self.storage.glob("job-*")))
 
     def test_device_change_before_upload(self):

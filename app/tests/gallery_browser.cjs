@@ -41,7 +41,7 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   Object.assign(w,{mock,studioLocale:{confirm:()=>true},workspaceTools:{progress(){},dismissPreview(){}},
     videoCloud:{submit:async body=>{queued.push(body.params.source_video);return {job_id:"relay"}}},
     reuse:row=>reused.push(row.seed)});
-  w.eval(read("workbench.js")+"\n;api=window.mock; reuseSettings=window.reuse; window.gallery={state,loadHistory,addGenPlaceholder,pollActiveJobs,forgetVideoJob};");
+  w.eval(read("media_views.js")+"\n;"+read("workbench.js")+"\n;api=window.mock; reuseSettings=window.reuse; window.gallery={state,loadHistory,addGenPlaceholder,pollActiveJobs,forgetVideoJob};");
   const g=w.gallery;
   g.state.serviceReady=true;
   await g.loadHistory();await tick();

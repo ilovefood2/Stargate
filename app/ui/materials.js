@@ -79,14 +79,20 @@
   function fileSize(n) {
     return n<1048576 ? Math.ceil(n/1024)+" KB" : (n/1048576).toFixed(1)+" MB";
   }
-  function media(i, full=false) {
-    if (!full && i.kind==="audio") return make("span","♫","maAudio");
-    const el = make(i.kind==="image"?"img":i.kind);
-    if (i.kind==="image") {el.alt=i.name; el.loading=full?"eager":"lazy";}
-    else {el.controls=full; el.muted=!full; el.preload="metadata";el.playsInline=true;}
-    el.onerror=()=>el.replaceWith(make("span",full?"此格式无法在播放器预览":kinds[i.kind],"maFallback"));
-    el.src = mediaURL(i.path) + (i.kind==="video" && !full ? "#t=0.1":"");
+  function previewMedia(i) {
+    const el=make(i.kind==="image"?"img":i.kind);
+    if(i.kind==="image")el.alt=i.name;
+    else { el.controls=true;el.preload="metadata";el.playsInline=true; }
+    el.onerror=()=>el.replaceWith(make("span","此格式无法在播放器预览","maFallback"));
+    el.src=mediaURL(i.path);
     return el;
+  }
+  const filteredCount=()=>selected.size-shown().filter(i=>selected.has(i.path)).length;
+  function confirmFiltered(){
+    const n=filteredCount();
+    return !n || window.confirm(document.documentElement.lang==="en"?
+      n+" selected items are outside this filter. Include them?":
+      "有 "+n+" 个已选素材不在当前筛选结果内，确认一并使用或处理？");
   }
   function resetSelection() { selected.clear(); focus=null; }
   function drawNav() {
@@ -122,40 +128,55 @@
   function drawGrid() {
     const visible=shown();
     $("maKinds").replaceChildren(...Object.entries(kinds).map(([id,t])=>{
-      const b=button(t,()=>{kind=id;resetSelection();drawGrid()},kind===id?"active":"");
+      const b=button(t,()=>{kind=id;drawGrid()},kind===id?"active":"");
       b.disabled=imageMode && id!=="image";
       return b;
     }));
     $("maShown").textContent=visible.length+" 项";
     const grid=$("maGrid");
-    grid.replaceChildren();
-    if(!visible.length)grid.append(make("p",$("maQuery").value?"没有匹配的素材":"暂无素材，可拖入照片、视频或音频","maBlank"));
-    for (const i of visible) {
+    mediaViews.sync(grid,visible,i=>i.path+"@"+(i.cover_version||""),i=>{
       const b=button("",()=>{
-        if(selected.has(i.path))selected.delete(i.path);else selected.add(i.path);
-        focus=selected.has(i.path)?i:(rows().at(-1)||i);
+        if(selected.has(i.path))selected.delete(i.path);
+        else if(selected.size<500)selected.add(i.path);
+        else return note("最多选择 500 项",true);
+        focus=selected.has(i.path)?list.find(x=>x.path===i.path):(rows().at(-1)||null);
         update();
       },"maCard");
-      b.title=i.name;
       b.dataset.id=i.path;
-      b.setAttribute("aria-label",i.name);
       const pic=make("div",null,"maThumb");
-      pic.append(media(i),make("span",kinds[i.kind],"maKind"),make("i"));
+      const cover=make("span",i.kind==="audio"?"♫":i.kind==="video"?"▷":"▧","maCover");
+      if(i.kind!=="audio"){
+        cover.dataset.coverTarget="";
+        b.dataset.coverUrl="/api/asset-cover/"+encodeURIComponent(i.path);
+        b.dataset.version=i.cover_version||"";
+      }
+      pic.append(cover,make("span",kinds[i.kind],"maKind"),make("i"));
       b.append(pic,make("span",i.name,"maCaption"));
-      grid.append(b);
-    }
+      return b;
+    },(b,i)=>{
+      if(b.title!==i.name){
+        b.title=i.name;b.setAttribute("aria-label",i.name);
+        b.lastElementChild.textContent=i.name;
+      }
+    });
+    if(!visible.length)grid.append(make("p",$("maQuery").value?"没有匹配的素材":"暂无素材，可拖入照片、视频或音频","maBlank"));
     $("maInvert").disabled=$("maAll").disabled=!visible.length || visible.length>500;
     update();
   }
   function update() {
-    const count=selected.size;
+    const count=selected.size,order=new Map([...selected].map((path,i)=>[path,i+1]));
     for(const b of $("maGrid").querySelectorAll("button")){
-      const pos=[...selected].indexOf(b.dataset.id);
-      b.setAttribute("aria-pressed",String(pos!==-1));
-      b.querySelector("i").textContent=pos===-1?"":String(pos+1);
+      const pos=order.get(b.dataset.id);
+      b.setAttribute("aria-pressed",String(!!pos));
+      b.querySelector("i").textContent=pos||"";
     }
     const i=focus || rows().at(-1), preview=$("maPreview");
-    preview.replaceChildren(i ? media(i,true) : make("p","点选素材预览，可多选"));
+    const key=i?i.path+"@"+(i.cover_version||""):"";
+    if(preview.dataset.source!==key){
+      mediaViews.release(preview);
+      preview.replaceChildren(i ? previewMedia(i) : make("p","点选素材预览，可多选"));
+      preview.dataset.source=key;
+    }
     $("maName").textContent=i?.name||"";
     $("maMeta").textContent=i ? [i.path.split(".").pop().toUpperCase(),fileSize(i.size),new Date(i.added).toLocaleDateString(),i.copies>1?("合并显示 "+i.copies+" 份"):""].filter(Boolean).join(" · "):"";
     $("maTags").replaceChildren(...(i?membership(i):[]).map(g=>make("span",g.name)));
@@ -165,15 +186,21 @@
     $("maUnlink").hidden=!current();
     $("maReset").disabled=!count;
     $("maUse").disabled=!count || scope==="hidden";
-    $("maCount").textContent=count?"已选 "+count+" 项":"";
+    const hidden=filteredCount();
+    $("maCount").textContent=count?(document.documentElement.lang==="en"?
+      count+" selected"+(hidden?" · "+hidden+" filtered out":""):
+      "已选 "+count+" 项"+(hidden?" · 筛选外 "+hidden+" 项":"")):"";
     note(current()?"导入文件将加入「"+current().name+"」":"拖入文件即可导入，选取顺序对应参考编号");
   }
   function draw(){drawNav();drawGrid()}
   async function refresh() {
     const data=await api("/api/materials");
+    if(!dialog.open)return;
     list=data.items;groups=data.groups;
     if(typeof scope==="number"&&!current())scope="all";
-    resetSelection();draw();
+    for(const path of selected)if(!list.some(i=>i.path===path&&matches(i)))selected.delete(path);
+    focus=list.find(i=>i.path===focus?.path&&selected.has(i.path))||null;
+    draw();
   }
   async function run(action) {
     if(busy)return;
@@ -182,6 +209,7 @@
     finally{busy=false;dialog.classList.remove("maBusy")}
   }
   function change(body,msg){
+    if(body.paths&&!confirmFiltered())return;
     return run(async()=>{await send("materials",body);await refresh();note(msg)});
   }
   function edit(op) {
@@ -238,18 +266,6 @@
       last_image_path:last||items.length===2?items.at(-1).path:null});
     return true;
   }
-  function videoDuration(url){
-    return new Promise((resolve,reject)=>{
-      const el=make("video");
-      const timer=setTimeout(()=>finish(0),15000);
-      function finish(t){
-        clearTimeout(timer);el.onerror=el.onloadedmetadata=null;
-        el.removeAttribute("src");el.load();
-        if(isFinite(t)&&t>0)resolve(t);else reject(Error("无法读取视频时长"));
-      }
-      el.preload="metadata";el.onloadedmetadata=()=>finish(el.duration);el.onerror=()=>finish(0);el.src=url;
-    });
-  }
   async function applyMedia(items,target){
     if(!items.length)fail("请先选择素材");
     if(["first","last","pair"].includes(target))return putFrames(items,target);
@@ -271,14 +287,13 @@
       const v=videos[0];
       if(v){
         if(state.viggle.source&&!studioLocale.confirm("替换当前源视频？"))return false;
-        const url=mediaURL(v.path),dur=await videoDuration(url);
-        if(dur<0.208)fail("视频过短（至少 0.21 秒）");
-        if(state.viggle.source?.url?.startsWith("blob:"))URL.revokeObjectURL(state.viggle.source.url);
-        state.viggle.source={path:v.path,url,dur};
-        const el=$("vgSource");el.classList.add("has");
-        el.querySelector(".vg-src-icon").textContent="✓";
-        el.querySelector(".vg-src-text").textContent=v.name+" · "+dur.toFixed(1)+" 秒";
-        $("vgSrcInfo").textContent=dur.toFixed(1)+" 秒";$("vgSrcTag").style.display="";
+        const ticket=beginMediaImport("source");
+        try{
+          const dur=await mediaViews.duration(mediaURL(v.path));
+          if(!ticket.current())return false;
+          if(dur<0.208)fail("视频过短（至少 0.21 秒）");
+          setSwapSource(v.path,dur,v.name);
+        }finally{ticket.end()}
       }
       for(const i of images)state.viggle.refs[state.viggle.refs.findIndex(i=>!i)]={path:i.path,url:mediaURL(i.path),sheet:!!i.sheet};
       chooseMode("viggle");renderViggleRefs();return true;
@@ -322,24 +337,37 @@
   };
   for(const id of ["mediaBrowse","mediaPick","imMedia"])$(id).onclick=window.browseMaterials;
   $("maUse").onclick=()=>run(async()=>{
-    if(await applyMedia(rows(),$("maTarget").value)){
+    if(confirmFiltered()&&await applyMedia(rows(),$("maTarget").value)){
       dialog.close();if(imageMode)imNote("参考图已添加");else toast("已载入 "+selected.size+" 份素材","success");
     }
   });
   $("maClose").onclick=()=>dialog.close();
-  dialog.onclose=()=>{$("maPreview").replaceChildren();$("maGrid").replaceChildren()};
+  dialog.onclose=()=>{
+    mediaViews.release(dialog);
+    delete $("maPreview").dataset.source;
+    $("maPreview").replaceChildren();$("maGrid").replaceChildren();resetSelection();
+  };
   dialog.oncancel=e=>{if(busy)e.preventDefault()};
   $("maImport").onclick=()=>$("maFiles").click();
   $("maFiles").onchange=e=>{const files=Array.from(e.target.files);e.target.value="";run(()=>addFiles(files))};
   dialog.ondragover=e=>{if(isFileDrag(e)){e.preventDefault();e.stopPropagation()}};
   dialog.ondrop=e=>{e.preventDefault();e.stopPropagation();const f=Array.from(e.dataTransfer.files);run(()=>addFiles(f))};
   $("maRefresh").onclick=()=>run(refresh);
-  $("maQuery").oninput=()=>{resetSelection();drawGrid()};
+  $("maQuery").oninput=()=>{
+    $("maGrid").scrollTop=0;
+    drawGrid();
+  };
   $("maReset").onclick=()=>{resetSelection();update()};
-  $("maAll").onclick=()=>{resetSelection();shown().forEach(i=>selected.add(i.path));update()};
+  $("maAll").onclick=()=>{
+    const merged=new Set([...selected,...shown().map(i=>i.path)]);
+    if(merged.size>500)return note("最多选择 500 项",true);
+    merged.forEach(id=>selected.add(id));update()
+  };
   $("maInvert").onclick=()=>{
-    const others=shown().filter(i=>!selected.has(i.path));
-    resetSelection();others.forEach(i=>selected.add(i.path));update();
+    const next=new Set(selected);
+    for(const item of shown())if(next.has(item.path))next.delete(item.path);else next.add(item.path);
+    if(next.size>500)return note("最多选择 500 项",true);
+    resetSelection();next.forEach(id=>selected.add(id));update();
   };
   function localizeLibrary() {
     const en=document.documentElement.lang==="en";

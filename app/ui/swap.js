@@ -209,11 +209,16 @@ const swapStudio = (() => {
       preview.pause();
       const leaving=lastMode==="viggle";
       if (leaving) {
+        releaseStrip();
+        preview.removeAttribute("src");preview.load();
         memo=$("prompt").value;
         // Restoring a non-swap job selects its saved model directly. Re-enable
         // ordinary choices before that assignment, including FL2VA and Flash.
         if(state.mode===mode)selectModelForMode();
-      } else ordinary=$("prompt").value;
+      } else {
+        if(prior&&prior===state.viggle.source)preview.src=prior.url;
+        ordinary=$("prompt").value;
+      }
       $("prompt").value=leaving?ordinary:memo;
       $("charCount").textContent=$("prompt").value.length+" 字";
     }
@@ -480,7 +485,7 @@ const swapStudio = (() => {
       $("vgSrcInfo").textContent=clock(src.dur)+" · "+preview.videoWidth+" × "+preview.videoHeight;
       thumbnails(src);
     };
-    preview.onerror=()=>{if(prior===src){
+    preview.onerror=()=>{if(prior===src&&preview.hasAttribute("src")){
       src.dur=0;timing();$("vgSrcInfo").textContent="源视频无法播放";toast("源视频无法播放","error");
     }};
     preview.src=src.url;
@@ -685,6 +690,7 @@ const swapStudio = (() => {
     if(previewButton.disabled)return;
     previewButton.disabled=true;
     try{
+      requireMediaReady();
       require(native()&&state.viggle.source?.path,"请先选择源视频");
       require(duration()>0,"请等待源视频载入，或重新选择视频");
       const {n}=timing(),a=number("swStart"),b=number("swEnd");
@@ -739,6 +745,7 @@ const swapStudio = (() => {
   new MutationObserver(recentPreview).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
 
   function restore(e){
+    invalidateMediaImport("source");invalidateMediaImport("portraits");
     const v=state.viggle;
     const asset=id=>{
       require(typeof id==="string"&&/^[a-f0-9]{32}\.[a-z0-9]{2,6}$/.test(id),"请先选择源视频与参考图");

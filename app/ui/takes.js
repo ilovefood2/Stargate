@@ -102,7 +102,7 @@
       loaded=true;
       try {
         const items=(await api("/api/materials")).items;
-        for(const item of items)if(item.kind==="video")option(file,item.name,"asset:"+item.path);
+        for(const item of items)if(item.kind==="video"&&!item.hidden)option(file,item.name,"asset:"+item.path);
       }catch(e){loaded=false;msg.textContent=e.message}
     };
     $("takeBrowse").onclick=()=>$("takeDisk").click();

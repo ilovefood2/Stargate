@@ -8,6 +8,7 @@ import re
 import struct
 import tempfile
 
+import work_hold
 import pipeline as g
 from pipeline import ROOT, require, GIB, HISTORY
 
@@ -318,6 +319,7 @@ def unfinished():
             data=json_file(meta)
             if not isinstance(data,dict) or data.get("mode")!="image":continue
             if (folder/"image.png").exists() or not isinstance(data.get("prompt"),str):return None
+            if work_hold.writing(folder) or work_hold.legacy_busy(HISTORY, folder.name):return None
         except (OSError,ValueError):continue
         reason="上次图片任务未完成"
         log=folder/"render.log"
@@ -338,10 +340,11 @@ def gallery():
         try:
             name=p.parent.name+".png"
             image_file(name)
+            if work_hold.writing(p.parent):continue
             meta=p.with_name("job.json")
             if meta.is_symlink():continue
             data=json_file(meta)
             if data.get("mode")!="image":continue
-            photos.append(dict(name=name,**picture_settings(data)))
+            photos.append(dict(name=name,cover_version=work_hold.stamp(p),**picture_settings(data)))
         except (OSError,ValueError,KeyError,AttributeError):continue
     return photos

@@ -340,6 +340,7 @@ class CloudTests(unittest.TestCase):
         with patch.object(pipeline,"run",side_effect=fake):
             jobs.work(body,folder)
         server.tasks[key]["status"]="done"
+        server.release_holds(server.tasks[key])
         self.assertEqual(server.history()["items"][0]["name"],key+".mp4")
         video,duration,audio = pipeline.probe(folder/"video.mp4")
         self.assertTrue(audio)

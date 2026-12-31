@@ -90,6 +90,7 @@ class Workbench(unittest.TestCase):
         with patch.object(g,"run",side_effect=standin):
             jobs.work(json.loads(json.dumps(body)),self.root/key)
         server.tasks[key]["status"]="done"
+        server.release_holds(server.tasks[key])
         return self.root/key
 
     def test_short_colab_jobs_keep_every_step(self):

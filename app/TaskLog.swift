@@ -261,7 +261,7 @@ final class TaskLog: NSObject, NSWindowDelegate {
         }
         guard let index=selection.index else {
             let following=follow.state == .on
-            let waiting=following && (focus.status=="queued" || focus.status=="running")
+            let waiting=following && (focus.status=="queued" || focus.status=="running" || focus.status=="cancelling")
             let empty=following ? "当前实例暂无任务" : "已暂停跟随"
             stage.stringValue=uiText(preferred==nil ? empty : waiting ? "等待当前任务写入日志" : "本任务暂无日志")
             stage.toolTip=stage.stringValue
@@ -277,7 +277,9 @@ final class TaskLog: NSObject, NSWindowDelegate {
               let start=meta.creationDate,let last=meta.contentModificationDate else {return}
         let content=tail(file)
         let result=valid(folder.appendingPathComponent("image.png")) || valid(folder.appendingPathComponent("video.mp4"))
-        let snap=LogSnapshot.parse(content,result:result,cancelled:valid(folder.appendingPathComponent(".cancelled")))
+        let stopping=focus.status=="cancelling" && focus.job==folder.lastPathComponent
+        let snap=stopping ? LogSnapshot(stage:InterfaceLanguage.current == .english ? "Stopping · Checking cleanup…" : "正在停止 · 核对清理状态") :
+            LogSnapshot.parse(content,result:result,cancelled:valid(folder.appendingPathComponent(".cancelled")))
         let age=Int(max(0,(snap.ended ? last:Date()).timeIntervalSince(start)))
         let time=String(format:"%02d:%02d:%02d",age/3600,age/60%60,age%60)
         let pct=snap.fraction.map{"    ·    \(uiText("本阶段")) \(Int(($0*100).rounded()))%"} ?? ""

@@ -18,6 +18,12 @@ const path=require("node:path");
   w.eval(`
    const $=id=>document.getElementById(id), API="/mock";
    const state=window.state={models:[{name:"test",available:true}], mode:"ref2v", history:[], activeJobs:[], serviceReady:true};
+   async function waitForVideoJob(id){
+     const result=await api("/api/job/"+id);
+     forgetVideoJob(id);
+     if(result.status!=="done")throw Error(result.error);
+     return id+".mp4";
+   }
    const videoCloud={submit:body=>api("/api/generate",{body:JSON.stringify(body)})};
    const videoDraft=()=>({model:"test",params:{prompt:"Hold.",width:960,height:544,mode:state.mode,seed:5,
       refs:{images:["first"],videos:(state.refAssets?.videos||[]).map(x=>({video:x.path})),audios:[]}}});
@@ -42,7 +48,7 @@ const path=require("node:path");
      if(data.op==="save")items.presets.push(data);
      return items;
    }
-  `+fs.readFileSync(path.join(__dirname,"..","ui","storyboard.js"),"utf8"));
+  `+fs.readFileSync(path.join(__dirname,"..","ui","media_views.js"),"utf8")+"\n;"+fs.readFileSync(path.join(__dirname,"..","ui","storyboard.js"),"utf8"));
   $("#sgBoardOpen").click();
   await tick();
   assert.equal($("#sbList textarea").value,"Hold.");

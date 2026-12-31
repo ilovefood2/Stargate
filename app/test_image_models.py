@@ -199,6 +199,7 @@ class ImageOptions(unittest.TestCase):
         answer=server.submit(dict(params=params))
         path=self.root/answer["job_id"]
         (path/"image.png").touch()
+        server.release_holds(server.tasks[answer["job_id"]])
         photo,=im.gallery()
         self.assertEqual(photo["image_engine"],"edit")
         self.assertGreaterEqual(photo["seed"],0)

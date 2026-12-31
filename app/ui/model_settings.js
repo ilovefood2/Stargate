@@ -504,6 +504,7 @@ function restoreVideoMedia(draft) {
     return { file: { name: "已保存的素材." + id.split(".").pop() }, path: id, preview, vurl: preview };
   }
   if (draft.mode === "ref2v" && draft.refs) {
+    Object.values(state.refAssets).flat().forEach(releaseRef);
     state.refAssets = {
       images: draft.refs.images.map((id,i)=>({...asset(id),promptOnly:!!draft.prompt_only_images?.includes(i+1)})),
       videos: draft.refs.videos.map((v) => {
@@ -522,11 +523,7 @@ function restoreVideoMedia(draft) {
     ["last", draft.last_image_path],
   ]) {
     if (!id || !["i2v", "flf2v"].includes(draft.mode)) continue;
-    const item = asset(id),
-      img = document.createElement("img");
-    img.src = item.preview;
-    uploaded[key] = item.path;
-    $(key === "first" ? "thumbFirst" : "thumbLast").replaceChildren(img);
+    setFrame(key,asset(id).path);
   }
 }
 window.reopenVideo = async function () {
