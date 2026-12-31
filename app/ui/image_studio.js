@@ -20,7 +20,26 @@ Object.assign(studioEnglish,{
   "已重试 2 次，未合成设定图":"Two retries failed. No sheet was saved.",
   "无法启动人物视角检查，请检查 Stargate 安装":"Cannot run the view checker. Check your Stargate installation.",
   "描述同一个人的五官、发型、身材、衣服、鞋和配饰…":"Describe one character’s face, hair, build, outfit, footwear and accessories…",
-  "人物设定图仅支持本机图片生成":"Switch to local rendering for character sheets.",
+  "人物设定图仅支持本机图片生成":"Character sheets are local only.",
+  "运行环境":"Runtime","本机 Mac · Apple Silicon":"Local Mac · Apple Silicon",
+  "配置云端环境…":"Configure cloud runtime…","模型下载…":"Model downloads…",
+  "图片与视频的运行环境独立。云端任务提交前确认上传和费用。":"Image and video runtimes are independent. Confirm uploads and costs before cloud submission.",
+  "人物设定图仅在本机生成，不上传图片和提示词。普通图片的环境选择和视频环境保持不变。":"Character sheets run on this Mac without uploading images or prompts. Regular image and video runtime choices are preserved.",
+  "Ideogram 本机文生图，不上传图片和提示词。普通图片的环境选择保持不变。":"Local Ideogram text-to-image does not upload images or prompts. Your regular image runtime choice is preserved.",
+  "请先配置所选图片云端环境。不会切换视频环境，也不会启动任务。":"Configure the selected image cloud runtime first. This does not switch the video runtime or start a job.",
+  "本机图片模型不可用，请配置模型路径。":"Local image model unavailable. Set its model path.",
+  "已恢复上次的本机设定图参数 · 不会自动启动":"Restored local character-sheet settings · Not submitted",
+  "已恢复上次的图片环境和参数 · 尚未提交":"Restored image runtime and settings · Not submitted",
+  "上次云端环境不支持当前图片工作台，请选择运行环境后再提交。已保留提示词和参数。":"The previous cloud runtime is unsupported here. Choose a runtime before submitting. Prompt and settings are preserved.",
+  "云端图片生成 · 提交前确认上传和费用":"Cloud image generation · Confirm uploads and costs before submitting",
+  "生成图片（云端）":"Generate image (cloud)","按指令编辑（云端）":"Edit image (cloud)","根据底图生成（云端）":"Generate from base (cloud)",
+  "参考图已不可用，请移除后重新添加。":"A reference is unavailable. Remove it and add it again.",
+  "手动蒙版已不可用，请移除后重新添加。":"The manual mask is unavailable. Remove it and add it again.",
+  "Ideogram 不支持人物设定图，请选择 Qwen-Image 2.1 或 MiniMax H3 Image。":"Ideogram cannot create character sheets. Select Qwen-Image 2.1 or MiniMax H3 Image.",
+  "请选择有效的设定图尺寸。":"Select a valid character-sheet size.",
+  "已恢复提示词和参数。模型与上次不同，请检查模型路径。":"Restored prompt and settings. The model differs from the previous job; check its path.",
+  "查看当前图片运行环境。不会更改视频计算资源。":"Choose the image runtime without changing video compute.",
+  "请先移除 Ideogram 的参考图（仅支持文生图）。":"Remove references for Ideogram (text-to-image only).",
   "人物设定图最多 8 张参考图":"Use up to 8 references for a character sheet.",
   "人物设定最多 4200 字":"Use up to 4,200 characters for the description.",
   "四个视角":"Four views",
@@ -81,6 +100,19 @@ imageStudio.innerHTML = `
           <details class="im-model"><summary id="imLabel">图片模型</summary><p id="imPath"></p></details>
           <button id="imSettings">切换模型…</button>
         </div>
+        <div class="im-row im-runtime">
+          <label for="imCompute">运行环境</label>
+          <select id="imCompute" aria-label="运行环境" aria-describedby="imComputeStatus imBlockedReason">
+            <option value="local">本机 Mac · Apple Silicon</option>
+            <option value="hyperstack">Hyperstack · CUDA</option>
+            <option value="colab">Colab · CUDA</option>
+            <option value="deepinfra_ssh">DeepInfra SSH · CUDA</option>
+            <option value="deepinfra">DeepInfra · API</option>
+          </select>
+          <button type="button" id="imComputeConfigure" hidden>配置云端环境…</button>
+        </div>
+        <p id="imComputeStatus" class="im-help im-runtime-note" role="status"></p>
+        <p id="imBlockedReason" class="im-help im-error" role="status" hidden></p>
         <div class="im-modes" role="radiogroup" aria-label="生成方式">
           <label><input type="radio" name="imMode" id="imAuto" value="auto" checked><span>自动</span></label>
           <label><input type="radio" name="imMode" id="imGenerate" value="generate"><span>标准生成</span></label>
@@ -226,7 +258,7 @@ imageStudio.innerHTML = `
   </div>
   </div>`;
 document.body.appendChild(imageStudio);
-const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0 };
+const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local" };
 function imNote(text, bad = false) {
   $("imStatus").textContent = text;
   $("imStatus").classList.toggle("im-error", bad);
@@ -269,6 +301,29 @@ function imStrengthControls(h3,redraw){
   $("imInfluence").max=h3?"1":"0.99";
   $("imStepsTitle").textContent=h3&&redraw?"采样步数上限":"采样步数";
 }
+const imProviders=["local","hyperstack","colab","deepinfra_ssh","deepinfra"];
+const imProviderNames={hyperstack:"Hyperstack · CUDA",colab:"Colab · CUDA",deepinfra_ssh:"DeepInfra SSH · CUDA",deepinfra:"DeepInfra · API"};
+function imLocalOnly(){return $("imSheet").checked||$("imBackend").value==="ideogram"}
+function imProvider(){return imLocalOnly()?"local":imState.preferredCompute}
+function imComputeConfig(){
+  const provider=imProvider();
+  return provider==="local"?{provider:"local"}:window.stargateCompute?.imageConfig?.(provider)||null;
+}
+function imRemote(){return imProvider()!=="local"}
+function imComputeMessage(){
+  return imRemote()?"云端图片生成 · 提交前确认上传和费用":"本机运行 · 不上传图片和提示词";
+}
+function imBlockReason(submission=true){
+  if($("imSheet").checked&&$("imBackend").value==="ideogram")return "Ideogram 不支持人物设定图，请选择 Qwen-Image 2.1 或 MiniMax H3 Image。";
+  if($("imSheet").checked&&!["1152x864","1440x1088","1728x1280"].includes($("imSheetSize").value))return "请选择有效的设定图尺寸。";
+  if(imState.refs.some(r=>r.missing))return "参考图已不可用，请移除后重新添加。";
+  if(!$("imSheet").checked&&imState.mask?.missing)return "手动蒙版已不可用，请移除后重新添加。";
+  if($("imBackend").value==="ideogram"&&imState.refs.length)return "请先移除 Ideogram 的参考图（仅支持文生图）。";
+  if($("imSheet").checked&&imState.refs.length>8)return "人物设定图最多 8 张参考图";
+  if(submission&&imRemote()&&!imComputeConfig())return "请先配置所选图片云端环境。不会切换视频环境，也不会启动任务。";
+  if(submission&&!imRemote()&&!imState.ready)return "本机图片模型不可用，请配置模型路径。";
+  return "";
+}
 function imControls() {
   const sheet=$("imSheet").checked;
   $("imSheetOptions").hidden=!sheet;
@@ -281,13 +336,20 @@ function imControls() {
     $("imLabel").textContent = h3 ? "MiniMax H3 Image" : model.label;
     $("imPath").textContent = $("imPath").title = model.path;
   } else imState.ready = false;
-  const remote=window.stargateCompute?.usesWorkbench();
-  if(remote)imState.ready=true;
-  $("imDevice").textContent = remote?videoCloud.engine():h3 ? "Apple Silicon · Metal" : "Apple Silicon · MLX";
+  const remote=imRemote(), compute=imComputeConfig(), provider=imProvider();
+  if(remote)imState.ready=!!compute;
+  $("imDevice").textContent = remote?(compute?videoCloud.engine(compute):imProviderNames[provider]):ideo?"Apple Silicon · MPS":h3 ? "Apple Silicon · Metal" : "Apple Silicon · MLX";
+  const locked=imLocalOnly();
+  for(const option of $("imCompute").options)option.disabled=locked&&option.value!=="local";
+  $("imCompute").value=provider;
+  $("imComputeConfigure").hidden=!remote;
+  $("imCompute").title="查看当前图片运行环境。不会更改视频计算资源。";
   $("imSteps").disabled = h3;
   $("imQuantize").closest(".im-pair").hidden = $("imAdvanced").hidden = h3;
   if (h3) $("imSteps").value = 6;
   const busy = !!(imState.job || imState.batch);
+  $("imCompute").disabled=busy||imState.loading;
+  $("imComputeConfigure").disabled=busy||imState.loading;
   const multi = $("imBatchCount").valueAsNumber > 1;
   $("imBatchHelp").hidden = !multi;
   $("imBatchSeeds").disabled = !multi || busy;
@@ -300,22 +362,32 @@ function imControls() {
   const enough = $("imSteps").valueAsNumber >= 10;
   const kv = $("imKV").checked;
   $("imRecovery").hidden = busy || imState.loading || !imState.unfinished;
+  $("imReuse").disabled=busy||imState.loading;
   $("imRun").hidden = busy;
-  $("imRun").disabled = imState.loading || !imState.ready || (sheet && (remote || count>limit));
-  $("imRun").textContent = sheet ? "生成设定图" : !count ? "生成图片" : edit ? "按指令编辑" : "根据底图生成";
+  const blocked=imBlockReason();
+  $("imRun").disabled = imState.loading || !imState.ready || !!blocked;
+  $("imRun").title=blocked;
+  $("imRun").textContent = sheet ? "生成设定图" : !count ? (remote?"生成图片（云端）":"生成图片") :
+    edit ? (remote?"按指令编辑（云端）":"按指令编辑") : (remote?"根据底图生成（云端）":"根据底图生成");
+  $("imComputeStatus").textContent=sheet?
+    "人物设定图仅在本机生成，不上传图片和提示词。普通图片的环境选择和视频环境保持不变。" : ideo?
+    "Ideogram 本机文生图，不上传图片和提示词。普通图片的环境选择保持不变。" :
+    "图片与视频的运行环境独立。云端任务提交前确认上传和费用。";
+  $("imBlockedReason").textContent=blocked;
+  $("imBlockedReason").hidden=!blocked;
   $("imStop").hidden = !busy;
   if(!busy)$("imStop").disabled=false;
   if (!busy) $("imProgress").hidden = $("imTiming").hidden = true;
   $("imageStudioButton").classList.toggle("running", busy);
-  $("imCommand").textContent = remote?(videoCloud.provider()==="deepinfra"?"Qwen Image 3.0 Pro":h3?"MiniMax H3 Image · CUDA":"Qwen Image 2.1 · CUDA"):h3 ? "MiniMax H3 Image · Metal" : "mflux-generate-qwen-2.1" + (edit ? "-edit" : "");
-  const native=window.stargateCompute?.tela?.();
+  $("imCommand").textContent = remote?(provider==="deepinfra"?"Qwen Image 3.0 Pro":h3?"MiniMax H3 Image · CUDA":"Qwen Image 2.1 · CUDA"):h3 ? "MiniMax H3 Image · Metal" : "mflux-generate-qwen-2.1" + (edit ? "-edit" : "");
+  const native=remote?compute?.tela:null;
   if(native){
     const label=native.image==="ideogram"?"Ideogram 4.6 dev":"H3 Image · "+(["int4","nvfp4"].includes(native.model)?native.model:"INT8");
     $("imLabel").textContent=label;
-    $("imPath").textContent=$("imPath").title="tela · "+videoCloud.engine();
+    $("imPath").textContent=$("imPath").title="tela · "+videoCloud.engine(compute);
     $("imCommand").textContent=label+" · tela"+(native.size==="canvas"?"":" · "+native.size);
   }
-  if(sheet) $("imCommand").textContent=remote?"人物设定图仅支持本机图片生成":h3?"MiniMax H3 Image · Metal × 4":"Qwen-Image 2.1 · MLX × 4";
+  if(sheet) $("imCommand").textContent=h3?"MiniMax H3 Image · Metal × 4":"Qwen-Image 2.1 · MLX × 4";
   $("imKind").textContent = sheet ? "四个视角" : !count ? "文生图" : edit ? "参考图编辑" : "图生图";
   $("imPrompt").placeholder = sheet ? (count?"已有参考图时可留空，默认沿用原人物和服装。":"描述同一个人的五官、发型、身材、衣服、鞋和配饰…") : count ? "描述要修改的地方，以及希望保留的内容…" : "描述主体、场景、构图和光线…";
   $("imChars").textContent = $("imPrompt").value.length + ($("imSheet").checked?" / 4200":" / 5000");
@@ -324,7 +396,7 @@ function imControls() {
   $("imChoose").textContent = limit === 1 ? "添加底图…" : "添加参考图…";
   $("imClear").hidden = $("imRefs").hidden = !count;
   $("imDragHint").hidden=count<2;
-  $("imRefHint").textContent = sheet && count>limit ? "人物设定图最多 8 张参考图" : count > limit ? "多图请选指令编辑" : count ? count + " / " + limit + " 张"
+  $("imRefHint").textContent = imState.refs.some(r=>r.missing)?"参考图已不可用，请移除后重新添加。":sheet && count>limit ? "人物设定图最多 8 张参考图" : count > limit ? "多图请选指令编辑" : count ? count + " / " + limit + " 张"
     : $("imAuto").checked ? "添加后自动切换到指令编辑" : "最多 " + limit + " 张";
   $("imManual").hidden = sheet || !count;
   $("imMaskPreview").hidden = !imState.mask;
@@ -335,7 +407,7 @@ function imControls() {
   $("imCustom").hidden = sheet || $("imFormat").value !== "custom";
   $("imQuantize").disabled = !!quantized;
   if (quantized) $("imQuantize").value = String(quantized);
-  const cuda=["colab","deepinfra_ssh","hyperstack"].includes(window.stargateCompute?.provider());
+  const cuda=remote&&["colab","deepinfra_ssh","hyperstack"].includes(provider);
   const bits=$("imQuantize").value;
   const cudaHint="CUDA · "+(bits==="6"?"6-bit → INT8":bits==="4"?"NF4":bits==="8"?"INT8":
     $("imPrecision").value==="float16"?"FP16":"BF16");
@@ -346,7 +418,7 @@ function imControls() {
     $("imQuantHint").textContent=$("imCommand").textContent;
   }else $("imQuantHint").textContent = warn;
   $("imQuantHint").hidden = h3 || !warn;
-  if (h3 && !imState.ready && !busy) imNote("需要独立的 H3 Image 模型目录，请在模型路径中设置。",true);
+  if (h3 && !imState.ready && !busy && !remote) $("imBlockedReason").textContent="需要独立的 H3 Image 模型目录，请在模型路径中设置。";
   $("imCfgHint").textContent = edit ? "负面提示词在 CFG 大于 1 时生效。" : "标准生成需要同时设置 CFG 大于 1 和负面提示词才能启用引导。";
   $("imGenerateCache").hidden = edit;
   $("imEditCache").hidden = !edit;
@@ -354,17 +426,18 @@ function imControls() {
   $("imRatio").disabled = !enough;
   if (!enough || !kv) $("imStepCache").checked = false;
   if (!enough) $("imRatio").value = "0";
-  $("imAuto").closest(".im-modes").hidden=ideo;
+  $("imAuto").closest(".im-modes").hidden=ideo&&!sheet;
   $("imMedia").disabled=ideo;
-  $("imSettings").disabled=ideo;
+  $("imSettings").disabled=busy||imState.loading;
+  $("imSettings").textContent=ideo?"模型下载…":"切换模型…";
   if(ideo){
     $("imDevice").textContent="Apple Silicon · MPS";
     $("imCommand").textContent="Ideogram 4.6 dev · INT8 · Euler";
     $("imKind").textContent="文生图";
-    $("imRun").disabled=!!(remote || count || !imState.ready || imState.loading);
-    $("imRun").textContent="生成图片";
+    $("imRun").disabled=!!(blocked||count||!imState.ready||imState.loading);
+    $("imRun").textContent=sheet?"生成设定图":"生成图片";
     $("imChoose").disabled=true;
-    $("imRefHint").textContent=remote?"请切换到本机":count?"请清空参考图":!imState.ready?"模型尚未安装完整":"仅文生图 · CFG 1";
+    $("imRefHint").textContent=count?"请清空参考图":!imState.ready?"模型尚未安装完整":"仅文生图 · CFG 1";
     $("imQuantize").closest(".im-pair").hidden=$("imAdvanced").hidden=$("imQuantHint").hidden=true;
     $("imEditControls").hidden=$("imBaseControls").hidden=$("imManual").hidden=true;
   }
@@ -404,6 +477,7 @@ function imApplyOptions(p) {
   $("imKV").checked = p.use_kv_cache ?? true;
   $("imStepCache").checked = p.use_step_cache ?? false;
   $("imRatio").value = String(p.step_cache_ratio ?? 0);
+  imState.previousEngine=$("imBackend").value;
   imControls();
 }
 function imSetManual(mask,settings={}) {
@@ -451,7 +525,8 @@ function imReferences(refs) {
     img.draggable=false;
     thumb.draggable=true;
     thumb.dataset.idx=index;
-    thumb.title = "移除第 " + (index + 1) + " 张图片";
+    thumb.title = ref.missing?"参考图已不可用，请移除后重新添加。":"移除第 " + (index + 1) + " 张图片";
+    thumb.classList.toggle("im-missing-ref",!!ref.missing);
     thumb.setAttribute("aria-label", thumb.title);
     thumb.append(img);
     thumb.onclick = () => imReferences(imState.refs.filter(x => x !== ref));
@@ -461,7 +536,8 @@ function imReferences(refs) {
 }
 function imReadOptions() {
   const sheet=$("imSheet").checked;
-  if(sheet && window.stargateCompute?.usesWorkbench())throw Error("人物设定图仅支持本机图片生成");
+  const blocked=imBlockReason(false);
+  if(blocked)throw Error(blocked);
   if(sheet && imState.refs.length>8)throw Error("人物设定图最多 8 张参考图");
   if(sheet && $("imPrompt").value.trim().length>4200)throw Error("人物设定最多 4200 字");
   const edit = imEngine() === "edit";
@@ -488,7 +564,7 @@ function imReadOptions() {
     throw new Error("请先输入提示词");
   }
   if ($("imBackend").value==="ideogram"){
-    if(count || sheet || window.stargateCompute?.usesWorkbench()) throw Error("本机 Ideogram 仅支持文生图");
+    if(count || sheet || imRemote()) throw Error("本机 Ideogram 仅支持文生图");
     return {mode:"image",image_engine:"ideogram",prompt:params.prompt,width,height,steps:params.steps,seed:params.seed};
   }
   if (!edit && count > 1) throw new Error("标准生成只支持一张底图。请移除多余图片或切到指令编辑。");
@@ -668,7 +744,7 @@ async function refreshImages(prefer = null) {
   imState.unfinished = data.unfinished || null;
   if (!imState.job && !imState.batch) {
     if (imState.unfinished) imState.lastJob = imState.unfinished.job_id;
-    if (window.stargateCompute?.usesWorkbench()) imNote("云端生成 · 提交前确认提示词和图片");
+    if (imRemote()) imNote(imComputeMessage());
     else if (!imState.ready && $("imBackend").value === "qwen") imNote(m.error || "请设置图片模型目录", true);
     else if (imState.unfinished) imNote(imState.unfinished.reason, true);
     else imNote("本机运行 · 不上传图片和提示词");
@@ -750,9 +826,27 @@ $("imBackend").onchange = () => {
     $("imInfluence").value=imState.qwenInfluence || "0.6";
   }
   imState.previousEngine=$("imBackend").value;
-  if (!imState.job) imNote(window.stargateCompute?.usesWorkbench()?"云端生成 · 提交前确认提示词和图片":"本机运行 · 不上传图片和提示词");
+  if (!imState.job) imNote(imComputeMessage());
   imControls();
 };
+$("imCompute").onchange=()=>{
+  if(imLocalOnly()||imState.job||imState.batch||imState.loading){imControls();return}
+  const choice=$("imCompute").value;
+  if(!imProviders.includes(choice))return;
+  imState.preferredCompute=choice;
+  window.stargateCompute?.chooseImage?.(choice);
+  imNote(imComputeMessage());imControls();
+};
+$("imComputeConfigure").onclick=()=>{
+  if(imRemote()&&!imState.job&&!imState.batch&&!imState.loading)window.stargateCompute?.configureImage?.(imProvider());
+};
+window.addEventListener("imagecomputechange",e=>{
+  if(!imLocalOnly()&&imProviders.includes(e.detail?.provider)){
+    imState.preferredCompute=e.detail.provider;
+    if(!imState.job&&!imState.batch)imNote(imComputeMessage());
+    imControls();
+  }
+});
 $("imClose").onclick = () => imageStudio.close();
 imageStudio.addEventListener("close",()=>{
   if(imageStudio.open)return;
@@ -760,7 +854,7 @@ imageStudio.addEventListener("close",()=>{
   $("imOutput").removeAttribute("src");
   imUpdateSheetPreview();
 });
-$("imSettings").onclick = () => window.showModelPaths("image");
+$("imSettings").onclick = () => window.showModelPaths($("imBackend").value==="ideogram"?"downloads":"image");
 $("imChoose").onclick = () => $("imFile").click();
 $("imClear").onclick = () => imReferences([]);
 $("imFile").onchange = () => {
@@ -830,7 +924,7 @@ async function imSubmitNext(batch) {
   imNote("正在检查图片模型…");
   try {
     const params={...batch.params,seed:batch.seeds[batch.saved]};
-    const data=await videoCloud.submit({params});
+    const data=await videoCloud.submit({params},batch.compute,true);
     if (!data.job_id) throw Error("未收到图片任务编号，请检查图片库再重试");
     batch.ids.push(data.job_id);
     imState.unfinished=null;
@@ -863,7 +957,7 @@ async function imCompleteItem(batch,id,job) {
   await imSubmitNext(batch);
 }
 $("imRun").onclick = async () => {
-  if (imState.batch || imState.job || imState.loading || !imState.ready) return;
+  if (imState.batch || imState.job || imState.loading || !imState.ready || imBlockReason()) return;
   try {
     const params = imReadOptions();
     const seeds=imBatchPlan(params.seed,$("imBatchCount").valueAsNumber,$("imBatchSeeds").value);
@@ -875,7 +969,7 @@ $("imRun").onclick = async () => {
       params.mask_feather=$("imMaskFeather").valueAsNumber;
     }
     ++imageRevision;
-    const batch=imState.batch={params,seeds,ids:[],saved:0,stopped:false};
+    const batch=imState.batch={params,compute:imComputeConfig(),seeds,ids:[],saved:0,stopped:false};
     imBatchStatus(batch);
     imState.loading = true;
     imControls();
@@ -909,21 +1003,29 @@ $("imStop").onclick = async () => {
 $("imReveal").onclick = () =>
   window.webkit.messageHandlers.folders.postMessage("image:" + imState.selected.name);
 function restoreImageSettings(p, recovery = false) {
-  if (!p || imState.loading || (recovery && imState.job)) return;
+  if (!p || imState.loading || imState.job || imState.batch) return;
   if (recovery) {
     if (($("imPrompt").value || imState.refs.length) && !studioLocale.confirm("用上次任务替换当前的提示词、参考图和参数？不会启动生成。")) return;
     imState.lastJob = p.job_id;
   } else if ((imState.refs.some(r => !r.path) || (imState.mask && !imState.mask.path)) && !studioLocale.confirm("复用时会替换当前选择的参考图，继续吗？")) return;
   $("imPrompt").value = p.prompt || "";
-  imReferences((p.sources || []).map(path => ({path, url: API + "/api/asset/" + encodeURIComponent(path)})));
+  const missing=new Set(p.missing_sources||[]);
+  imReferences((p.sources || []).map(path => ({path,missing:missing.has(path), url: API + "/api/asset/" + encodeURIComponent(path)})));
   imApplyOptions(p);
+  // Restore only the declared compatible environment type. A saved cloud
+  // job does not re-activate an old node or copy a stale target/credential.
+  if(!imLocalOnly()&&imProviders.includes(p.compute_provider))imState.preferredCompute=p.compute_provider;
+  if(!imLocalOnly()&&p.compute_provider==="unsupported")imState.preferredCompute="local";
   imSetManual(p.manual_mask && imState.refs.length ?
-    {path:p.manual_mask,url:API+"/api/asset/"+encodeURIComponent(p.manual_mask)} : null,p);
+    {path:p.manual_mask,missing:!!p.missing_mask,url:API+"/api/asset/"+encodeURIComponent(p.manual_mask)} : null,p);
+  imControls();
   imageStudio.querySelector(".im-scroll").scrollTop = 0;
   if (imState.job) return;
-  const changed = p.image_path && (p.image_engine==="h3" ? imState.h3 : imState.model)?.path !== p.image_path;
-  imNote(changed ? "模型与上次不同，请检查模型路径。" :
-    recovery ? "已恢复参数和参考图 · 尚未重试" : "已复用生成方式、参数和参考图", !!changed);
+  const changed = !imRemote()&&p.image_path && (p.image_engine==="h3" ? imState.h3 : p.image_engine==="ideogram"?imState.ideogram:imState.model)?.path !== p.image_path;
+  imNote(changed ? "已恢复提示词和参数。模型与上次不同，请检查模型路径。" :
+    p.character_sheet?"已恢复上次的本机设定图参数 · 不会自动启动":
+    p.compute_provider==="unsupported"?"上次云端环境不支持当前图片工作台，请选择运行环境后再提交。已保留提示词和参数。":
+    "已恢复上次的图片环境和参数 · 尚未提交", !!changed||p.compute_provider==="unsupported");
 }
 $("imReuse").onclick = () => restoreImageSettings(imState.selected);
 $("imRecovery").onclick = () => restoreImageSettings(imState.unfinished, true);

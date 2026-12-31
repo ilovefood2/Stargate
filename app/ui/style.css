@@ -2809,3 +2809,11 @@ html:lang(en) .vg-skel { flex-wrap: wrap; }
 #cloudComparison button:disabled { opacity:.6; cursor:default; }
 #cloudComparison footer { margin-top:10px; }
 #cloudCompare[hidden] { display:none; }
+
+/* Image compute is a separate choice; keep the local-only explanation and
+   actionable block message visible even after restoring job settings. */
+#imageStudio .im-runtime { flex-wrap:wrap; align-items:center }
+#imageStudio .im-runtime select { min-width:0; flex:1 1 150px; max-width:100% }
+#imageStudio .im-runtime-note { margin:5px 0 8px; line-height:1.45 }
+#imageStudio #imBlockedReason { color:var(--red); margin:0 0 8px; line-height:1.45 }
+#imageStudio .im-missing-ref { outline:2px solid var(--red); outline-offset:-2px }

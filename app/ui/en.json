@@ -125,6 +125,8 @@
   "包含参考视频原声": "Include original reference audio",
   "生成 MAGI-2 视频": "Generate MAGI-2 video",
   "核对 MAGI-2 云端任务": "Review MAGI-2 cloud job",
+  "生成 MAGI-2 视频（云端）": "Generate MAGI-2 video (cloud)",
+  "生成视频（云端）": "Generate video (cloud)",
   "请检查 MAGI-2 采样参数": "Check MAGI-2 sampling settings",
   "MAGI-2 仅支持文生、首帧和参考生成。": "MAGI-2 supports text, first frame and reference modes only.",
   "此模式不支持 MAGI-2，已切回 H3": "Switched to H3. MAGI-2 does not support this mode.",

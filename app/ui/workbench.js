@@ -66,7 +66,7 @@ function syncGenerateButton() {
   const e = $("btnGenerate"),
     t = state.activeJobs.length;
   ((e.disabled = !state.serviceReady || t >= 8 || !!state.catalogLoading || !!state.submitting || mediaImports.size>0),
-    ($("genLabel").textContent = mediaImports.size ? "正在导入素材…" : t ? "加入队列 · " + t : "生成视频"),
+    ($("genLabel").textContent = mediaImports.size ? "正在导入素材…" : state.submitting ? "正在准备…" : t ? "加入队列 · " + t : window.stargateCompute?.active?.()?"生成视频（云端）":"生成视频"),
     (e.title = state.serviceReady
       ? t
         ? "依次执行，避免占满内存"
@@ -76,7 +76,7 @@ function syncGenerateButton() {
     ($("btnStop").style.display = t ? "block" : "none"));
   if(window.magiStudio?.active?.()){
     e.disabled ||= window.magiStudio.blocked();
-    if(!mediaImports.size)$("genLabel").textContent=window.stargateCompute.provider()==="local"?"生成 MAGI-2 视频":"核对 MAGI-2 云端任务";
+    if(!mediaImports.size&&!state.submitting&&!t)$("genLabel").textContent=window.stargateCompute.provider()==="local"?"生成 MAGI-2 视频":"生成 MAGI-2 视频（云端）";
     if($("miError").textContent)e.title=$("miError").textContent;
   }
   window.updateWorkflowSummary?.();

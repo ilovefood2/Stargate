@@ -1,0 +1,123 @@
+// Full bundled image + compute UI; all queue, SSH and review calls synthetic.
+const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
+const base=path.join(__dirname,".."),read=f=>fs.readFileSync(path.join(base,f),"utf8"),tick=()=>new Promise(r=>setImmediate(r));
+const dom=new JSDOM(read("ui/index.html"),{url:"http://localhost/mock/",runScripts:"outside-only",pretendToBeVisual:true});
+const w=dom.window,$=id=>w.document.getElementById(id),calls=[];
+w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
+w.HTMLDialogElement.prototype.close=function(answer){this.open=false;this.returnValue=answer;this.dispatchEvent(new w.Event("close"))};
+w.HTMLMediaElement.prototype.pause=w.HTMLMediaElement.prototype.load=w.HTMLElement.prototype.scrollIntoView=()=>{};
+w.confirm=()=>true;
+const ref="a".repeat(32)+".png", mask="b".repeat(32)+".png";
+const sheet={job_id:"20261231-001122-aabbccdd",character_sheet:true,image_engine:"edit",width:1440,height:1088,seed:42,steps:40,quantize:4,prompt:"Fictional character",sources:[ref],compute_provider:"local",missing_sources:[]};
+const cloudState={installed:{hyperstack:true,deepinfra_ssh:true,deepinfra:true,colab:true,runpod:true,modal:true},
+  hyperstack:{key:true,rates:{},node:{id:"fixture-node",target:{address:"ubuntu@fixture.invalid",port:22,fingerprint:"SHA256:fixture"},
+    python:"3.12.1",venv:true,disk:100*1024**3,cards:[{gpu:"A100",index:0,total:81920,free:81000}]}},
+  ssh:{key:true,rates:{},node:null},tela_gpus:{},gpus:{colab:["A100"],hyperstack:["A100"]},colab_high_ram:["A100"]};
+let modelReady=true,unfinished=sheet;
+w.fetch=async(url,r)=>{
+  const route=new URL(url).pathname.replace("/mock",""),body=JSON.parse(r?.body||"{}");calls.push({route,body});
+  let response={};
+  if(route==="/api/cloud")response=cloudState;
+  else if(route==="/api/images")response={model:{bytes:modelReady?1:0,label:"Qwen",path:"mock-Qwen"},h3:{bytes:1,label:"H3",path:"mock-H3"},ideogram:{bytes:1,label:"Ideogram"},items:[],unfinished};
+  else if(route==="/api/generate")response={job_id:"local-job"};
+  else if(route==="/api/cloud/prepare"){assert.equal(body.params.mode,"image");response={ticket:"cloud-ticket",cloud:body.cloud,workbench:true,photos:[],model:"Synthetic image",width:body.params.width,height:body.params.height,seed:body.params.seed,prompt:body.params.prompt,weights:{base:"fixture"}}}
+  else if(route==="/api/cloud/confirm")response={job_id:"cloud-job"};
+  else if(route.startsWith("/api/job/"))response={status:"queued",ahead:1,elapsed:0};
+  else if(route==="/api/cloud/discard")response={ok:true};
+  return {ok:true,json:async()=>response};
+};
+const scripts=read("webui.py").split("SCRIPTS = (")[1].split(")")[0].match(/[a-z_]+\.js/g).filter(n=>n!=="start.js");
+w.eval("const studioEnglish="+read("ui/en.json")+";\n"+scripts.map(f=>read("ui/"+f)).join("\n;\n")+
+"; checkService=()=>Promise.resolve();refreshComputeCatalog=()=>Promise.resolve();window.ex={videoCloud,imState,imControls,imReadOptions,restoreImageSettings,imReferences,refreshImages,syncGenerateButton,state};");
+const ex=w.ex,im=ex.imState;
+const change=(id,value)=>{const el=$(id);el.value=value;el.dispatchEvent(new w.Event("change",{bubbles:true}))};
+const count=route=>calls.filter(c=>c.route===route).length;
+function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.loading=false;ex.imControls()}
+(async()=>{
+  // Global video setting remains Hyperstack; restore a local-only sheet.
+  $("computeButton").click();await tick();change("computeProvider","hyperstack");
+  $("computeMinutes").value="47";$("computeRate").value="1.25";
+  $("computeApply").click();assert.equal(ex.videoCloud.provider(),"hyperstack");
+  await w.showImageStudio();
+  $("imRecovery").click();
+  assert.equal($("imCompute").value,"local");
+  assert.equal($("imCompute").querySelector('[value="hyperstack"]').disabled,true);
+  assert.match($("imComputeStatus").textContent,/仅在本机生成/);
+  assert.match($("imDevice").textContent,/Apple Silicon/);
+  assert.equal($("imRun").disabled,false);
+  const restored=ex.imReadOptions();
+  assert.equal(restored.character_sheet,true);assert.equal(restored.seed,42);assert.equal(restored.steps,40);
+  assert.equal($("imPrompt").value,sheet.prompt);assert.equal(im.refs[0].path,ref);
+  assert.equal(ex.videoCloud.provider(),"hyperstack");assert.equal(count("/api/generate"),0);
+  await $("imRun").onclick();await tick();
+  assert.equal(count("/api/generate"),1);assert.equal(count("/api/cloud/prepare"),0);
+  const local=calls.find(c=>c.route==="/api/generate").body;
+  assert.equal(local.params.character_sheet,true);assert.equal(local.params.seed,42);assert.equal(local.params.sources[0],ref);
+  assert.equal(local.cloud,undefined);assert.equal($("imCompute").disabled,true);
+  change("imCompute","hyperstack");assert.equal($("imCompute").value,"local");
+  endMockJob();
+
+  // Explicit regular image cloud choice inherits current pinned node once.
+  $("imAuto").click();change("imCompute","hyperstack");
+  assert.equal(ex.videoCloud.imageConfig("hyperstack").minutes,47);
+  assert.equal($("imRun").disabled,false);assert.match($("imRun").textContent,/云端/);
+  $("imSheet").click();assert.equal($("imCompute").value,"local");
+  $("imAuto").click();assert.equal($("imCompute").value,"hyperstack"); // local-only override preserved the preference
+
+  // Configure the IMAGE runtime separately, then change only VIDEO runtime.
+  $("imComputeConfigure").click();await tick();
+  assert.match($("computeTitle").textContent,/图片运行环境/);
+  $("computeMinutes").value="61";$("computeRate").value="2.25";$("computeApply").click();
+  assert.equal(ex.videoCloud.imageConfig("hyperstack").minutes,61);
+  $("computeButton").click();await tick();change("computeProvider","local");$("computeApply").click();
+  assert.equal(ex.videoCloud.provider(),"local");assert.equal($("imCompute").value,"hyperstack");
+  const paid=$("imRun").onclick();await tick();
+  assert.equal(count("/api/cloud/prepare"),1);assert.equal(count("/api/cloud/confirm"),0);
+  assert.equal(calls.find(c=>c.route==="/api/cloud/prepare").body.cloud.minutes,61);
+  assert.equal($("computeReview").open,true);$("reviewCancel").click();await paid;
+  assert.equal(count("/api/cloud/discard"),1);assert.equal(count("/api/cloud/confirm"),0);
+  const accepted=$("imRun").onclick();await tick();$("reviewApprove").click();await accepted;await tick();
+  assert.equal(count("/api/cloud/confirm"),1);assert.equal(count("/api/generate"),1);endMockJob();
+
+  // Restore a normal cloud record without changing video settings; an old
+  // unconfigured cloud provider needs explicit setup, not a stale target.
+  ex.restoreImageSettings({...sheet,character_sheet:false,compute_provider:"hyperstack"});
+  assert.equal($("imCompute").value,"hyperstack");assert.equal($("imRun").disabled,false);
+  ex.restoreImageSettings({...sheet,character_sheet:false,compute_provider:"colab"});
+  assert.equal($("imCompute").value,"colab");assert.equal($("imRun").disabled,true);
+  assert.equal($("imComputeConfigure").hidden,false);assert.match($("imBlockedReason").textContent,/配置/);
+  assert.equal(ex.videoCloud.provider(),"local");
+  ex.restoreImageSettings({...sheet,character_sheet:false,compute_provider:"local"});
+  assert.equal($("imCompute").value,"local");assert.equal($("imRun").disabled,false);
+  // Missing assets or a missing local model stop submission, not silent fallback.
+  ex.restoreImageSettings({...sheet,missing_sources:[ref]});
+  assert.equal($("imRun").disabled,true);assert.match($("imBlockedReason").textContent,/参考图已不可用/);
+  $("imRefs").querySelector("button").click();
+  assert.equal($("imRun").disabled,false);assert.equal($("imPrompt").value,sheet.prompt);
+  im.model.bytes=0;ex.imControls();assert.equal($("imRun").disabled,true);
+  assert.equal($("imSettings").disabled,false);assert.match($("imBlockedReason").textContent,/模型/);
+  im.model.bytes=1;ex.imControls();assert.equal($("imRun").disabled,false);
+  ex.restoreImageSettings({...sheet,character_sheet:true,image_engine:"ideogram"});
+  assert.equal($("imRun").disabled,true);assert.match($("imBlockedReason").textContent,/Ideogram/);
+  change("imBackend","qwen");assert.equal($("imRun").disabled,false);
+  ex.restoreImageSettings({...sheet,character_sheet:false,manual_mask:mask,missing_mask:true});
+  assert.equal($("imRun").disabled,true);assert.match($("imBlockedReason").textContent,/蒙版/);
+  $("imMaskRemove").click();assert.equal($("imRun").disabled,false);
+  // Bilingual runtime controls, no prompt mutation.
+  ex.restoreImageSettings(sheet);w.setInterfaceLanguage("en");await tick();
+  assert.match($("imComputeStatus").textContent,/Character sheets run on this Mac/);
+  assert.equal($("imCompute").options[0].textContent,"Local Mac · Apple Silicon");
+  assert.equal($("imRun").textContent,"Generate sheet");assert.equal($("imPrompt").value,sheet.prompt);
+  w.setInterfaceLanguage("zh-Hans");await tick();
+  assert.match($("imComputeStatus").textContent,/仅在本机生成/);
+  assert.equal($("imRun").textContent,"生成设定图");
+  // MAGI idle/queued actions do not refer to reviewing an already completed job.
+  $("computeButton").click();await tick();change("computeProvider","hyperstack");$("computeApply").click();
+  const savedMagi=w.magiStudio;w.magiStudio={active:()=>true,blocked:()=>false};
+  ex.state.serviceReady=true;ex.state.activeJobs=[];ex.state.submitting=false;ex.syncGenerateButton();
+  assert.equal($("genLabel").textContent,"生成 MAGI-2 视频（云端）");
+  ex.state.activeJobs=[{id:"fixture"}];ex.syncGenerateButton();assert.match($("genLabel").textContent,/加入队列/);
+  ex.state.activeJobs=[];ex.state.submitting=true;ex.syncGenerateButton();assert.match($("genLabel").textContent,/正在准备/);
+  w.magiStudio=savedMagi;w.close();
+  console.log("PASS independent image compute, local-only recovery, cloud review, separate configs, missing inputs, busy queue, bilingual CTA");
+})().catch(e=>{console.error(e);w.close();process.exitCode=1});

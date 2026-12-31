@@ -286,11 +286,28 @@ def picture_settings(data):
     if not isinstance(sources,list):sources=[]
     photo["sources"]=[s for s in sources[:10] if isinstance(s,str) and
                       re.fullmatch(r"[0-9a-f]{32}\.(?:jpe?g|webp|png)",s)]
+    # Restore only a safe provider enum, never an endpoint, node ID, cost
+    # approval or previous cloud target. Local-only modes override it in UI.
+    cloud=data.get("cloud_render")
+    provider=cloud.get("provider") if isinstance(cloud,dict) else None
+    if photo.get("character_sheet") or isinstance(data.get("backend"),str) and data["backend"]!="cloud":
+        photo["compute_provider"]="local"
+    elif provider in ("hyperstack","colab","deepinfra_ssh","deepinfra"):
+        photo["compute_provider"]=provider
+    elif data.get("backend")=="cloud":
+        photo["compute_provider"]="unsupported"
+    def unavailable(name):
+        try:
+            p=g.RUNTIME/"uploads"/name
+            return p.is_symlink() or not p.is_file() or p.stat().st_size<=0
+        except OSError:return True
+    photo["missing_sources"]=[name for name in photo["sources"] if unavailable(name)]
     mask=data.get("manual_mask")
     if photo["sources"] and isinstance(mask,str) and re.fullmatch(r"[0-9a-f]{32}\.(?:jpe?g|png|webp)",mask):
         feather=data.get("mask_feather",0)
         if type(feather) is int and 0<=feather<=64:
-            photo.update(manual_mask=mask,mask_invert=data.get("mask_invert") is True,mask_feather=feather)
+            photo.update(manual_mask=mask,mask_invert=data.get("mask_invert") is True,mask_feather=feather,
+                         missing_mask=unavailable(mask))
     return photo
 
 def image_failure(lines, fallback="上次图片任务未完成"):

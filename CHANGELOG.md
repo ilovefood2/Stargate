@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.38.2 · Build 59 (development / 开发版)
+
+**English** — Image Studio has its own runtime selection and cloud configuration, independent from video compute. Local-only character sheets and Ideogram use the local Mac with a clear explanation; cloud options are disabled for incompatible modes and regular image runtime preferences are retained when switching back. Restoring image settings keeps the saved compatible runtime type, prompt, references and parameters without reusing old cloud credentials or starting work. Missing local models, references or configuration are reported explicitly. Cloud image submissions still require individual upload and cost approval. Idle cloud video and MAGI-2 buttons now describe generating the next video rather than reviewing an already completed job.
+
+**中文** — 图片工作台独立选择本机或云端运行环境，配置不影响视频工作台。人物设定图及本机 Ideogram 只在 Mac 运行，显示原因并禁用不兼容的云端选项；返回普通图片模式仍保留原选择。恢复图片任务保留兼容的环境类型、提示词、参考图和参数，不恢复旧云端凭据、不自动生成；未配置的环境、缺失模型和参考素材明确提示。云端图片仍须逐项确认上传和费用。闲置或完成任务后的云端/MAGI-2 按钮表示开始生成下一条视频，不再误写为核对上一条任务。
+
 ## [2.38.1](https://github.com/ilovefood2/Stargate/releases/tag/v2.38.1) · Build 58
 
 **English** — Hyperstack MAGI-2, H3 refinement and BF16 now check the separate mounted ephemeral block device before review and before uploading media. If a fresh mounted disk has no private `/ephemeral/data`, confirm to initialize only that missing directory with the current SSH user's ownership and 0700 permissions. Existing directories, wrong/missing mounts and unavailable admin privileges fail closed without changing disks. MAGI-2 initializes its model subdirectory before installing its isolated environment, reuses a verified working environment, resumes a safely initialized incomplete pinned Git checkout, and reports precise setup stages. Hibernation can still discard ephemeral models: missing dependencies and weights require a normal authorized download.

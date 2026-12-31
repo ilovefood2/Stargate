@@ -1,4 +1,4 @@
-// Compute selection is session-only. Never activate it by restoring a draft or a history item.
+// Video compute and image compute are independent, session-only selections. Neither restores or rents a cloud node automatically.
 const videoCloud = (() => {
   const tr=(zh,en)=>document.documentElement.lang==="en"?en:zh;
   const names={local:"Mac",colab:"Colab",runpod:"RunPod",modal:"Modal",deepinfra:"DeepInfra",deepinfra_ssh:"DeepInfra SSH",hyperstack:"Hyperstack SSH"};
@@ -20,15 +20,32 @@ const videoCloud = (() => {
   review.id="computeReview";
   review.setAttribute("aria-labelledby","reviewTitle");
   document.body.append(dialog,review);
-  Object.assign(studioEnglish,{"计算资源":"Compute","每个云端任务需确认上传和费用":"Review uploads and costs before each cloud job",
+  Object.assign(studioEnglish,{"计算资源":"Compute","提交前需确认上传和费用":"Confirm uploads and costs before submission",
     "云端生成 · 提交前确认提示词和图片":"Cloud render · review prompt and images before submitting",
     "未确认 GPU 已释放，请检查云平台控制台":"GPU release unconfirmed. Check your provider console."});
   const initialText=footer?.textContent;
-  let selected={provider:"local",gpu:"auto",profile:"auto",cache:false,minutes:45,rate:0};
+  const defaults=provider=>({provider,gpu:"auto",profile:"auto",cache:false,minutes:45,rate:0});
+  const clone=c=>JSON.parse(JSON.stringify(c));
+  let selected=defaults("local");
+  // A regular image mode remembers its own selected provider in this window.
+  // Copy a verified video configuration only following explicit image selection.
+  // Do not persist node IDs, cloud selections, or credentials across launches.
+  const imageProviders=["local","hyperstack","colab","deepinfra_ssh","deepinfra"];
+  const imageConfigs=new Map();
+  let editing=null,opening=false;
+  const dialogConfig=()=>editing?.config||selected;
+  const imageConfig=provider=>provider==="local"?defaults("local"):
+    imageConfigs.has(provider)?clone(imageConfigs.get(provider)):null;
+  function chooseImage(provider){
+    if(!imageProviders.includes(provider))return null;
+    if(provider!=="local"&&!imageConfigs.has(provider)&&selected.provider===provider)
+      imageConfigs.set(provider,clone(selected));
+    return imageConfig(provider);
+  }
   let details,sshPanel,colabInfo=null,verification=0;
   let runtime=null,colabBusy=false,releasing=false,failedRelease=null;
   let failedJob=null,acknowledgedJob=null;
-  const needsRecovery=()=>!runtime&&selected.provider==="colab"&&!selected.web&&failedJob&&failedJob!==acknowledgedJob;
+  const needsRecovery=(config=selected)=>!runtime&&config.provider==="colab"&&!config.web&&failedJob&&failedJob!==acknowledgedJob;
   const runtimeBar=document.createElement("button");
   runtimeBar.type="button";
   runtimeBar.id="colabIndicator";
@@ -139,7 +156,7 @@ const videoCloud = (() => {
   async function scanWeb(refresh=true){
     if(!usingWeb()||!details.installed.colab)return;
     clearTimeout(webTimer);
-    const seq=++scanId,select=$("webTargets"),prior=select.value||selected.web;
+    const seq=++scanId,select=$("webTargets"),prior=select.value||dialogConfig().web;
     const current=()=>seq===scanId&&dialog.open&&usingWeb();
     webReady=null;
     $("webRefresh").disabled=true;
@@ -317,7 +334,7 @@ const videoCloud = (() => {
     $("computeBalance").disabled=false;
     showAccount();
   }
-  const usesWorkbench=()=>!!selected.tela||isSSH(selected.provider)||["colab","deepinfra"].includes(selected.provider);
+  const usesWorkbench=(config=selected)=>!!config.tela||isSSH(config.provider)||["colab","deepinfra"].includes(config.provider);
   const login=value=>window.webkit.messageHandlers.folders.postMessage("cloudLogin:"+value);
   const status={};
   const showAccount=()=>{$("computeAccount").textContent=status[$("computeProvider").value]||tr("尚未验证","Not checked")};
@@ -359,7 +376,7 @@ const videoCloud = (() => {
     modal:tr("将创建或复用 Modal 卷 stargate-h3-cache，存储可能持续计费。","Create or reuse Modal volume stargate-h3-cache. Storage charges may continue."),
     runpod:tr("将创建或复用 120 GB 网络卷 stargate-h3-cache，释放 GPU 后卷仍计费。","Create or reuse a 120 GB network volume, stargate-h3-cache. Storage is billed after GPU release.")
   })[provider];
-  const engine=()=>selected.tela?"tela 0.6.3 · "+selected.gpu:({colab:"Colab · CUDA",deepinfra_ssh:"DeepInfra SSH · CUDA",hyperstack:"Hyperstack · CUDA",deepinfra:"DeepInfra · API",modal:"Modal · CUDA",runpod:"RunPod · CUDA"})[selected.provider]||tr("Apple Silicon · 本地推理","Apple Silicon · Local");
+  const engine=(config=selected)=>config.tela?"tela 0.6.3 · "+config.gpu:({colab:"Colab · CUDA",deepinfra_ssh:"DeepInfra SSH · CUDA",hyperstack:"Hyperstack · CUDA",deepinfra:"DeepInfra · API",modal:"Modal · CUDA",runpod:"RunPod · CUDA"})[config.provider]||tr("Apple Silicon · 本地推理","Apple Silicon · Local");
   function draw(){
     const c=selected;
     showRuntimeBar();
@@ -368,10 +385,10 @@ const videoCloud = (() => {
     $("computeValue").textContent=c.provider==="local"?"Mac · Metal / MPS":names[c.provider]+" · "+(c.provider==="deepinfra"?"API":c.gpu==="auto"?(c.provider==="colab"?tr("自动","Auto"):"H100"):c.gpu)+(isSSH(c.provider)?" #"+c.index:c.web?tr(" · 网页"," · Web"):c.provider==="colab"?ramLabel(c.gpu):"");
     if(c.tela)$("computeValue").textContent+=" · tela";
     if(c.public_project)$("computeValue").textContent+=tr(" · 公共 API"," · Public API");
-    if(footer)footer.textContent=c.provider==="local"?initialText:c.web?webBilling():"每个云端任务需确认上传和费用";
+    if(footer)footer.textContent=c.provider==="local"?initialText:c.web?webBilling():"提交前需确认上传和费用";
   }
   function controls(reset){
-    const name=$("computeProvider").value;
+    const name=$("computeProvider").value,config=dialogConfig();
     stopScanning();
     if(reset){
       $("computePublic").checked=false;
@@ -379,7 +396,7 @@ const videoCloud = (() => {
       webCards=[];
       $("webTargets").replaceChildren();
       const timeout=$("computeMinutes");
-      timeout.value=name===selected.provider?selected.minutes:name==="colab"?timeout.max:45;
+      timeout.value=name===config.provider?config.minutes:name==="colab"?timeout.max:45;
     }
     resetProject();
     const local=name==="local",recovering=name==="colab"&&runtime?.public_api===true;
@@ -407,11 +424,11 @@ const videoCloud = (() => {
     $("webPanel").hidden=!web;
     $("managedKeep").hidden=web||publicApi;
     $("fallbackBox").hidden=web||publicApi||!!runtime;
-    $("computeFallback").checked=!publicApi&&(selected.fallback??true);
+    $("computeFallback").checked=!publicApi&&(config.fallback??true);
     $("computeGPU").disabled=false;
     $("computeCache").disabled=publicApi||colab&&!!runtime;
     $("computeKeep").disabled=publicApi||!!runtime;
-    $("computeKeep").checked=colab&&!publicApi&&(!!runtime||!!selected.keep);
+    $("computeKeep").checked=colab&&!publicApi&&(!!runtime||!!config.keep);
     $("computeCacheLabel").textContent=colab?tr("用 Google Drive 跨环境缓存模型","Cache weights on Google Drive across runtimes"):tr("跨任务保留模型缓存","Keep model weights between jobs");
     $("computeGPU").parentElement.hidden=apiMode||web;
     $("computeProfile").parentElement.hidden=apiMode||colab||ssh;
@@ -434,11 +451,11 @@ const videoCloud = (() => {
     const gpu=$("computeGPU");
     gpu.onchange=null;
     $("computeEligibility").hidden=true;
-    if(colab)colabGpus(reset||selected.provider!=="colab"?defaultColab():selected.gpu);
+    if(colab)colabGpus(reset||config.provider!=="colab"?defaultColab():config.gpu);
     else{
       gpu.replaceChildren(new Option(tr("自动 · H100","Auto · H100"),"auto"),
         ...(details.gpus[name]||[]).map(id=>new Option(id,id)));
-      gpu.value=reset?"auto":selected.gpu;
+      gpu.value=reset?"auto":config.gpu;
     }
     if(reset){
       $("computeRate").value="";
@@ -448,7 +465,7 @@ const videoCloud = (() => {
     if(colab&&runtime?.name)$("computeCache").checked=runtime.cache;
     $("computeUnit").textContent=ssh?tr("整机 USD/h","node USD/h"):name==="colab"?"CU/h":"USD/h";
     if(ssh)sshPanel.show(reset);
-    window.stargateTela?.mount(name,details,selected,tr,reset);
+    window.stargateTela?.mount(name,details,config,tr,reset);
     if(ssh)sshPanel.syncEngine();
     $("computeBalance").hidden=!colab&&!apiMode;
     $("computeAccount").hidden=!colab&&!apiMode;
@@ -472,9 +489,16 @@ const videoCloud = (() => {
     showAccount();
     if(web)scanWeb();
   }
-  async function openCompute(preferWeb=false){
+  async function openCompute(preferWeb=false,imageProvider=null){
+    if(dialog.open||opening)return;
+    const imageScope=imageProvider!==null;
+    if(imageScope&&!imageProviders.includes(imageProvider))return;
+    opening=true;
     try{ details=await api("/api/cloud"); } catch(e){toast(e.message,"error");return}
-    dialog.innerHTML='<header><h2 id="computeTitle">'+tr("计算资源","Compute")+'</h2>'+button("computeClose","取消","Cancel")+'</header>'+
+    finally{opening=false}
+    const config=imageScope?imageConfig(imageProvider)||{...defaults(imageProvider),profile:"workbench"}:selected;
+    editing={imageScope,config};
+    dialog.innerHTML='<header><h2 id="computeTitle">'+(imageScope?tr("图片运行环境","Image runtime"):tr("计算资源","Compute"))+'</h2>'+button("computeClose","取消","Cancel")+'</header>'+
       '<section id="colabSession" class="sgComputeBox" hidden><strong id="colabSessionName" translate="no"></strong><p id="colabSessionNote"></p>'+button("colabRelease","手动释放环境","Release runtime")+button("colabForget","仅清除本机记录…","Clear local record only…")+'</section>'+
       '<output role="status" id="colabReleaseInfo"></output>'+
       '<label>'+tr("计算平台","Compute provider")+'<select class="select" id="computeProvider"><option value="local">'+tr("本地 Mac","Local Mac")+'</option><option value="colab">Google Colab</option><option value="runpod">RunPod</option><option value="modal">Modal</option><option value="hyperstack">Hyperstack · SSH GPU</option><option value="deepinfra_ssh">DeepInfra · SSH GPU</option><option value="deepinfra">DeepInfra · API</option></select></label>'+
@@ -506,18 +530,23 @@ const videoCloud = (() => {
       '<p id="computeCacheInfo"></p><div class="sgComputeBox" id="computeAccountBox"><p id="computeNote"></p>'+
       '<textarea readonly id="computeCommand" rows="2" translate="no" aria-label="Terminal"></textarea>'+
       button("computeLogin","打开终端登录","Sign in via Terminal")+button("computeBalance","验证连接","Verify connection")+button("computeSwitch","切换账号","Switch account")+'<output id="computeAccount"></output></div></div>'+
-      '<button class="generate-btn" id="computeApply">'+tr("应用到本次工作台","Apply for this session")+'</button>';
+      '<button class="generate-btn" id="computeApply">'+(imageScope?tr("应用到图片工作台","Apply to image workspace"):tr("应用到本次工作台","Apply for this session"))+'</button>';
     failedRelease=null;
     syncRuntime(details);
     $("colabRelease").onclick=()=>releaseRuntime();
     $("colabForget").onclick=()=>releaseRuntime(true);
-    sshPanel=sshGPUControls($("sshPanel"),details,selected,tr,post);
-    $("computeProvider").value=selected.provider;
+    sshPanel=sshGPUControls($("sshPanel"),details,config,tr,post);
+    if(imageScope){
+      for(const opt of Array.from($("computeProvider").options)){
+        if(!imageProviders.includes(opt.value))opt.remove();
+      }
+    }
+    $("computeProvider").value=config.provider;
     webCards=[];
-    $("computePublic").checked=!!selected.public_project;
-    $("computeWeb").checked=!!selected.web||preferWeb||!!needsRecovery();
+    $("computePublic").checked=!!config.public_project;
+    $("computeWeb").checked=!!config.web||preferWeb||!!needsRecovery(config);
     $("computeWeb").onchange=$("computePublic").onchange=$("computeDirect").onchange=()=>controls(false);
-    $("publicProject").value=selected.public_project||"";
+    $("publicProject").value=config.public_project||"";
     $("publicProject").oninput=()=>{
       resetProject();
       if(usingPublic())colabGpus();
@@ -534,12 +563,12 @@ const videoCloud = (() => {
       if(!$("webRefresh").disabled)scanWeb();
     };
     $("webTargets").onchange=()=>scanWeb(false);
-    $("computeMinutes").value=selected.minutes;
-    $("computeRate").value=selected.rate||"";
-    $("computeCache").checked=selected.cache;
-    $("computeProfile").value=selected.profile;
+    $("computeMinutes").value=config.minutes;
+    $("computeRate").value=config.rate||"";
+    $("computeCache").checked=config.cache;
+    $("computeProfile").value=config.profile;
     $("computeCommand").onclick=e=>e.target.select();
-    $("computeResolution").value=selected.resolution||"720P";
+    $("computeResolution").value=config.resolution||"720P";
     $("computeLogin").onclick=()=>{let id=$("computeProvider").value;resetAccount(id);login(id)};
     $("computeSwitch").onclick=async()=>{
       const id=$("computeProvider").value;
@@ -561,7 +590,9 @@ const videoCloud = (() => {
       if(publicApi&&!publicReady())return;
       if(web?.confirm_ram&&!window.confirm(tr("Colab 接口报告 STANDARD，无法独立验证 High-RAM。已在网页确认这台 A100 的 High-RAM 开关开启，并继续使用该环境？","The API reports STANDARD. Have you confirmed High-RAM is checked in Colab and want to use this A100?")))return;
       const native=details.tela_gpus?.[provider]&&window.stargateTela?.read();
-      const sshChoice=isSSH(provider)?sshPanel.config():null;
+      let sshChoice;
+      try{sshChoice=isSSH(provider)?sshPanel.config():null;}
+      catch(e){$("computeEligibility").hidden=false;$("computeEligibility").textContent=e.message;return}
       const targetGPU=sshChoice?.gpu||$("computeGPU").value;
       const hopper=["H100","H200"].includes(targetGPU);
       if(native&&((native.sm90==="build")!==hopper)){
@@ -590,26 +621,32 @@ const videoCloud = (() => {
         return;
       }
       const was=usesWorkbench();
-      selected=sshChoice?sshChoice:provider==="deepinfra"?{provider,resolution:$("computeResolution").value,minutes:Number($("computeMinutes").value)}:{provider,gpu:$("computeGPU").value||"auto",profile:provider==="colab"?"workbench":$("computeProfile").value,
+      const next=sshChoice?sshChoice:provider==="deepinfra"?{provider,resolution:$("computeResolution").value,minutes:Number($("computeMinutes").value)}:{provider,gpu:$("computeGPU").value||"auto",profile:provider==="colab"?"workbench":$("computeProfile").value,
         cache:$("computeCache").checked,minutes:Number($("computeMinutes").value),rate:Number($("computeRate").value)};
       if(provider==="colab"){
         acknowledgedJob=failedJob;
-        selected.high_ram=selected.gpu==="auto"||selectableRAM(selected.gpu);
-        selected.keep=!!web||$("computeKeep").checked;
+        next.high_ram=next.gpu==="auto"||selectableRAM(next.gpu);
+        next.keep=!!web||$("computeKeep").checked;
         if(publicApi){
-          selected.public_project=checkedProject.project;
-          selected.cache=false;
-          selected.keep=false;
-        }else if(web)selected.web=web.ref;
-        else if(!runtime)selected.fallback=$("computeFallback").checked;
-        if(web?.confirm_ram)selected.web_ram_confirmed=true;
+          next.public_project=checkedProject.project;
+          next.cache=false;
+          next.keep=false;
+        }else if(web)next.web=web.ref;
+        else if(!runtime)next.fallback=$("computeFallback").checked;
+        if(web?.confirm_ram)next.web_ram_confirmed=true;
       }
-      if(native){ selected.tela=native; selected.profile="workbench"; delete selected.fallback; }
-      draw();
-      checkService();
-      if(was!==usesWorkbench()&&typeof refreshComputeCatalog==="function")refreshComputeCatalog();
-      if(typeof imControls==="function")imControls();
-      window.dispatchEvent(new Event("computechange"));
+      if(native){ next.tela=native; next.profile="workbench"; delete next.fallback; }
+      if(imageScope){
+        if(next.provider!=="local")imageConfigs.set(next.provider,clone(next));
+        window.dispatchEvent(new CustomEvent("imagecomputechange",{detail:{provider:next.provider}}));
+      }else{
+        selected=next;
+        draw();
+        checkService();
+        if(was!==usesWorkbench()&&typeof refreshComputeCatalog==="function")refreshComputeCatalog();
+        if(typeof imControls==="function")imControls();
+        window.dispatchEvent(new Event("computechange"));
+      }
       dialog.close();
     };
     dialog.showModal();
@@ -617,6 +654,7 @@ const videoCloud = (() => {
   }
   entry.onclick=()=>openCompute();
   dialog.onclose=()=>{
+    editing=null;
     failedRelease=null;
     ++verification;
     ++projectCheckId;
@@ -719,29 +757,32 @@ const videoCloud = (() => {
     });
   }
   let reviewing=false;
-  async function submit(body){
-    if(selected.provider==="local" || (!usesWorkbench()&&["image","metal_scale","viggle_2x"].includes(body.params.mode)))return api("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  async function submit(body,request=selected,imageScope=false){
+    if(!request)throw Error(tr("请先配置图片运行环境","Configure the image runtime first"));
+    if(imageScope&&body.params.mode!=="image")throw Error(tr("图片运行环境只能生成图片","The image runtime only supports images"));
+    if(imageScope&&request.provider!=="local"&&(body.params.character_sheet||body.params.image_engine==="ideogram"))
+      throw Error(tr("此模式仅支持在本机生成","This mode is local only"));
+    if(request.provider==="local" || (!imageScope&&!usesWorkbench(request)&&["image","metal_scale","viggle_2x"].includes(body.params.mode)))return api("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     if(reviewing)throw Error(tr("请先完成当前确认","Finish the open review first"));
     reviewing=true;
     try{
-      if(needsRecovery()){
-        await openCompute(true);
+      if(needsRecovery(request)){
+        await openCompute(true,imageScope?request.provider:null);
         throw Error(tr("上次申请失败。请选择网页连接或公共 API，应用设置后重新生成。","Previous allocation failed. Choose Web or the public API, apply settings and submit again."));
       }
-      if(selected.public_project&&runtime)throw Error(tr("请先处理 Stargate 保留的 Colab 环境。","Resolve the retained Colab runtime first."));
-      if(selected.public_project&&body.auto_relay)throw Error(tr("公共 API 每次仅申请一台 GPU，请取消自动 RelayVSR，成片后可单独确认超分。","The public API requests one GPU per job. Turn off automatic RelayVSR and approve upscaling separately after rendering."));
-      if(selected.provider==="colab"&&!selected.web&&!selected.public_project&&!runtime){
+      if(request.public_project&&runtime)throw Error(tr("请先处理 Stargate 保留的 Colab 环境。","Resolve the retained Colab runtime first."));
+      if(request.public_project&&body.auto_relay)throw Error(tr("公共 API 每次仅申请一台 GPU，请取消自动 RelayVSR，成片后可单独确认超分。","The public API requests one GPU per job. Turn off automatic RelayVSR and approve upscaling separately after rendering."));
+      if(request.provider==="colab"&&!request.web&&!request.public_project&&!runtime){
         // Do not claim another notebook or pay for a second session by accident.
         // Bind only after explicit user selection and the regular job review.
         const live=await post("web",{}).catch(()=>null);
         const cards=live?.runtimes?.filter(c=>c.compatible)||[];
         if(cards.length&&window.confirm(tr("已发现网页 GPU ","Found active web GPU ")+cards.map(c=>c.gpu).join(" / ")+
           tr("。要先选择已有环境，避免重复申请吗？取消则继续查看新建申请确认单。"," · Choose an existing runtime? Cancel to review a new allocation."))){
-          await openCompute(true);
+          await openCompute(true,imageScope?request.provider:null);
           throw Error(tr("选择网页环境并应用后，请重新点击生成。未申请 GPU。","Apply the web runtime and submit again. No GPU was requested."));
         }
       }
-      const request=selected;
       const plan=await post("prepare",{...body,cloud:request});
       const c=plan.cloud;
       if(request.tela&&(!c.tela||c.gpu!==request.gpu||c.fallback||c.backups?.length||Object.entries(request.tela).some(([k,v])=>c.tela[k]!==v))){
@@ -761,7 +802,8 @@ const videoCloud = (() => {
       return await post("confirm",{ticket:plan.ticket});
     }finally{reviewing=false}
   }
-  return {submit,usesWorkbench,engine,tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local"};
+  return {submit,usesWorkbench,engine,tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
+    imageConfig,chooseImage,configureImage:provider=>openCompute(false,provider)};
 })();
 
 window.stargateCompute=videoCloud;

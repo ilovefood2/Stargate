@@ -57,6 +57,26 @@ class ImageOptions(unittest.TestCase):
         (other/"image.png").touch()
         self.assertIsNone(im.unfinished())
 
+    def test_recovery_preserves_safe_provider_and_reports_missing_media(self):
+        uploads=self.root/"uploads";uploads.mkdir()
+        (uploads/self.a).write_bytes(b"fixture")
+        (uploads/self.b).symlink_to(uploads/self.a)
+        mask="c"*32+".png"
+        data=dict(self.params,backend="cloud",sources=[self.a,self.b],manual_mask=mask,
+                  cloud_render={"provider":"hyperstack","node_id":"private-node","target":"private","rate":123})
+        with patch.object(im.g,"RUNTIME",self.root):
+            result=im.picture_settings(data)
+            self.assertEqual(result["compute_provider"],"hyperstack")
+            self.assertEqual(result["sources"],[self.a,self.b])
+            self.assertEqual(result["missing_sources"],[self.b])
+            self.assertTrue(result["missing_mask"])
+            self.assertNotIn("cloud_render",result)
+            self.assertNotIn("private-node",str(result))
+            local=im.picture_settings(dict(data,backend="mlx",character_sheet=True))
+            self.assertEqual(local["compute_provider"],"local")
+            unsupported=im.picture_settings(dict(data,cloud_render={"provider":"old-provider"}))
+            self.assertEqual(unsupported["compute_provider"],"unsupported")
+
     def test_memory_failure_details(self):
         lines = ["STAGE 加载模型和准备输入", "GUARD swapout_delta=317.5MiB",
                  "GUARD compression_delta=3.81GiB min_reclaimable=8.31GiB",

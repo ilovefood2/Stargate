@@ -162,7 +162,7 @@ window.magiStudio=(()=>{
         syncGenerateButton();
       }else{
         el("Submit").disabled=busy||blocked;
-        el("Submit").textContent=busy?"正在准备…":local?"在 Mac 开始生成":"核对云端任务";
+        el("Submit").textContent=busy?"正在准备…":local?"在 Mac 开始生成":"生成 MAGI-2 视频（云端）";
       }
       el("Form").querySelectorAll("section input,section select").forEach(x=>x.disabled=x.closest("section").hidden||x.closest("label").hidden);
     }
@@ -243,7 +243,7 @@ window.magiStudio=(()=>{
         busy=false;state.submitting=false;syncGenerateButton();
         if(!inline){
           el("Submit").disabled=blocked;
-          el("Submit").textContent=local?"在 Mac 开始生成":"核对云端任务";
+          el("Submit").textContent=local?"在 Mac 开始生成":"生成 MAGI-2 视频（云端）";
         }
       }
     }
