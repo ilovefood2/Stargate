@@ -216,6 +216,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
         if p.get("character_sheet"):
             import character_sheet
             if "sheet_reference_roles" in p:result["sheet_reference_roles"]=p["sheet_reference_roles"]
+            if "sheet_auto_fit" in p:result["sheet_auto_fit"]=p["sheet_auto_fit"]
             return character_sheet.configure(result,remote=remote)
         return result
     quality=p.get("quality","native")

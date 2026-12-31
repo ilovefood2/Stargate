@@ -73,7 +73,7 @@ class CloudSheet(unittest.TestCase):
             storage.assert_not_called()
             self.assertEqual(cloud.PENDING,{})
 
-    def render_fixture(self, *, reject_at=None,reject_always=False,network_fail_at=None,cancel_at=None,expire_after=None):
+    def render_fixture(self, *, reject_at=None,reject_always=False,network_fail_at=None,cancel_at=None,expire_after=None,adaptive=False):
         dest=self.root/"out"
         dest.mkdir()
         spec=wb.resolve(self.body,self.cfg)
@@ -119,7 +119,14 @@ class CloudSheet(unittest.TestCase):
             view,attempt=map(int,path.parent.name.split("-"))
             fixture=test_character_sheet.Sheets()
             raw=path.name=="image.png" and view
-            result=fixture.raw_metrics(view) if raw or view and self.params["width"]==2048 else fixture.metrics(view)
+            if adaptive and view:
+                body=fixture.broad_geometry(view)
+                if raw:result=body
+                else:
+                    reason,rect=sheet.fit_plan(body,view,(640,1088),(512,864))
+                    self.assertEqual(reason,"")
+                    result=fixture.fit_geometry(body,rect,(512,864))
+            else:result=fixture.raw_metrics(view) if raw or view and self.params["width"]==2048 else fixture.metrics(view)
             if view==reject_at and (attempt==0 or reject_always):result["faces"]=[{},{}]
             return result
         clock=[10000000]
@@ -130,7 +137,11 @@ class CloudSheet(unittest.TestCase):
                 self.assertFalse((dest/"image.png").exists())
             else:
                 wb.render(spec,wb.stamp(spec),dest)
-                self.assertEqual((g.probe(dest/"image.png")[0]["width"],g.probe(dest/"image.png")[0]["height"]),(self.params["width"],self.params["height"]))
+                self.assertEqual((g.probe(dest/"image.png")[0]["width"],g.probe(dest/"image.png")[0]["height"]),(2048,864) if adaptive else (self.params["width"],self.params["height"]))
+                if adaptive:
+                    receipt=json.loads((dest/"sheet-layout.json").read_text())
+                    self.assertEqual(receipt["requested"],[1440,1088])
+                    self.assertEqual(receipt["actual"],[2048,864])
         report=json.loads((dest/"cloud-usage.json").read_text())
         self.assertEqual(report["sheet_attempts"],len(calls))
         self.assertEqual(report["remote_cleanup"],"unknown" if network_fail_at or cancel_at else "confirmed")
@@ -142,6 +153,15 @@ class CloudSheet(unittest.TestCase):
         self.assertEqual([c[:2] for c in calls],[("0-0",42),("1-0",43),("2-0",44),("2-1",48),("3-0",45)])
         self.assertEqual([c[2] for c in calls],[1,1,1,1,1])
         self.assertEqual({c[3] for c in calls},{"edit"})
+
+    def test_adaptive_wide_uses_original_reviewed_render_sizes_and_four_requests(self):
+        self.params.update(width=1440,height=1088,prompt="Fictional adult with broad wings",sheet_auto_fit=True)
+        spec=wb.resolve(self.body,self.cfg)
+        self.assertTrue(spec["sheet_auto_fit"])
+        self.assertIn("Auto-fit enabled",str(wb.review(spec)["notes"]))
+        calls=self.render_fixture(adaptive=True)
+        self.assertEqual(len(calls),4)
+        self.assertEqual([c[0] for c in calls],["0-0","1-0","2-0","3-0"])
 
     def test_wide_sheet_uses_exact_packet_dimensions_and_one_scope(self):
         self.params.update(width=2048,height=864)

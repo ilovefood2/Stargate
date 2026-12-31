@@ -1,5 +1,6 @@
 """Exercise the real assembler and task contract without loading any model."""
 from pathlib import Path
+import json
 import subprocess
 import tempfile
 import unittest
@@ -139,6 +140,135 @@ class Sheets(unittest.TestCase):
             self.assertIn("贴边",sheet.body_crop(src,root/"must-not-exist.png",1152,864,1,raw))
             self.assertFalse((root/"must-not-exist.png").exists())
 
+    def broad_geometry(self,view):
+        """Synthetic single-person fixture with representative broad envelope."""
+        info=self.raw_metrics(view)
+        info["mask"].update(top=.11,bottom=.89,bodyTop=.11,bodyBottom=.89,
+                            bodyLeft=.14,bodyRight=.90,footLeft=.37,footRight=.64,soles=[.89]*32)
+        for ankle in ("la","ra"):info["poses"][0][ankle][1]=.84
+        return info
+
+    def fit_geometry(self,raw,rect,target):
+        # Mock the second, independent detector for an actual rescaled PNG.
+        # The geometric conversion is exact; real pixel tests below check no
+        # source corner is lost.
+        import copy
+        m=copy.deepcopy(raw);tw,th=target;fw,fh,x,y=rect
+        for p in m["poses"]:
+            for point in p.values():
+                point[0]=(point[0]*fw+x)/tw;point[1]=(point[1]*fh+y)/th
+        for face in m["faces"]:
+            face.update(x=(face["x"]*fw+x)/tw,y=(face["y"]*fh+y)/th,
+                        width=face["width"]*fw/tw,height=face["height"]*fh/th)
+        mask=m["mask"]
+        for k in ("bodyLeft","bodyRight","footLeft","footRight"):mask[k]=(mask[k]*fw+x)/tw
+        for k in ("bodyTop","bodyBottom","top","bottom"):mask[k]=(mask[k]*fh+y)/th
+        mask["soles"]=[mask["bottom"]]*32
+        return m
+
+    def test_auto_fit_broad_subject_preserves_original_frame_without_repeating_gpu(self):
+        base=dict(self.base(),width=1440,height=1088,prompt="Adult with broad wings and a blue jacket",sheet_auto_fit=True)
+        calls=[]
+        def render(piece,work):
+            calls.append(work.name)
+            colors=",".join("drawbox=x=%d:y=%d:w=16:h=16:color=%s:t=fill"%(x,y,c)
+                            for x,y,c in ((0,0,"red"),(piece["width"]-16,0,"blue"),(0,piece["height"]-16,"green"),
+                                          (piece["width"]-16,piece["height"]-16,"yellow")))
+            g.ff("-f","lavfi","-i",f"color=gray:s={piece['width']}x{piece['height']}","-vf",colors,"-frames:v","1",work/"image.png")
+        def inspect(path):
+            v=int(path.parent.name[0])
+            if v==0:return self.metrics(0)
+            raw=self.broad_geometry(v)
+            if path.name=="image.png":return raw
+            reason,rect=sheet.fit_plan(raw,v,(640,1088),(512,864))
+            self.assertEqual(reason,"")
+            return self.fit_geometry(raw,rect,(512,864))
+        with tempfile.TemporaryDirectory() as temp,patch.object(sheet,"inspect",inspect):
+            root=Path(temp);sheet.render(base,root,render)
+            self.assertEqual(calls,["0-0","1-0","2-0","3-0"],"one render per approved view")
+            out=root/"image.png"
+            self.assertEqual((g.probe(out)[0]["width"],g.probe(out)[0]["height"]),(2048,864))
+            receipt=json.loads((root/"sheet-layout.json").read_text())
+            self.assertEqual(receipt["requested"],[1440,1088]);self.assertEqual(receipt["actual"],[2048,864])
+            self.assertEqual([r["method"] for r in receipt["views"]],["crop","fit","fit","fit"])
+            self.assertTrue(all(r["padded"] for r in receipt["views"][1:]))
+            result=im.actual_sheet_layout(out,dict(character_sheet=True,width=1440,height=1088))
+            self.assertEqual((result["width"],result["height"]),(2048,864))
+            self.assertEqual((result["requested_width"],result["requested_height"]),(1440,1088))
+            self.assertTrue(result["sheet_padding"]);self.assertTrue(result["sheet_layout_adapted"])
+            raw=self.broad_geometry(1);reason,(fw,fh,x,y)=sheet.fit_plan(raw,1,(640,1088),(512,864))
+            self.assertEqual(reason,"")
+            pixels=subprocess.check_output(["ffmpeg","-v","error","-i",str(out),"-pix_fmt","rgb24","-f","rawvideo","-"],env=g.CLEAN)
+            for sx,sy,color in ((8,8,"red"),(632,8,"blue"),(8,1080,"green"),(632,1080,"yellow")):
+                fx=512+x+round(sx*fw/640);fy=y+round(sy*fh/1088)
+                r,gc,b=pixels[(fy*2048+fx)*3:(fy*2048+fx)*3+3]
+                self.assertTrue({"red":r>200 and gc<50 and b<50,"blue":b>200 and r<50 and gc<50,
+                                 "green":gc>95 and r<50 and b<50,"yellow":r>200 and gc>200 and b<50}[color],(color,r,gc,b))
+            self.assertEqual(sorted(x.name for x in root.iterdir()),["image.png","sheet-layout.json"])
+
+    def test_later_wide_view_relayouts_prior_approved_views_without_resampling_model(self):
+        base=dict(self.base(),width=1440,height=1088,prompt="A blue coat",sheet_auto_fit=True)
+        calls=[]
+        def render(piece,work):
+            calls.append(work.name)
+            if len(calls)>=3:
+                self.assertEqual(Path(piece["sources"][0]).parent.name,"1-0")
+                self.assertEqual(Path(piece["sources"][0]).name,"image.png")
+            g.ff("-f","lavfi","-i",f"color=gray:s={piece['width']}x{piece['height']}","-frames:v","1",work/"image.png")
+        def inspect(path):
+            v=int(path.parent.name[0]);raw=self.raw_metrics(v) if v==1 else self.broad_geometry(v) if v else self.metrics(0)
+            if v==0 or path.name=="image.png":return raw
+            if v==1 and path.name=="body.png":return self.metrics(1)
+            reason,rect=sheet.fit_plan(raw,v,(640,1088),(512,864))
+            self.assertEqual(reason,"")
+            return self.fit_geometry(raw,rect,(512,864))
+        with tempfile.TemporaryDirectory() as tmp,patch.object(sheet,"inspect",inspect):
+            root=Path(tmp);sheet.render(base,root,render)
+            self.assertEqual(calls,["0-0","1-0","2-0","3-0"])
+            info=json.loads((root/"sheet-layout.json").read_text())
+            self.assertEqual(info["actual"],[2048,864])
+            self.assertEqual(info["views"][1]["method"],"fit")
+            self.assertTrue((root/"image.png").is_file())
+
+    def test_fixed_layout_impossible_width_stops_before_repeated_render(self):
+        spec=dict(self.base(),width=1440,height=1088,prompt="Adult with broad wings",sheet_auto_fit=False)
+        calls=[]
+        def render(piece,work):
+            calls.append(work.name)
+            g.ff("-f","lavfi","-i",f"color=gray:s={piece['width']}x{piece['height']}","-frames:v","1",work/"image.png")
+        with tempfile.TemporaryDirectory() as tmp,patch.object(sheet,"inspect",side_effect=lambda p:self.metrics(0) if p.parent.name.startswith("0-") else self.broad_geometry(1)):
+            root=Path(tmp)
+            with self.assertRaisesRegex(ValueError,"开启自动适配"):
+                sheet.render(spec,root,render)
+            self.assertEqual(calls,["0-0","1-0"])
+            self.assertFalse(list(root.iterdir()))
+
+    def test_explicit_wide_canvas_can_fit_without_forcing_a_smaller_layout(self):
+        self.assertTrue(sheet.broad_subject("adult with broad wings"))
+        self.assertFalse(sheet.broad_subject("adult without wings, winged eyeliner"))
+        for h in (864,640):
+            raw=self.broad_geometry(1)
+            self.assertEqual(sheet.working_width(2048,h,1),544)
+            reason,rect=sheet.fit_plan(raw,1,(544,h),(512,h))
+            self.assertEqual(reason,"")
+            self.assertEqual(rect[0]*h,rect[1]*544)
+
+    def test_fit_rejects_clipped_missing_or_multiple_subjects_and_keeps_pose(self):
+        raw=self.broad_geometry(1)
+        self.assertTrue(sheet.body_crop_plan(raw,1,(640,1088),(320,1088))[0])
+        self.assertEqual(sheet.fit_plan(raw,1,(640,1088),(512,864))[0],"")
+        for k,v in (("bodyLeft",0),("bodyRight",1),("bodyTop",0),("bodyBottom",1)):
+            bad=self.broad_geometry(1);bad["mask"][k]=v
+            self.assertIn("贴边",sheet.fit_plan(bad,1,(640,1088),(512,864))[0])
+        bad=self.broad_geometry(1);bad["faces"]=[{},{}]
+        self.assertIn("多个人物",sheet.fit_plan(bad,1,(640,1088),(512,864))[0])
+        bad=self.broad_geometry(1);bad["poses"][0].pop("la")
+        self.assertIn("脚踝",sheet.fit_plan(bad,1,(640,1088),(512,864))[0])
+        bad=self.broad_geometry(1);bad["faces"][0]["yaw"]=1.
+        self.assertTrue(sheet.fit_plan(bad,1,(640,1088),(512,864))[0])
+        bad=self.broad_geometry(1);bad["mask"].update(top=.26,bottom=.84,bodyTop=.26,bodyBottom=.84)
+        self.assertIn("人物过小",sheet.fit_plan(bad,1,(640,1088),(512,864))[0])
+
     def test_view_text_and_reproducible_seeds(self):
         spec=dict(self.base(),prompt="黑色长发，珍珠耳环，裙摆及膝，露出修长双腿，脚穿高跟鞋", seed=2**31-1)
         prompts=[sheet.panel(spec,i,["face","body"][:i]) for i in range(4)]
@@ -234,7 +364,7 @@ class Sheets(unittest.TestCase):
             return self.raw_metrics(v) if path.name=="image.png" and v else self.metrics(v) if not v else self.raw_metrics(v)
         with tempfile.TemporaryDirectory() as tmp,patch.object(sheet,"inspect",inspect):
             root=Path(tmp);sheet.render(base,root,render)
-            self.assertEqual(calls,[(640,864),(768,864),(768,864),(768,864)])
+            self.assertEqual(calls,[(640,864),(544,864),(544,864),(544,864)])
             self.assertEqual((g.probe(root/"image.png")[0]["width"],g.probe(root/"image.png")[0]["height"]),(2048,864))
 
     def test_multi_subject_references_rejected_before_admission(self):

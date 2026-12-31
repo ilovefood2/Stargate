@@ -58,6 +58,15 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   ex.selectPicture(null);
   $("imRecovery").click();
   assert.equal($("imCompute").value,"local");
+  const size=$("imSheetSize"),fit=$("imSheetAutoFit");
+  assert.ok([...size.options].some(x=>x.value==="2048x864"),"wide option must actually exist in DOM");
+  assert.ok([...size.options].some(x=>x.value==="2048x640"),"extra-wide option must actually exist in DOM");
+  assert.equal(fit.checked,true);
+  fit.click();assert.equal(ex.imReadOptions().sheet_auto_fit,false);
+  change("imSheetSize","2048x864");assert.equal(ex.imReadOptions().width,2048);
+  ex.restoreImageSettings({...sheet,width:2048,height:864,requested_width:1440,requested_height:1088,sheet_auto_fit:true});
+  assert.equal(size.value,"1440x1088");assert.equal(fit.checked,true);
+  assert.equal(ex.imReadOptions().sheet_auto_fit,true);
   assert.equal($("imCompute").querySelector('[value="hyperstack"]').disabled,false);
   assert.equal($("imCompute").querySelector('[value="colab"]').disabled,true);
   assert.match($("imComputeStatus").textContent,/支持本机或 Hyperstack/);

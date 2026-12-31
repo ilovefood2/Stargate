@@ -11,7 +11,7 @@ IDS={"type":"array","items":STRING,"minItems":1,"maxItems":100}
 MODE={"enum":["t2v","i2v","flf2v","ref2v","viggle","image"]}
 HISTORY={"id":STRING}
 SLOT={"slot":{"enum":["images","videos","audios","first","last","source","portraits"]}}
-FORM={"character_sheet":BOOL,"sheet_size":{"enum":["1152x864","1440x1088","1728x1280","2048x864"]},
+FORM={"character_sheet":BOOL,"sheet_auto_fit":BOOL,"sheet_size":{"enum":["1152x864","1440x1088","1728x1280","2048x864","2048x640"]},
       "prompt":{"type":"string","maxLength":100000},"width":INT,"height":INT,"seed":INT,
       "seconds":{"type":"number"},"steps":INT,"model":STRING,"sampler_name":STRING,
       "lora_name":{"type":"string"},"lora_strength":{"type":"number"},
@@ -31,7 +31,7 @@ tool("list_library","Visible media IDs. Use IDs from this list only.")
 tool("wait_for_jobs","Poll selected job IDs, at most 15 seconds per call",{"job_ids":IDS,"timeout":INT},"job_ids")
 tool("get_form","Read current form and shot list. Requires session control.")
 tool("switch_tab","Open a video mode or image studio",{"tab":MODE},"tab",False)
-tool("set_form","Patch the active form. For image sheets use character_sheet=true and optional sheet_size. For swap choose viggle first.",FORM,"",False)
+tool("set_form","Patch the active form. For image sheets use character_sheet=true and optional sheet_size and sheet_auto_fit. For swap choose viggle first.",FORM,"",False)
 tool("add_asset","Add one visible library ID to a slot",{**SLOT,"id":STRING},"slot id",False)
 tool("remove_asset","Remove from a form slot, 1-based index. Omit index to clear slot.",{**SLOT,"index":INT},"slot",False)
 tool("update_asset","Replace a single slot item by library ID, 1-based index",{**SLOT,"id":STRING,"index":INT},"slot id index",False)

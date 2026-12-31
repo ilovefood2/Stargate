@@ -8,6 +8,12 @@ Object.assign(studioEnglish,{
   "人物设定图参考视角设置无效":"Invalid character-sheet reference roles.",
   "只描述人物与服装；各栏角度由程序控制。常见多视图排版指令会从单栏提示词移除，原任务文字保留。":"Describe the character and outfit. The app controls each view. Recognized multi-view layout instructions are removed from individual renders; your original prompt stays unchanged.",
   "宽分栏 · 2048 × 864":"Wide panels · 2048 × 864",
+  "超宽分栏 · 2048 × 640":"Extra-wide panels · 2048 × 640",
+  "自动适配宽分栏（推荐）":"Auto-fit wider panels (recommended)",
+  "普通人物保持所选尺寸；宽翅膀等无法安全裁切时自动改用宽分栏或超宽分栏，原图完整等比适配，必要时加中性灰留白，不重新生成已通过视角。实际成品尺寸可能不同。":"Ordinary portraits keep the selected size. If wings or broad silhouettes cannot fit, adapt to wide or extra-wide panels, retain original pixels at the same aspect ratio and add neutral gray margins if needed. Approved views are not rendered again. Final dimensions may differ.",
+  "自动适配尺寸":"Auto-fitted layout",
+  "完整画面适配":"Full-frame fit",
+  "灰色留白 · 未补绘":"Gray margins · no outpainting",
   "宽翅膀、宽裙摆或长道具角色，建议选择宽分栏尺寸。原比例无法完整容纳时不会强行裁掉人体。":"For broad wings, skirts or long props, choose Wide panels. The app will not crop through the person to force a narrow layout.",
   "上次图片任务未完成，可手动恢复参数或查看日志。":"An earlier image task was unfinished. Restore its settings or open its log manually.",
   "查看上次未完成图片任务日志":"View previous unfinished image task log",
@@ -164,7 +170,10 @@ imageStudio.innerHTML = `
           <p class="im-help">只描述人物与服装；各栏角度由程序控制。常见多视图排版指令会从单栏提示词移除，原任务文字保留。</p>
           <div class="im-row"><label for="imSheetSize">设定图尺寸</label><select id="imSheetSize">
             <option value="1152x864">1152 × 864</option><option selected value="1440x1088">1440 × 1088</option><option value="1728x1280">1728 × 1280</option>
+            <option value="2048x864">宽分栏 · 2048 × 864</option><option value="2048x640">超宽分栏 · 2048 × 640</option>
           </select></div>
+          <label class="im-help"><input id="imSheetAutoFit" type="checkbox" checked>自动适配宽分栏（推荐）</label>
+          <p class="im-help">普通人物保持所选尺寸；宽翅膀等无法安全裁切时自动改用宽分栏或超宽分栏，原图完整等比适配，必要时加中性灰留白，不重新生成已通过视角。实际成品尺寸可能不同。</p>
         </div>
         <div class="im-row im-command"><code id="imCommand"></code><span id="imKind"></span></div>
       </div>
@@ -361,7 +370,7 @@ function imComputeMessage(){
 }
 function imBlockReason(submission=true){
   if($("imSheet").checked&&$("imBackend").value==="ideogram")return "Ideogram 不支持人物设定图，请选择 Qwen-Image 2.1 或 MiniMax H3 Image。";
-  if($("imSheet").checked&&!["1152x864","1440x1088","1728x1280","2048x864"].includes($("imSheetSize").value))return "请选择有效的设定图尺寸。";
+  if($("imSheet").checked&&!["1152x864","1440x1088","1728x1280","2048x864","2048x640"].includes($("imSheetSize").value))return "请选择有效的设定图尺寸。";
   if(imState.refs.some(r=>r.missing))return "参考图已不可用，请移除后重新添加。";
   if(!$("imSheet").checked&&imState.mask?.missing)return "手动蒙版已不可用，请移除后重新添加。";
   if($("imBackend").value==="ideogram"&&imState.refs.length)return "请先移除 Ideogram 的参考图（仅支持文生图）。";
@@ -401,6 +410,7 @@ function imControls() {
   $("imQuantize").closest(".im-pair").hidden = $("imAdvanced").hidden = h3;
   if (h3) $("imSteps").value = 6;
   const busy = !!(imState.job || imState.batch);
+  $("imSheetAutoFit").disabled=busy||imState.loading||!sheet;
   $("imCompute").disabled=busy||imState.loading;
   $("imComputeConfigure").disabled=busy||imState.loading;
   const multi = $("imBatchCount").valueAsNumber > 1;
@@ -513,7 +523,8 @@ function imApplyOptions(p) {
   $(p.image_engine === "edit" ? "imEdit" : p.image_engine === "generate" ? "imGenerate" : "imAuto").checked = true;
   if(p.character_sheet) {
     $("imSheet").checked=true;
-    $("imSheetSize").value=p.width+"x"+p.height;
+    $("imSheetSize").value=(p.requested_width??p.width)+"x"+(p.requested_height??p.height);
+    $("imSheetAutoFit").checked=p.sheet_auto_fit!==false;
   } else imSetFormat(p.width ?? 1024, p.height ?? 1024);
   $("imSteps").value = p.steps ?? 40;
   $("imSeed").value = p.seed ?? 42;
@@ -796,7 +807,7 @@ function imReadOptions() {
   const [width, height] = custom ? [$("imWidth").valueAsNumber, $("imHeight").valueAsNumber]
     : $(sheet?"imSheetSize":"imFormat").value.split("x").map(Number);
   const params = {
-    ...(sheet?{character_sheet:true,sheet_reference_roles:imState.refs.map(imSheetRole)}:{}), mode: "image", image_engine: imEngine(), prompt: $("imPrompt").value.trim(),
+    ...(sheet?{character_sheet:true,sheet_reference_roles:imState.refs.map(imSheetRole),sheet_auto_fit:$("imSheetAutoFit").checked}:{}), mode: "image", image_engine: imEngine(), prompt: $("imPrompt").value.trim(),
     width, height, steps: $("imSteps").valueAsNumber, seed: $("imSeed").valueAsNumber,
     quantize: $("imQuantize").value === "none" ? "none" : Number($("imQuantize").value),
     compute_precision: $("imPrecision").value, low_ram: $("imLowRam").checked,
@@ -817,7 +828,7 @@ function imReadOptions() {
   }
   if (!edit && count > 1) throw new Error("标准生成只支持一张底图。请移除多余图片或切到指令编辑。");
   if ($("imBackend").value === "h3") {
-    const h3 = {...(sheet?{character_sheet:true,sheet_reference_roles:imState.refs.map(imSheetRole)}:{}),mode:"image",image_engine:"h3",prompt:params.prompt,width,height,steps:6,seed:params.seed};
+    const h3 = {...(sheet?{character_sheet:true,sheet_reference_roles:imState.refs.map(imSheetRole),sheet_auto_fit:$("imSheetAutoFit").checked}:{}),mode:"image",image_engine:"h3",prompt:params.prompt,width,height,steps:6,seed:params.seed};
     for(const id of ["imSeed",...(custom?["imWidth","imHeight"]:[]),...(count && !edit?["imInfluence"]:[])]){
       if(!$(id).checkValidity()){
         $(id).reportValidity();
@@ -864,9 +875,9 @@ const imageUrl = (name) => API + "/api/still/" + encodeURIComponent(name);
 // The explicit wide layout is four equal columns.
 // Crop only the preview, never replace the source image or invoke a render.
 function imSheetBounds(width,height,view) {
-  if (!["1152x864","1440x1088","1728x1280","2048x864"].includes(width+"x"+height) ||
+  if (!["1152x864","1440x1088","1728x1280","2048x864","2048x640"].includes(width+"x"+height) ||
       !Number.isInteger(view) || view<1 || view>4) return null;
-  const column=width===2048&&height===864?512:width*2/9, portrait=width-3*column;
+  const column=width===2048&&[864,640].includes(height)?512:width*2/9, portrait=width-3*column;
   return view===1 ? [0,0,portrait,height] : [portrait+(view-2)*column,0,column,height];
 }
 const imViewNames=["整张","脸部特写","正面","左侧","背面"];
@@ -920,7 +931,9 @@ function selectPicture(pic) {
   if (pic) {
     if(imageStudio.open && $("imOutput").src!==imageUrl(pic.name))$("imOutput").src=imageUrl(pic.name);
     const steps=pic.image_engine==="h3" && pic.image_strength!=null?"最多 6 步":pic.steps+" 步";
-    $("imMeta").textContent = (pic.character_sheet ? (document.documentElement.lang==="en"?"Character sheet":"人物设定图")+" · " : "") + pic.width + " × " + pic.height + " · " + steps + " · " + pic.seed;
+    $("imMeta").textContent = (pic.character_sheet ? (document.documentElement.lang==="en"?"Character sheet":"人物设定图")+" · " : "") + pic.width + " × " + pic.height + " · " + steps + " · " + pic.seed+
+      (pic.sheet_layout_adapted?" · "+(document.documentElement.lang==="en"?"Auto-fitted layout":"自动适配尺寸"):"")+
+      (pic.sheet_padding?" · "+(document.documentElement.lang==="en"?"Gray margins · no outpainting":"灰色留白 · 未补绘"):pic.sheet_full_frame?" · "+(document.documentElement.lang==="en"?"Full-frame fit":"完整画面适配"):"");
     $("imMeta").title = pic.image_engine === "ideogram" ? "Ideogram 4.6 dev · MPS" : pic.image_engine === "h3" ? "MiniMax H3 Image · Metal" : [pic.image_label, pic.image_engine === "generate" ? "标准生成" : "指令编辑",
       pic.quantize === "none" ? "不量化" : (pic.quantize ?? 4) + "-bit", "CFG " + (pic.guidance ?? 1)].join(" · ");
   } else $("imOutput").removeAttribute("src");

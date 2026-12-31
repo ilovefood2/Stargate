@@ -19,7 +19,7 @@ MFLUX = Path.home()/".local/share/uv/tools/mflux/bin"
 ENTRY = MFLUX/"mflux-generate-qwen-2.1"
 EDIT_ENTRY = MFLUX/"mflux-generate-qwen-2.1-edit"
 ENGINES = {"generate": ENTRY, "edit": EDIT_ENTRY}
-IMAGE_FIELDS = ("image_engine","character_sheet","sheet_reference_roles","quantize","compute_precision","low_ram","guidance","negative_prompt",
+IMAGE_FIELDS = ("image_engine","character_sheet","sheet_reference_roles","sheet_auto_fit","quantize","compute_precision","low_ram","guidance","negative_prompt",
                 "image_strength","step_cache_ratio","edit_strength","reference_resolution",
                 "auto_mask","use_kv_cache","use_step_cache")
 STOCK = Path.home()/".cache/huggingface/hub/models--Qwen--Qwen-Image-2.1/snapshots/d26bb61231c349cf6b7896fa83353113880e1ba3"
@@ -292,6 +292,8 @@ def picture_settings(data):
             photo["sheet_reference_roles"]=character_sheet.reference_roles(photo["sheet_reference_roles"],len(photo["sources"]))
         except ValueError:photo.pop("sheet_reference_roles",None)
     else:photo.pop("sheet_reference_roles",None)
+    if not photo.get("character_sheet") or type(photo.get("sheet_auto_fit")) is not bool:
+        photo.pop("sheet_auto_fit",None)
     # Restore only a safe provider enum, never an endpoint, node ID, cost
     # approval or previous cloud target. Local-only modes override it in UI.
     cloud=data.get("cloud_render")
@@ -359,6 +361,34 @@ def unfinished():
         return dict(job_id=folder.name,reason=reason,**picture_settings(data))
     return None
 
+def actual_sheet_layout(p,photo):
+    """Read dimensions from the saved PNG, never infer from requested form.
+
+    Only a small layout receipt is kept; no partial output or detector data.
+    Old valid sheets and ordinary images remain unchanged.
+    """
+    if not photo.get("character_sheet"):return photo
+    import character_sheet as cs
+    with p.open("rb") as f:header=f.read(24)
+    if len(header)!=24 or header[:8]!=b"\x89PNG\r\n\x1a\n" or header[12:16]!=b"IHDR":return photo
+    actual=struct.unpack(">II",header[16:24])
+    requested=(photo.get("width"),photo.get("height"))
+    if actual not in cs.SIZES or not all(type(v) is int for v in requested) or requested not in cs.SIZES:return photo
+    photo.update(width=actual[0],height=actual[1],requested_width=requested[0],requested_height=requested[1],
+                 sheet_layout_adapted=actual!=requested)
+    receipt=p.with_name("sheet-layout.json")
+    try:
+        if not receipt.is_symlink() and receipt.is_file() and receipt.stat().st_size<=4096:
+            data=json.loads(receipt.read_text())
+            views=data.get("views")
+            if (data.get("schema")==1 and data.get("requested")==list(requested) and data.get("actual")==list(actual)
+                    and isinstance(views,list) and len(views)==4
+                    and all(isinstance(v,dict) and v.get("method") in ("crop","fit") and type(v.get("padded")) is bool for v in views)):
+                photo.update(sheet_full_frame=any(v["method"]=="fit" for v in views),sheet_padding=any(v["padded"] for v in views))
+    except (OSError,ValueError,AttributeError):pass
+    return photo
+
+
 def gallery():
     photos=[]
     for p in sorted(HISTORY.glob("*/image.png"),reverse=True):
@@ -370,6 +400,6 @@ def gallery():
             if meta.is_symlink():continue
             data=json_file(meta)
             if data.get("mode")!="image":continue
-            photos.append(dict(name=name,cover_version=work_hold.stamp(p),**picture_settings(data)))
+            photos.append(dict(name=name,cover_version=work_hold.stamp(p),**actual_sheet_layout(p,picture_settings(data))))
         except (OSError,ValueError,KeyError,AttributeError):continue
     return photos

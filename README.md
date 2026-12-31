@@ -8,7 +8,7 @@
 
 <p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.39.5">v2.39.5 · Build 70</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.39.6">v2.39.6 · Build 71</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 
 <p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
 
@@ -20,7 +20,7 @@
 
 | Direct video | Design images and characters |
 | --- | --- |
-| Guide MiniMax H3 with text, first and last frames, reference images or video. Continue a take, refine a shot or replace a character. | Generate and edit images with supported local models such as Qwen-Image 2.1 and H3 Image. Build a linked four-view character sheet on this Mac or a verified Hyperstack CUDA node with stock Qwen-Image 2.1. Full-body views are checked before and after cropping; choose the optional wide-panel layout for wings or broad costumes. Describe the character and outfit, not a multi-view layout. |
+| Guide MiniMax H3 with text, first and last frames, reference images or video. Continue a take, refine a shot or replace a character. | Generate and edit images with supported local models such as Qwen-Image 2.1 and H3 Image. Build a linked four-view character sheet on this Mac or a verified Hyperstack CUDA node with stock Qwen-Image 2.1. Full-body views are checked before and after framing. Use **Auto-fit wider panels** (default), or select wide/extra-wide panels for wings and broad costumes. Approved broad views retain the whole original frame with aspect-preserving scaling and neutral margins if needed; adaptive layout does not rerender approved views. Describe the character and outfit, not a multi-view layout. |
 | **Build a short film** | **Keep control of the workflow** |
 | Plan shots and presets, bulk-fill selected shots, confirm the frozen batch once on fixed SSH compute, continue from the actual previous frame and join/export clips. | Configure model paths, watch the queue, track actual sampling progress and inspect memory, disk and task logs. |
 

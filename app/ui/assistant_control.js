@@ -6,7 +6,7 @@
   const swap={prompt:"prompt",seed:"swSeed",model:"modelSelect",swap_goal:"swGoal",swap_audio:"swAudio",swap_preset:"swPreset",
     lora_strength:"swWeight",swap_window:"swWindow",swap_start:"swStart",swap_end:"swEnd",swap_expand:"swExpand"};
   const normal={model:"modelSelect",lora_name:"loraSelect",lora_strength:"loraStrength",prompt:"prompt",seed:"seed",width:"width",height:"height",steps:"steps",sampler_name:"sampler"};
-  const still={prompt:"imPrompt",steps:"imSteps",seed:"imSeed",sheet_size:"imSheetSize"};
+  const still={prompt:"imPrompt",steps:"imSteps",seed:"imSeed",sheet_size:"imSheetSize",sheet_auto_fit:"imSheetAutoFit"};
   const magi={model:"modelSelect",prompt:"prompt",seed:"miSeed",steps:"miSteps",seconds:"miSec"};
   const controls=()=>imageStudio.open?still:state.mode==="viggle"?swap:window.magiStudio?.active?.()?magi:normal;
   const read=map=>Object.fromEntries(Object.entries(map).map(([k,id])=>{

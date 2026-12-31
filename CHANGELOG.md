@@ -2,6 +2,13 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.6 · Build 71
+- Broad character sheets support default-enabled, user-controllable auto-fit. The now-visible Wide 2048×864 and Extra-wide 2048×640 options preserve whole-frame content when a narrow column cannot safely fit wings or broad outfits. Entire accepted source frames are resized at an exact aspect ratio and receive only neutral-gray margins when needed, not invented anatomy or a crop that hides clipped content.
+- Preserve approved raw panels within the current job; adapt or reframe prior accepted views locally if a later view needs a wider layout. No repeated GPU render for already approved views. The requested size and raw generation scope do not change after cloud confirmation; actual sheet assembly size may change when auto-fit is enabled. A fixed layout that is geometrically impossible fails early with useful guidance.
+- Person count, orientation, head/foot and actual-output checks stay in force; raw clipped anatomy cannot pass through padding. Record actual output dimensions and adaptation/padding in a small layout receipt; preview, reference splitting and restore remain correct. No new private failed-panel retention.
+- 人物设定图宽分栏选项实际可见，并新增默认可关闭的自动适配及2048×640超宽分栏。宽体人物保留整个已经通过原图检查的画幅，只进行等比缩放和必要的中性灰留白；不生成补边人体、不重复已通过的GPU视角。后续栏变宽时本机重排此前通过的分栏。成品显示实际尺寸/留白，恢复原请求参数；固定画幅几何上不可能容纳时提前提示。
+- Verified using synthetic actual-pixel tests, offline UI and mocked cloud packets; no live paid inference.
+
 ## 2.39.5 · Build 70
 - The assistant's attachment tray is an editable session draft even when the current model is text-only. DeepSeek V4 Pro explicitly identifies its limitation; a visible switch to DeepSeek Flash (vision) keeps the prompt, names, referenced workbench slots and checked items. No implicit upload or clearing of selections when switching.
 - Prevent sending selected media or unresolved media references to a text-only model. Explicitly check referenced attachments; distinguish image/video slot numbers, including original workbench aliases, and retain useful missing-reference warnings. Pro rejects image requests before credential access or network transport.

@@ -3,6 +3,7 @@ import functools
 import json
 import math
 import re
+import statistics
 import subprocess
 import tempfile
 from pathlib import Path
@@ -12,12 +13,31 @@ from pipeline import require
 # Portrait + three equal body columns; the optional wide sheet has four
 # equal columns for wings, broad outfits or props. All are native multiples of 32.
 WIDE_SIZE=(2048,864)
-SIZES = {(1152, 864): 256, (1440, 1088): 320, (1728, 1280): 384, WIDE_SIZE:512}
+EXTRA_WIDE_SIZE=(2048,640)
+SIZES = {(1152, 864): 256, (1440, 1088): 320, (1728, 1280): 384, WIDE_SIZE:512, EXTRA_WIDE_SIZE:512}
+WIDE_CUE=re.compile(r"翅膀|羽翼|翼展|宽裙摆|大裙摆|长道具|\b(?:wings?|winged (?:character|angel|creature|person)|wingspan|broad skirt|wide costume)\b",re.I)
+
+def broad_subject(text):
+    text=re.sub(r"(?:没有|无|不要|去掉|移除)\s*(?:翅膀|羽翼)|\b(?:no|without|remove)\s+(?:the\s+)?wings?\b","",text,flags=re.I)
+    return bool(WIDE_CUE.search(text))
+FRAMING_REASONS={"人体轮廓过宽，无法安全裁入分栏","裁切后人物过小或脚部不完整","人物过小或脚部不完整","完整画面在当前分栏下人物过小或脚部不完整"}
+
+def aspect_scale(target):
+    # Keep the old physical orientation thresholds for the normal columns.
+    # A wider export changes normalized x distances, not body anatomy.
+    return (target[0]/target[1])/(256/864) if target in ((512,864),(512,640)) else 1.
+
+def wide_options(requested):
+    ratio=SIZES[requested]/requested[1]
+    return [size for size in (WIDE_SIZE,EXTRA_WIDE_SIZE) if SIZES[size]/size[1]>ratio]
 
 def working_width(width,height,index):
-    # Keep both wide-sheet working images proper portraits, even with the
-    # wider output column. No change to the three existing layouts.
-    return (768 if index else 640) if (width,height)==WIDE_SIZE else 2*SIZES[width,height]
+    # A whole-frame fit must retain >=68% person height. A huge width
+    # surplus (e.g. 768 -> 512) would make that impossible in explicit
+    # wide mode. Use a small safe framing reserve, exact multiples of 32.
+    # Keep all three conventional layouts' raw working sizes unchanged.
+    if (width,height)==EXTRA_WIDE_SIZE:return 544 if index else 512
+    return (544 if index else 640) if (width,height)==WIDE_SIZE else 2*SIZES[width,height]
 VIEWS = ("正面特写", "正面全身", "左侧全身", "背面全身")
 ROLES = ("identity","front","left","back","wardrobe")
 
@@ -62,6 +82,8 @@ def configure(spec, *, remote=False):
     require(len(spec.get("sources", spec.get("images", []))) <= 8, "人物设定图最多 8 张参考图")
     require(len(spec["prompt"]) <= 4200, "人物设定最多 4200 字")
     spec["character_sheet"] = True
+    require(type(spec.get("sheet_auto_fit",False)) is bool,"自动适配设定图选项无效")
+    spec["sheet_auto_fit"]=spec.get("sheet_auto_fit",False)
     if "sheet_reference_roles" in spec:
         spec["sheet_reference_roles"]=reference_roles(spec["sheet_reference_roles"],len(spec.get("sources",spec.get("images",[]))))
     if spec["backend"] == "mlx":
@@ -177,8 +199,8 @@ def panel(spec, index, outputs, attempt=0, *, previous_reason="", duplicate_retr
         if previous_reason in ("头顶或脚部贴边","人体轮廓贴边","人体轮廓过宽，无法安全裁入分栏","裁切后人物过小或脚部不完整"):
             feedback = ("上次构图未通过检查：必须进一步拉远相机，留足发顶、两只鞋和手臂外侧的空白，"
                         "不要沿用参考图原来的取景边界。 Camera farther back; no cropped hair, arms, heels or toes. ")
-        elif previous_reason in ("人物过小或脚部不完整","无法确认脚踝位置","脚踝下方没有完整的脚部轮廓"):
-            feedback = "上次脚部检查未通过。鞋与地面清楚分离，双脚完整可辨，保持正常人体比例，不要裁掉脚。 "
+        elif previous_reason in ("人物过小或脚部不完整","完整画面在当前分栏下人物过小或脚部不完整","无法确认脚踝位置","脚踝下方没有完整的脚部轮廓"):
+            feedback = "上次人物大小或脚部检查未通过。人物完整占画面约 80–85% 高度，鞋与地面清楚分离，保留完整头脚和两侧空白，不要过度拉远。 "
         elif previous_reason=="画面有多个人物":
             feedback = "本次重新拍摄一人、一张独立照片、一种相机角度；人物是唯一且居中的主体。 Exactly one person in one photograph. "
 
@@ -249,6 +271,7 @@ def panel(spec, index, outputs, attempt=0, *, previous_reason="", duplicate_retr
                   seed=(spec["seed"] + index + 4*attempt) % 2**31, prompt=feedback+prompt, **{key:refs})
     result.pop("character_sheet", None)
     result.pop("sheet_reference_roles",None)
+    result.pop("sheet_auto_fit",None)
     if qwen and refs:
         result.update(image_engine="edit", edit_strength=1, auto_mask="", use_kv_cache=spec.get("use_kv_cache",True),
                       use_step_cache=spec.get("use_step_cache",False),
@@ -406,15 +429,15 @@ def body_crop_plan(info,index,raw_size,target_size):
     # Joint spans are distances relative to the classic physical column
     # aspect, not the number of pixels across a new wide column. This
     # preserves (rather than relaxes) the orientation and ankle tests.
-    orientation_scale=2. if target_size==(512,864) else 1.
+    orientation_scale=aspect_scale(target_size)
     reason=body_pose_reject(info,index,x_scale=rw/cw,y_scale=rh/ch,y_offset=y/ch,orientation_scale=orientation_scale)
     if reason:return reason,None
     return "",(cw,ch,x,y)
 
 
-def body_crop(raw,path,width,height,index,geometry):
+def body_crop(raw,path,width,height,index,geometry,*,raw_size=None):
     target=SIZES[width,height]
-    reason,rect=body_crop_plan(geometry,index,(working_width(width,height,index),height),(target,height))
+    reason,rect=body_crop_plan(geometry,index,raw_size or (working_width(width,height,index),height),(target,height))
     if reason:return reason
     w,h,x,y=rect
     g.ff("-i",raw,"-vf",f"crop={w}:{h}:{x}:{y}:exact=1,scale={target}:{height}:flags=lanczos,setsar=1",
@@ -422,7 +445,7 @@ def body_crop(raw,path,width,height,index,geometry):
     return ""
 
 
-def portrait_crop(raw, path, width, height):
+def portrait_crop(raw, path, width, height, *, raw_size=None):
     """Use the detected face to center a portrait without stretching its proportions."""
     info = inspect(raw)
     if info["split"] or len(info["faces"]) != 1:
@@ -431,83 +454,226 @@ def portrait_crop(raw, path, width, height):
     if face["height"] < .14:
         return "脸部过小"
     # Crop at most 2x. Reserve space above the hair rather than centering the eyes.
-    src_width = working_width(width,height,0)
+    src_width,src_height = raw_size or (working_width(width,height,0),height)
     target = width-3*SIZES[width, height]
-    scale = min(1., max(.5, face["width"]*src_width/(target*.65)))
-    w,h = round(target*scale), round(height*scale)
+    scale = min(src_width/target, src_height/height, max(.5, face["width"]*src_width/(target*.65)))
+    # Use exact aspect ratio, never stretch the face.
+    d=math.gcd(target,height);n=max(1,math.floor(scale*d))
+    w,h=n*(target//d),n*(height//d)
     x = max(0, min(src_width-w, round(face["x"]*src_width-w*.5)))
-    y = max(0, min(height-h, round(min(info["mask"]["top"]*height-.025*h, face["y"]*height-.36*h))))
+    y = max(0, min(src_height-h, round(min(info["mask"]["top"]*src_height-.025*h, face["y"]*src_height-.36*h))))
     g.ff("-i",raw,"-vf",f"crop={w}:{h}:{x}:{y},scale={target}:{height}:flags=lanczos,setsar=1",
          "-frames:v","1",path)
     return ""
 
 
+def fit_plan(info,index,raw_size,target_size):
+    """Fit the entire accepted source frame (including non-person pixels).
+
+    No crop or outpainting, and no acceptance of a clipped/too small raw
+    person. Neutral padding only occupies unused canvas; independently
+    verify the output pixels after the equal-ratio resize.
+    """
+    if len(info["faces"])>1 or len(info["poses"])>1:return "画面有多个人物",None
+    if not info["poses"]:return "无法确认全身姿势",None
+    reason=body_edges(info)
+    if reason:return reason,None
+    rw,rh=raw_size;tw,th=target_size
+    d=math.gcd(rw,rh);ux,uy=rw//d,rh//d
+    n=min(tw//ux,th//uy,math.floor(1.5*d))
+    if not n:return "完整画面在当前分栏下人物过小或脚部不完整",None
+    fw,fh=n*ux,n*uy
+    mask=info["mask"]
+    x=(tw-fw)//2
+    y=max(0,min(th-fh,round(.92*th-mask["bottom"]*fh)))
+    sx,sy=fw/tw,fh/th
+    left=(mask["bodyLeft"]*fw+x)/tw;right=(mask["bodyRight"]*fw+x)/tw
+    top=(mask["bodyTop"]*fh+y)/th;bottom=(mask["bodyBottom"]*fh+y)/th
+    if left<.01 or right>.99 or top<.006 or bottom>.994:
+        return "头顶或脚部贴边",None
+    if (mask["bottom"]-mask["top"])*sy<.68 or (mask["bottom"]*fh+y)/th<.83:
+        return "完整画面在当前分栏下人物过小或脚部不完整",None
+    reason=body_pose_reject(info,index,x_scale=sx,y_scale=sy,y_offset=-y/th,orientation_scale=aspect_scale(target_size))
+    if reason:return reason,None
+    return "",(fw,fh,x,y)
+
+
+def neutral_fill(raw):
+    # A small local luminance summary of the original corners gives the
+    # neutral padding a reasonable studio tone. No pixel data is logged.
+    try:
+        g.check_stop()
+        result=subprocess.run(["ffmpeg","-nostdin","-v","error","-i",str(raw),"-vf","scale=8:8:flags=area,format=gray",
+                               "-frames:v","1","-f","rawvideo","-"],env=g.CLEAN,capture_output=True,timeout=8,check=True)
+        if len(result.stdout)==64:
+            value=round(statistics.median(result.stdout[i] for i in (0,1,6,7,8,9,14,15,48,49,54,55,56,57,62,63)))
+            return f"0x{value:02x}{value:02x}{value:02x}"
+    except (OSError,subprocess.SubprocessError):pass
+    return "0xb8b8b8"
+
+
+def fit_frame(raw,path,target_size,rect):
+    tw,th=target_size;fw,fh,x,y=rect
+    padded=(fw,fh)!=(tw,th)
+    filters=f"scale={fw}:{fh}:flags=lanczos,setsar=1"
+    if padded:filters+=f",pad={tw}:{th}:{x}:{y}:color={neutral_fill(raw)}"
+    g.ff("-i",raw,"-vf",filters,"-frames:v","1",path)
+    return padded
+
+
+def frame_view(record,layout,path,*,fit=False,previous=None):
+    """Frame one raw view, then independently run Vision on actual pixels."""
+    w,h=layout;index=record["index"]
+    target=(SIZES[layout] if index else w-3*SIZES[layout],h)
+    padded=False
+    if not index:
+        reason=portrait_crop(record["raw"],path,w,h,raw_size=record["size"])
+        method="crop"
+    elif fit:
+        reason,rect=fit_plan(record["geometry"],index,record["size"],target)
+        source=record["raw"]
+        # A previously accepted frame is not regenerated when a later view
+        # needs a wider layout. If its uncropped source is too distant, fit
+        # its independently accepted prior panel without losing any of that
+        # panel's pixels. Never use this shortcut for a newly rejected raw.
+        if reason in FRAMING_REASONS and previous:
+            source=previous["path"]
+            reason,rect=fit_plan(previous["geometry"],index,previous["size"],target)
+        if not reason:padded=fit_frame(source,path,target,rect) or bool(previous and previous["padded"] and source==previous["path"])
+        method="fit"
+    else:
+        reason=body_crop(record["raw"],path,w,h,index,record["geometry"],raw_size=record["size"])
+        method="crop"
+    if reason:return reason,None
+    geometry=inspect(path)
+    image=g.probe(path)[0]
+    require((image.get("width"),image.get("height"))==target,"设定图裁切尺寸不符")
+    reason=reject(geometry,index,orientation_scale=aspect_scale(target) if index else 1.)
+    g.say(f"CHECK 人物视角 {index+1}/4 · faces={len(geometry['faces'])} poses={len(geometry['poses'])}")
+    if reason:return reason,None
+    return "",dict(path=path,geometry=geometry,size=target,method=method,padded=padded)
+
+
+def impossible_width(record,layouts):
+    # Even the minimum accepted body height would be too wide in every
+    # candidate output. Repeating the same ratio (and paying again) cannot
+    # preserve this exact body envelope, so stop with an actionable reason.
+    m=record["geometry"]["mask"];rw,rh=record["size"]
+    body_w=(m["bodyRight"]-m["bodyLeft"])*rw
+    body_h=(m["bottom"]-m["top"])*rh
+    return body_h>0 and all(body_w/body_h*.68 > .98*SIZES[size]/size[1] for size in layouts)
+
+
+def layout_metadata(dest,requested,actual,frames):
+    if requested==actual and not any(f["method"]=="fit" for f in frames):return
+    payload=dict(schema=1,requested=list(requested),actual=list(actual),
+                 views=[dict(method=f["method"],padded=f["padded"]) for f in frames])
+    # Commit the sidecar before publishing the PNG, with no raw images or
+    # pose/prompt details. A failed or cancelled job is not a gallery result.
+    with tempfile.NamedTemporaryFile(dir=dest,prefix=".layout-",mode="w",delete=False) as file:
+        name=Path(file.name);json.dump(payload,file)
+    try:name.replace(dest/"sheet-layout.json")
+    finally:name.unlink(missing_ok=True)
+
+
 def render(spec, dest, render_one, *, check=None):
-    width,height = spec["width"],spec["height"]
+    requested=actual=(spec["width"],spec["height"])
+    auto=spec.get("sheet_auto_fit",False)
+    broad=broad_subject(spec["prompt"])
     def guard():
         g.check_stop()
         if check:check()
     with tempfile.TemporaryDirectory(prefix=".sheet-", dir=dest) as d:
-        root, outputs = Path(d), []
-        references=[]
+        root=Path(d);records=[];frames=[];references=[]
         if single_view_description(spec["prompt"])!=spec["prompt"].strip():
             g.say("SHEET 单视角提示词已整理 · 原人物描述及任务参数保留")
-        for i, view in enumerate(VIEWS):
+        for i,view in enumerate(VIEWS):
             duplicate_failure=False
             for attempt in range(3):
                 guard()
-                work = root/f"{i}-{attempt}"
-                work.mkdir()
-                suffix = f" · 重试 {attempt}/2 · {reason}" if attempt else ""
+                work=root/f"{i}-{attempt}";work.mkdir()
+                suffix=f" · 重试 {attempt}/2 · {reason}" if attempt else ""
                 g.say(f"STAGE 人物设定图 {i+1}/4 · {view}{suffix}")
-                piece = panel(spec, i, references, attempt,previous_reason=reason if attempt else "",duplicate_retry=duplicate_failure)
+                piece=panel(spec,i,references,attempt,previous_reason=reason if attempt else "",duplicate_retry=duplicate_failure)
                 g.say(f"SHEET {i+1}/4 · seed {piece['seed']}")
-                render_one(piece, work)
-                guard()
-                raw = work/"image.png"
-                info = g.probe(raw)[0]
-                require((info.get("width"), info.get("height")) == (piece["width"], piece["height"]),
-                        "设定图分栏尺寸不符 · "+view)
+                render_one(piece,work);guard()
+                raw=work/"image.png";info=g.probe(raw)[0]
+                size=(piece["width"],piece["height"])
+                require((info.get("width"),info.get("height"))==size,"设定图分栏尺寸不符 · "+view)
                 g.say("STAGE 检查人物视角 · "+view)
-                path = work/("body.png" if i else "portrait.png")
+                record=dict(raw=raw,size=size,index=i)
                 if i:
-                    geometry=inspect(raw)
-                    reason=body_crop(raw,path,width,height,i,geometry)
-                    # Safe diagnostic only: no paths, private pixels or prompt.
+                    geometry=inspect(raw);record["geometry"]=geometry
                     mask=geometry.get("mask",{})
                     margins=" ".join(f"{k}={v:.3f}" for k,v in
-                        ((k,mask.get(k)) for k in ("bodyLeft","bodyTop","bodyRight","bodyBottom"))
-                        if isinstance(v,(float,int)))
-                    g.say(f"CHECK 原始全身 {i+1}/4 · {piece['width']}x{piece['height']} · faces={len(geometry['faces'])} poses={len(geometry['poses'])} · {margins}")
-                else:
-                    reason=portrait_crop(raw,path,width,height)
-                if not reason:
-                    geometry=inspect(path)
-                    reason=reject(geometry,i,orientation_scale=2. if i and (width,height)==WIDE_SIZE else 1.)
-                    image=g.probe(path)[0]
-                    require((image.get("width"),image.get("height"))==(SIZES[width,height] if i else width-3*SIZES[width,height],height),"设定图裁切尺寸不符")
-                    g.say(f"CHECK 人物视角 {i+1}/4 · faces={len(geometry['faces'])} poses={len(geometry['poses'])}")
+                        ((k,mask.get(k)) for k in ("bodyLeft","bodyTop","bodyRight","bodyBottom")) if isinstance(v,(float,int)))
+                    g.say(f"CHECK 原始全身 {i+1}/4 · {size[0]}x{size[1]} · faces={len(geometry['faces'])} poses={len(geometry['poses'])} · {margins}")
+                choices=[actual]+(wide_options(actual) if i and auto else [])
+                new=None;reason="";prior_problem=False
+                for layout in choices:
+                    if reason and reason not in FRAMING_REASONS and not prior_problem:break
+                    prior_problem=False
+                    guard()
+                    adapting=layout!=actual
+                    # For wings / broad costumes, or auto-expanded layouts,
+                    # fit the complete raw frame, not a mask-only crop.
+                    ratio=0.
+                    if i:
+                        m=record["geometry"]["mask"]
+                        ratio=(m["bodyRight"]-m["bodyLeft"])*size[0]/max(1,(m["bodyBottom"]-m["bodyTop"])*size[1]) if all(k in m for k in ("bodyLeft","bodyRight","bodyTop","bodyBottom")) else 0.
+                    fit=bool(i and (broad or adapting or actual!=requested or layout in (WIDE_SIZE,EXTRA_WIDE_SIZE) and ratio>.45))
+                    name=("body.png" if i else "portrait.png") if not adapting else f"fit-{layout[0]}x{layout[1]}.png"
+                    reason,current=frame_view(record,layout,work/name,fit=fit)
+                    if reason:continue
+                    # Reframe existing approved raw views entirely locally
+                    # before changing the chosen layout; no repeated GPU calls.
+                    previous_frames=frames
+                    if adapting:
+                        previous_frames=[]
+                        for old,prior in zip(records,frames):
+                            guard()
+                            name=f"adapt-{layout[0]}x{layout[1]}-{i}-{attempt}.png"
+                            problem,previous=frame_view(old,layout,old["raw"].parent/name,fit=bool(old["index"]),previous=prior)
+                            if problem and not old["index"]:
+                                # The existing portrait is already approved;
+                                # use its original approved pixels if reframing
+                                # the uncropped headshot cannot meet the new ratio.
+                                fallback=dict(index=0,raw=prior["path"],size=prior["size"])
+                                problem,previous=frame_view(fallback,layout,old["raw"].parent/("portrait-"+name))
+                            if problem:
+                                reason=problem;prior_problem=True
+                                break
+                            previous_frames.append(previous)
+                        if reason:continue
+                        g.say(f"SHEET 自动适配宽分栏 · {actual[0]}x{actual[1]} → {layout[0]}x{layout[1]} · 原通过视角不重跑")
+                    actual=layout;new=current;frames=previous_frames+[current]
+                    break
                 guard()
-                if not reason:
-                    outputs.append(path)
-                    # Preserve the accepted working aspect for image-to-image rotation.
-                    # Both raw and final body pixels have independently passed.
-                    references.append(raw if i else path)
+                if new is not None:
+                    records.append(record)
+                    references.append(raw if i else new["path"])
+                    if new["method"]=="fit":
+                        g.say("SHEET 完整画面等比适配"+(" · 灰色留白（未补绘人体）" if new["padded"] else " · 不裁去原始画面"))
                     g.say("SHEET 通过 · "+view)
                     break
                 duplicate_failure=duplicate_failure or reason=="画面有多个人物"
                 g.say("SHEET 未通过 · "+view+" · "+reason)
+                if prior_problem:
+                    raise ValueError(view+" · 已通过的视角无法安全转换到另一版式 · "+reason+"；不会重复已通过视角")
+                if i and reason in FRAMING_REASONS and impossible_width(record,choices):
+                    advice="请选择更合适的宽分栏或更紧凑的完整姿态" if auto else "请开启自动适配宽分栏或手动选择宽分栏"
+                    raise ValueError(view+" · "+reason+" · "+advice+"，不会重复同一画幅的生成")
             else:
                 raise ValueError(view+" · "+reason+" · 已重试 2 次，未合成设定图")
         guard()
         g.say("STAGE 合成人物设定图")
-        sheet = root/"sheet.png"
-        g.ff(*[arg for path in outputs for arg in ("-i",path)],
-             "-filter_complex","[0:v][1:v][2:v][3:v]hstack=inputs=4,format=rgb24",
-             "-frames:v","1",sheet)
-        image = g.probe(sheet)[0]
-        require((image.get("width"),image.get("height")) == (width,height), "设定图尺寸不符")
+        sheet=root/"sheet.png"
+        g.ff(*[arg for frame in frames for arg in ("-i",frame["path"])],
+             "-filter_complex","[0:v][1:v][2:v][3:v]hstack=inputs=4,format=rgb24","-frames:v","1",sheet)
+        image=g.probe(sheet)[0]
+        require((image.get("width"),image.get("height"))==actual,"设定图尺寸不符")
         guard()
+        layout_metadata(dest,requested,actual,frames)
         sheet.replace(dest/"image.png")
         g.say("PROGRESS 人物设定图 4/4")
         g.say("RESULT "+str(dest/"image.png"))

@@ -1,0 +1,64 @@
+// Actual WebKit controls using the offline synthetic fixture. No generation.
+import AppKit
+import WebKit
+
+let app=NSApplication.shared
+app.setActivationPolicy(.prohibited)
+let config=WKWebViewConfiguration()
+config.websiteDataStore = .nonPersistent()
+let view=WKWebView(frame:NSRect(x:0,y:0,width:640,height:520),configuration:config)
+let html=try String(contentsOfFile:CommandLine.arguments[1],encoding:.utf8)
+let deadline=Date().addingTimeInterval(25)
+var started=false
+let check="""
+(async()=>{
+  const el=id=>document.getElementById(id),tick=()=>new Promise(r=>setTimeout(r,80));
+  await showImageStudio();
+  el("imSheet").click();await tick();
+  el("imPrompt").value="Synthetic character with broad wings";
+  el("imPrompt").dispatchEvent(new Event("input",{bubbles:true}));
+  const size=el("imSheetSize"),auto=el("imSheetAutoFit");
+  const expected=["1152x864","1440x1088","1728x1280","2048x864","2048x640"];
+  if(expected.join()!==[...size.options].map(x=>x.value).join()||!auto.checked||auto.disabled)
+    throw Error("Real selectable layout options or auto-fit default missing");
+  for(const lang of ["zh-Hans","en"]){
+    setInterfaceLanguage(lang);await tick();
+    for(const theme of ["dark","light"]){
+      el("woTheme").value=theme;el("woTheme").dispatchEvent(new Event("change"));await tick();
+      for(const id of ["imSheetSize","imSheetAutoFit"]){
+        const e=el(id);e.scrollIntoView({block:"nearest"});await tick();
+        const r=e.getBoundingClientRect(),p=el("imageStudio").getBoundingClientRect();
+        if(!(r.width>0&&r.height>0&&r.left>=p.left-1&&r.right<=p.right+1))
+          throw Error("Control clipped "+id);
+      }
+      if(!el("imSheetOptions").textContent.includes(lang==="en"?"Auto-fit wider panels":"自动适配宽分栏"))
+        throw Error("Auto-fit localized label missing");
+      size.value="2048x864";size.dispatchEvent(new Event("change",{bubbles:true}));
+      if(imReadOptions().width!==2048||imReadOptions().height!==864||!imReadOptions().sheet_auto_fit)
+        throw Error("Wide selection not submitted correctly");
+      size.value="2048x640";size.dispatchEvent(new Event("change",{bubbles:true}));
+      if(imReadOptions().height!==640)throw Error("Extra-wide selection unavailable");
+      auto.click();if(imReadOptions().sheet_auto_fit)throw Error("Cannot opt out of adaptive layout");
+      imApplyOptions({character_sheet:true,width:2048,height:864,requested_width:1440,requested_height:1088,sheet_auto_fit:true,image_engine:"generate",seed:42,steps:40});
+      if(size.value!=="1440x1088"||!auto.checked)throw Error("Restore must use original requested size");
+      for(const height of [864,640]){
+        const last=imSheetBounds(2048,height,4);
+        if(last.join()!==[1536,0,512,height].join())throw Error("Actual wide panel crop is wrong");
+      }
+    }
+  }
+  el("imClose").click();
+  window.layoutResult="PASS";
+})().catch(e=>window.layoutResult=String(e));
+"""
+view.loadHTMLString(html,baseURL:URL(string:"http://127.0.0.1")!)
+let timer=Timer.scheduledTimer(withTimeInterval:0.2,repeats:true){timer in
+    if Date()>deadline {print("WKWebView sheet auto-fit test timeout");exit(1)}
+    view.evaluateJavaScript("document.documentElement.dataset.fixtureError || window.layoutResult || (document.documentElement.dataset.fixtureReady==='yes'?'ready':'')"){value,error in
+        guard error==nil,let s=value as? String,!s.isEmpty else{return}
+        if s=="ready"{
+            if !started{started=true;view.evaluateJavaScript(check+";void 0"){_,error in if let error=error{print(error.localizedDescription);exit(1)}}}
+        }else{print(s);exit(s=="PASS" ? 0:1)}
+    }
+}
+app.run()
