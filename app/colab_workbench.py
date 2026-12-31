@@ -156,14 +156,15 @@ def resolve(data,cfg):
             "预览和本机工具请直接在工作台执行")
     if p["mode"]=="viggle":require(p.get("swap_engine") in ("metal","viggle"),"请重新选择人物替换引擎")
     sheet=bool(p.get("character_sheet"))
+    sheet_license=None
     if sheet:
-        require(p["mode"]=="image" and cfg["provider"]=="hyperstack" and not cfg.get("tela")
-                and cfg.get("cache") is True and cfg["minutes"]>=10 and p.get("image_engine","auto") in ("auto","generate","edit"),
-                "云端设定图需要原版 Qwen-Image 2.1、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限")
+        import character_sheet
+        sheet_license=character_sheet.cloud_config(p,cfg)
         require(g.BIN.with_name("StargateSheetCheck").is_file(),"缺少人物视角检查工具，请检查 Stargate 安装")
     s=jobs.resolve(dict(params=p,model=data.get("model",""),hosted=cfg["provider"]=="deepinfra"),
                    remote=True,cloud_sheet=sheet)
     local=s["backend"]
+    if sheet_license:s["model_license"]=sheet_license
     if s["mode"]=="viggle":
         n=s["swap"]["count"]
         s.update(width=s["swap"]["width"],height=s["swap"]["height"],frames=n+(5-n)%17,
@@ -216,6 +217,7 @@ def stamp(s):
     add((s.get("composite") or {}).get("path"))
     if s.get("state") and s["tela"]["phase"]=="resume":add(s["state"])
     result=dict(files=seen,weights=s["weights"],cuda=s.get("cuda"),tela=s.get("tela"))
+    if s.get("model_license"):result["model_license"]=s["model_license"]
     if s.get("magi"):
         from magi_fetch import VARIANTS
         result["magi_manifest"]=VARIANTS[s["model"]].digest
@@ -270,6 +272,8 @@ def review(s):
     if s.get("dials"):uploads.append("Dial · 合成偏移向量 / Combined offsets")
     if s.get("auto_relay"):uploads.append("另运行一次 RelayVSR，上传生成视频 / Additional RelayVSR job to upscale the result")
     if s.get("character_sheet"):
+        if s["local_backend"]=="h3_image":
+            notes.append("MiniMax H3 Image · 6 步/视角 · 许可地区与使用条款已确认。 / Six-step H3 Image per view; permitted locations and model use confirmed.")
         uploads.append("四个视角 · 原参考图及通过检查的生成分栏 / Four views · selected references and approved generated panels")
         if s.get("sheet_reference_roles"):
             roles={"identity":"脸部身份 / Identity","front":"正面 / Front","left":"左侧 / Left","back":"背面 / Back","wardrobe":"服装 / Wardrobe"}
@@ -586,13 +590,19 @@ def render_cloud_sheet(s,expected,dest):
     """
     import character_sheet
     cfg=s["cloud"]
+    backend=s["local_backend"]
+    from video_models import LICENSE_SCOPE
+    qwen=backend=="mlx" and s["image_engine"] in ("generate","edit") and "qwen" in s["weights"]
+    h3=(backend=="h3_image" and s["image_engine"]=="h3" and s["steps"]==6
+        and s.get("image_strength") is None and {"base","video","clip"}<=s["weights"].keys()
+        and s.get("model_license")==LICENSE_SCOPE["h3image"])
     require(cfg["provider"]=="hyperstack" and cfg["cache"] and not s.get("tela")
-            and s["local_backend"]=="mlx" and "qwen" in s["weights"],
-            "不支持的云端人物设定图")
+            and (qwen or h3),"不支持的云端人物设定图")
+    source_key="sources" if qwen else "images"
     start=time.monotonic()
     deadline=start+60*cfg["minutes"]
     reports=[]
-    originals={Path(p).resolve() for p in s["sources"]}
+    originals={Path(p).resolve() for p in s[source_key]}
     def usage():
         elapsed=max(0,time.monotonic()-start)
         result=dict(provider=cfg["provider"],gpu=cfg["gpu"],engine="CUDA",elapsed_sec=round(elapsed,2),
@@ -612,7 +622,7 @@ def render_cloud_sheet(s,expected,dest):
         remaining=int((deadline-time.monotonic())//60)
         require(remaining>=5,"云端设定图剩余时限不足 5 分钟，请重新确认后再试")
         require(stamp(s)==expected,"确认后原参考素材已变化，请重新确认")
-        for src in piece["sources"]:
+        for src in piece[source_key]:
             path=Path(src)
             if path.resolve() not in originals:
                 require(path.is_file() and not path.is_symlink()
@@ -641,8 +651,9 @@ def render_cloud_sheet(s,expected,dest):
                     reports[-1]=report.get("remote_cleanup")=="confirmed"
             except (OSError,ValueError,AttributeError):pass
             usage()
-    # The existing local checker understands the Qwen source/edit semantics.
-    base=dict(s,backend="mlx")
+    # Use precisely the same model-specific reference contract as its local
+    # sheet implementation. Only the per-view renderer is remote.
+    base=dict(s,backend=backend)
     # No remote transport retry: only the established local pose-quality checker
     # may request the next independently seeded render within the approved limit.
     try:

@@ -20,3 +20,10 @@ body.video-family-active :is(#btnAdvToggle,#advBody,#remixPreset,#h3Precision,#m
 .vm-license-reader header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border)}
 .vm-license-reader header button{border:1px solid var(--border-light);border-radius:7px;background:var(--panel-2);color:var(--text);padding:7px 12px;cursor:pointer}
 .vm-license-reader pre{margin:0;padding:18px;max-height:64vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:12px;line-height:1.6}
+#imH3SheetLicense[hidden]{display:none!important}
+#imH3SheetLicense{padding:9px 10px;margin:8px 0;border:1px solid var(--border-light);border-radius:8px}
+#imH3SheetLicense summary{font-size:13px;cursor:pointer}
+#imH3SheetLicense .vm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+#imH3SheetLicense .vm-grid label{display:grid;gap:4px;font-size:12px;min-width:0}
+#imH3SheetLicense select{width:100%;min-width:0}
+#imH3LicenseRead{color:var(--accent-text);font-size:12px;margin:4px 0;overflow-wrap:anywhere}

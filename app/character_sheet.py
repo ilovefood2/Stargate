@@ -40,6 +40,18 @@ def working_width(width,height,index):
     return (544 if index else 640) if (width,height)==WIDE_SIZE else 2*SIZES[width,height]
 VIEWS = ("正面特写", "正面全身", "左侧全身", "背面全身")
 ROLES = ("identity","front","left","back","wardrobe")
+CLOUD_ENGINES = ("auto","generate","edit","h3")
+CLOUD_MESSAGE = "云端设定图需要原版 Qwen-Image 2.1 或 MiniMax H3 Image、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限"
+
+def cloud_config(params, config):
+    require(params.get("mode")=="image" and isinstance(config,dict) and config.get("provider")=="hyperstack"
+            and "tela" not in config and config.get("cache") is True
+            and type(config.get("minutes")) is int and config["minutes"]>=10
+            and params.get("image_engine","auto") in CLOUD_ENGINES,CLOUD_MESSAGE)
+    if params.get("image_engine")=="h3":
+        from video_models import license_scope
+        return license_scope(params,"h3image",True)
+    return None
 
 
 def reference_roles(raw,count):
@@ -267,6 +279,10 @@ def panel(spec, index, outputs, attempt=0, *, previous_reason="", duplicate_retr
         if view_refs:hint+="第二张只参考同一人物的对应朝向和姿势，不沿用第二张旧服饰或复制第二张中的构图。"
         final_angle="唯一视角：严格左侧全身侧影，人物面朝画面左方。" if index==2 else "唯一视角：完全背对相机，从后脑到两只鞋跟。"
         prompt = (side if index == 2 else back)[attempt] + hint + "保持人物身份、背景和光线。人物外观补充（只用于本栏当前角度）：" + subject + "。" + studio + full + final_angle
+    if not qwen and refs:
+        # The H3 Image conditioning node labels inputs explicitly. Preserve
+        # the ordered identity/wardrobe references from the same sheet plan.
+        prompt="参考图片（按下文编号）："+" ".join(f"<Picture {i+1}>" for i in range(len(refs)))+"。"+prompt
     result = dict(spec, width=working_width(width,height,index), height=height,
                   seed=(spec["seed"] + index + 4*attempt) % 2**31, prompt=feedback+prompt, **{key:refs})
     result.pop("character_sheet", None)

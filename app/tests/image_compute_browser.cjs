@@ -127,9 +127,36 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   assert.equal(latestSheet.cloud.cache,true);assert.equal(ex.videoCloud.provider(),"local");
   ex.restoreImageSettings({...sheet,compute_provider:"hyperstack"});assert.equal($("imRun").disabled,false);
   assert.equal($("imCompute").value,"hyperstack");
-  change("imBackend","h3");assert.equal($("imCompute").value,"local");
-  assert.equal($("imCompute").querySelector('[value="hyperstack"]').disabled,true);
+  change("imBackend","h3");assert.equal($("imCompute").value,"hyperstack");
+  assert.equal($("imCompute").querySelector('[value="hyperstack"]').disabled,false);
+  for(const provider of ["colab","deepinfra_ssh","deepinfra"])assert.equal($("imCompute").querySelector('[value="'+provider+'"]').disabled,true);
+  assert.equal($("imH3SheetLicense").hidden,false);
+  assert.equal($("imRun").disabled,true);
+  assert.match($("imBlockedReason").textContent,/许可/);
+  change("imH3UserRegion","CA");change("imH3NodeRegion","US");$("imH3LicenseCheck").click();
+  assert.equal($("imRun").disabled,true);
+  change("imH3NodeRegion","CA");$("imH3LicenseCheck").click();
+  assert.equal($("imRun").disabled,false);assert.match($("imCommand").textContent,/H3 Image · CUDA × 4/);
+  const h3Before=count("/api/cloud/confirm"),h3Review=$("imRun").onclick();await tick();
+  const h3body=calls.filter(c=>c.route==="/api/cloud/prepare").at(-1).body;
+  assert.equal(h3body.params.image_engine,"h3");assert.equal(h3body.params.character_sheet,true);
+  assert.equal(h3body.params.steps,6);assert.equal(h3body.params.license_node_region,"CA");
+  assert.equal(h3body.cloud.provider,"hyperstack");
+  assert.equal($("computeReview").open,true);assert.equal(count("/api/cloud/confirm"),h3Before);
+  $("reviewCancel").click();await h3Review;
+  assert.equal(count("/api/cloud/confirm"),h3Before);assert.equal($("imH3LicenseCheck").checked,false);
+  ex.restoreImageSettings({...sheet,image_engine:"h3",steps:6,compute_provider:"hyperstack"});
+  assert.equal($("imCompute").value,"hyperstack");assert.equal($("imH3LicenseCheck").checked,false);
+  change("imCompute","local");assert.equal($("imH3SheetLicense").hidden,true);assert.equal($("imRun").disabled,false);
+  im.h3.bytes=0;ex.imControls();assert.equal($("imRun").disabled,true);
+  change("imCompute","hyperstack");assert.equal($("imH3SheetLicense").hidden,false);
+  change("imH3UserRegion","CA");change("imH3NodeRegion","CA");$("imH3LicenseCheck").click();
+  assert.equal($("imRun").disabled,false,"cloud H3 does not require local weights");
+  const h3accept=$("imRun").onclick();await tick();$("reviewApprove").click();await h3accept;await tick();
+  assert.equal(count("/api/cloud/confirm"),h3Before+1);endMockJob();
+  im.h3.bytes=1;
   change("imBackend","qwen");assert.equal($("imCompute").value,"hyperstack");
+  assert.equal($("imH3SheetLicense").hidden,true);
   // Restore a normal cloud record without changing video settings; an old
   // unconfigured cloud provider needs explicit setup, not a stale target.
   ex.restoreImageSettings({...sheet,character_sheet:false,compute_provider:"hyperstack"});
@@ -193,7 +220,7 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   assert.deepEqual(Array.from(im.refs),Array.from(prior));
   // Bilingual runtime controls, no prompt mutation.
   ex.restoreImageSettings(sheet);w.setInterfaceLanguage("en");await tick();
-  assert.match($("imComputeStatus").textContent,/Qwen sheets support Local Mac or standard Hyperstack CUDA/);
+  assert.match($("imComputeStatus").textContent,/Qwen and H3 Image sheets support Local Mac or standard Hyperstack CUDA/);
   assert.equal($("imCompute").options[0].textContent,"Local Mac · Apple Silicon");
   assert.equal($("imRun").textContent,"Generate sheet");assert.equal($("imPrompt").value,sheet.prompt);
   w.setInterfaceLanguage("zh-Hans");await tick();

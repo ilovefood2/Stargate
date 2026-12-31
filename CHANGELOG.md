@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.7 · Build 72
+- MiniMax H3 Image joins the existing Hyperstack standard CUDA four-view sheet workflow: separate image runtime, six-step per-view image generation or reference edits, one scoped upload/time-cost review for up to twelve renders, the same raw/output pose checks and adaptive local assembly. No new GPU allocation or silent retries on transport failure. The model's distinct pinned license is available locally; confirm actual user and GPU-node locations and permitted use. No model files are bundled.
+- Distinguish a Hyperstack node with only a system disk and no independent scratch volume from an unmounted/ambiguous volume. Fail closed before uploading or downloading weights; do not mount, format, attach or silently fall back to the system disk.
+- MiniMax H3 Image 人物设定图支持 Hyperstack 标准 CUDA；每栏 6 步、原参考和生成视角依次衔接、一次确认最多十二次生成，Mac 执行原始图及成品检查和自适应版式。须核实实际使用地与节点所在地并接受独立模型许可。不会自动申请 GPU、网络失败重投或附带模型权重。
+- 新增只检测到系统盘、未配独立临时卷的准确诊断，保留只在验证独立盘后提交的保护，不自动挂载、格式化、附加卷或降级写系统盘。离线合成素材、模拟云端包与 UI 回归验证；未执行实际付费推理。
+
 ## 2.39.6 · Build 71
 - Broad character sheets support default-enabled, user-controllable auto-fit. The now-visible Wide 2048×864 and Extra-wide 2048×640 options preserve whole-frame content when a narrow column cannot safely fit wings or broad outfits. Entire accepted source frames are resized at an exact aspect ratio and receive only neutral-gray margins when needed, not invented anatomy or a crop that hides clipped content.
 - Preserve approved raw panels within the current job; adapt or reframe prior accepted views locally if a later view needs a wider layout. No repeated GPU render for already approved views. The requested size and raw generation scope do not change after cloud confirmation; actual sheet assembly size may change when auto-fit is enabled. A fixed layout that is geometrically impossible fails early with useful guidance.

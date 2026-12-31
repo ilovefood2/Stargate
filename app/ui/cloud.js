@@ -771,9 +771,9 @@ const videoCloud = (() => {
     if(imageScope&&request.provider!=="local"){
       if(body.params.image_engine==="ideogram")throw Error(tr("此模式仅支持在本机生成","This mode is local only"));
       if(body.params.character_sheet&&(request.provider!=="hyperstack"||request.tela||!request.cache||request.minutes<10||
-          !["auto","generate","edit"].includes(body.params.image_engine)))
-        throw Error(tr("云端设定图需要原版 Qwen-Image 2.1、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限",
-          "Cloud sheets require stock Qwen-Image 2.1, standard Hyperstack CUDA, model caching and a total timeout of at least 10 minutes"));
+          !["auto","generate","edit","h3"].includes(body.params.image_engine)))
+        throw Error(tr("云端设定图需要原版 Qwen-Image 2.1 或 MiniMax H3 Image、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限",
+          "Cloud sheets require stock Qwen-Image 2.1 or MiniMax H3 Image, standard Hyperstack CUDA, model caching and a total timeout of at least 10 minutes"));
     }
     if(request.provider==="local" || (!imageScope&&!usesWorkbench(request)&&["image","metal_scale","viggle_2x"].includes(body.params.mode)))return api("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     if(reviewing)throw Error(tr("请先完成当前确认","Finish the open review first"));

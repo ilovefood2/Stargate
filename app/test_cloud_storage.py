@@ -74,6 +74,20 @@ class Scratch(unittest.TestCase):
             self.assertEqual(cold["required"],info["required"]+3)
             self.assertTrue(old.is_file());self.assertEqual(old.read_bytes(),b"abc")
 
+    def test_root_disk_only_diagnostic_does_not_choose_or_create_volume(self):
+        from deepinfra_ssh import ERRORS
+        data={"blockdevices":[{"name":"vda","type":"disk","mountpoints":[None],"children":[
+            {"name":"vda1","type":"part","mountpoints":["/"]}]}]}
+        with patch.object(runner.sp,"check_output",return_value=json.dumps(data)),patch.object(runner.os.path,"ismount",return_value=False),patch.object(runner.os,"mkdir") as make:
+            with self.assertRaisesRegex(runner.Stop,"ephemeral_no_device"):runner.workspace_status(self.rows,True)
+            make.assert_not_called()
+        data["blockdevices"].append({"name":"vdb","type":"disk","mountpoints":[None]})
+        with patch.object(runner.sp,"check_output",return_value=json.dumps(data)):
+            self.assertEqual(runner.missing_ephemeral_reason(),"ephemeral_mount")
+        with patch.object(runner.sp,"check_output",side_effect=OSError("unavailable")):
+            self.assertEqual(runner.missing_ephemeral_reason(),"ephemeral_mount")
+        self.assertIn("没有独立临时盘",ERRORS["ephemeral_no_device"])
+
     def test_missing_mount_wrong_owner_or_link_never_creates_cache(self):
         with patch.object(runner.os.path,"ismount",return_value=False):
             with self.assertRaisesRegex(runner.Stop,"ephemeral_mount"):runner.workspace_status(self.rows,True)

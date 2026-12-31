@@ -24,6 +24,7 @@ ERRORS={
     "magi_setup_requirements":"MAGI-2 headless Python 依赖安装或完整性检查失败。检查 PyPI 连通性和空间。",
     "magi_setup_verify":"MAGI-2 环境最终校验失败。检查 PyTorch CUDA wheel、驱动、依赖及配置；不会标为已安装。",
     "ephemeral_mount":"临时盘 /ephemeral 未挂载。请在 Hyperstack 核对指定临时卷并挂载；不会使用系统盘、自动挂载或格式化。",
+    "ephemeral_no_device":"节点只检测到系统盘，没有独立临时盘。请在 Hyperstack 控制台核对实例所配临时卷，或配置独立数据卷并由管理员挂载至 /ephemeral。不会向系统盘下载权重，也不会自动创建、挂载或格式化卷。",
     "ephemeral_volume":"无法验证 /ephemeral 为独立安全块设备挂载，或挂载目录权限不安全。请在 Hyperstack 核对临时卷及挂载；不会自动改盘。",
     "ephemeral_dir":"临时盘上的 /ephemeral/data 已存在，但不是当前 SSH 用户的私有可写普通目录。请核对所有权、权限、链接及挂载；不会更改已有文件。",
     "ephemeral_setup":"临时盘已就绪，但缺少当前 SSH 用户的私有 /ephemeral/data，且不能无交互安全建立。请管理员先核对独立挂载，再仅创建缺失目录（当前 SSH 用户、0700）；不会修改已有数据。",

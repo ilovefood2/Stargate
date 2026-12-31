@@ -239,13 +239,32 @@ def retire(root):
 # a directory on the boot disk, follow a symlink, format a disk, or take over
 # an existing data directory. All checks use the mounted block device.
 EPHEMERAL = Path("/ephemeral")
-STORAGE_FAILURES = ("ephemeral_mount","ephemeral_volume","ephemeral_dir","ephemeral_setup")
+STORAGE_FAILURES = ("ephemeral_mount","ephemeral_no_device","ephemeral_volume","ephemeral_dir","ephemeral_setup")
+
+def missing_ephemeral_reason():
+    # Diagnose, never choose or touch a disk. A single physical disk with
+    # the root filesystem in its tree is distinct from a present but
+    # unmounted independent disk. Anything ambiguous keeps the general
+    # mount error; no assumption about which unmounted disk is safe.
+    try:
+        data=json.loads(sp.check_output(["/usr/bin/lsblk","-J","-o","NAME,TYPE,MOUNTPOINTS"],
+                                       text=True,stderr=sp.DEVNULL,timeout=5))
+        devices=data["blockdevices"]
+        disks=[row for row in devices if row["type"]=="disk"]
+        def root_in_tree(row):
+            return "/" in (row.get("mountpoints") or []) or any(root_in_tree(child) for child in row.get("children",[]))
+        if len(disks)==1 and root_in_tree(disks[0]):
+            return "ephemeral_no_device"
+    except (OSError,sp.SubprocessError,ValueError,TypeError,KeyError,AttributeError,RecursionError):
+        pass
+    return "ephemeral_mount"
 
 def mounted_ephemeral():
     fd=None
     try:
-        if not os.path.ismount(EPHEMERAL) or EPHEMERAL.is_symlink():
-            raise Stop("ephemeral_mount")
+        if EPHEMERAL.is_symlink():raise Stop("ephemeral_mount")
+        if not os.path.ismount(EPHEMERAL):
+            raise Stop(missing_ephemeral_reason())
         row=sp.check_output(["/usr/bin/findmnt","-rn","-M",str(EPHEMERAL),
                              "-o","SOURCE,TARGET,FSROOT"],text=True,stderr=sp.DEVNULL,timeout=5).split()
         if len(row)!=3 or row[1:]!=[str(EPHEMERAL),"/"] or not row[0].startswith("/dev/"):

@@ -53,6 +53,15 @@ Object.assign(studioEnglish,{
   "人物设定图请使用本机图片或受支持的 Hyperstack CUDA 环境":"Use Local Mac or supported Hyperstack CUDA for character sheets.",
   "云端人物设定图仅支持 Hyperstack 标准 CUDA 原版 Qwen-Image 2.1":"Cloud character sheets require stock Qwen-Image 2.1 on standard Hyperstack CUDA.",
   "云端人物设定图需要启用模型缓存":"Cloud character sheets require model caching.",
+  "云端设定图需要原版 Qwen-Image 2.1 或 MiniMax H3 Image、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限":"Cloud sheets require stock Qwen-Image 2.1 or MiniMax H3 Image, standard Hyperstack CUDA, caching and at least 10 minutes total.",
+  "Qwen 与 H3 Image 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。":"Qwen and H3 Image sheets support Local Mac or standard Hyperstack CUDA. Other cloud backends are unsupported; regular image and video settings are unchanged.",
+  "H3 Image 云端许可":"H3 Image cloud license",
+  "我当前所在地":"My actual location","已核实节点所在地":"Verified GPU node location",
+  "节点只检测到系统盘，没有独立临时盘。请在 Hyperstack 控制台核对实例所配临时卷，或配置独立数据卷并由管理员挂载至 /ephemeral。不会向系统盘下载权重，也不会自动创建、挂载或格式化卷。":"Only the system disk is detected; no separate scratch volume. Verify the instance's scratch volume in Hyperstack, or have an administrator attach and mount an independent volume at /ephemeral. No weights are downloaded to the system disk, and no volume is created, mounted or formatted automatically.",
+  "MiniMax H3 Image 许可排除欧盟、英国、韩国、美国。请选择你实际所在地及在 Hyperstack 控制台核实的节点所在地。年收入超过 100 万美元或为第三方提供托管服务，需额外书面许可。":"MiniMax H3 Image excludes the EU, UK, South Korea and US. Select your actual location and the GPU node location verified in Hyperstack. Annual revenue above USD 1 million or hosted services for third parties require separate written permission.",
+  "我已阅读并接受完整使用、输出及商业许可条款，确认实际使用地与节点均符合许可。":"I have read and accept the full use, output and commercial license terms and confirm that both actual locations are permitted.",
+  "请确认 H3 Image 许可、实际所在地及已核实的 GPU 节点地区。":"Confirm the H3 Image license, your actual location and the verified GPU node region.",
+  "阅读原始完整许可（本机）":"Read the original license (local copy)",
   "云端设定图需要原版 Qwen-Image 2.1、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限":"Cloud sheets require stock Qwen-Image 2.1, standard Hyperstack CUDA, caching and at least 10 minutes total.",
   "云端设定图剩余时限不足 5 分钟，请重新确认后再试":"Less than five minutes remain. Review a new cloud sheet job before retrying.",
   "云端人物设定图已达总时限":"The cloud character sheet reached its total time budget.",
@@ -156,6 +165,16 @@ imageStudio.innerHTML = `
         </div>
         <p id="imComputeStatus" class="im-help im-runtime-note" role="status"></p>
         <p id="imBlockedReason" class="im-help im-error" role="status" hidden></p>
+        <details id="imH3SheetLicense" open hidden>
+          <summary>H3 Image 云端许可</summary>
+          <p class="im-help">MiniMax H3 Image 许可排除欧盟、英国、韩国、美国。请选择你实际所在地及在 Hyperstack 控制台核实的节点所在地。年收入超过 100 万美元或为第三方提供托管服务，需额外书面许可。</p>
+          <button id="imH3LicenseRead" type="button" class="text-btn">阅读原始完整许可（本机）</button>
+          <div class="vm-grid">
+            <label><span>我当前所在地</span><select id="imH3UserRegion" class="select sm"></select></label>
+            <label><span>已核实节点所在地</span><select id="imH3NodeRegion" class="select sm"></select></label>
+          </div>
+          <label class="vm-license-check"><input id="imH3LicenseCheck" type="checkbox"><span>我已阅读并接受完整使用、输出及商业许可条款，确认实际使用地与节点均符合许可。</span></label>
+        </details>
         <div class="im-modes" role="radiogroup" aria-label="生成方式">
           <label><input type="radio" name="imMode" id="imAuto" value="auto" checked><span>自动</span></label>
           <label><input type="radio" name="imMode" id="imGenerate" value="generate"><span>标准生成</span></label>
@@ -356,7 +375,7 @@ function imStrengthControls(h3,redraw){
 }
 const imProviders=["local","hyperstack","colab","deepinfra_ssh","deepinfra"];
 const imProviderNames={hyperstack:"Hyperstack · CUDA",colab:"Colab · CUDA",deepinfra_ssh:"DeepInfra SSH · CUDA",deepinfra:"DeepInfra · API"};
-function imSheetCloud(){return $("imSheet").checked&&$("imBackend").value==="qwen"}
+function imSheetCloud(){return $("imSheet").checked&&["qwen","h3"].includes($("imBackend").value)}
 function imLocalOnly(){return $("imBackend").value==="ideogram"||$("imSheet").checked&&!imSheetCloud()}
 function imAllowedProvider(provider){return provider==="local"||!imLocalOnly()&&(!imSheetCloud()||provider==="hyperstack")}
 function imProvider(){return imLocalOnly()?"local":imSheetCloud()?imState.sheetCompute:imState.preferredCompute}
@@ -365,6 +384,31 @@ function imComputeConfig(){
   return provider==="local"?{provider:"local"}:window.stargateCompute?.imageConfig?.(provider,imSheetCloud())||null;
 }
 function imRemote(){return imProvider()!=="local"}
+function imH3LicenseNeeded(){return $("imSheet").checked&&$("imBackend").value==="h3"&&imProvider()==="hyperstack"}
+let imH3LicenseScope="",imH3LicenseLocale="";
+function imH3LicenseClear(){
+  $("imH3LicenseCheck").checked=false;
+  $("imH3UserRegion").value=$("imH3NodeRegion").value="";
+}
+function imH3LicenseUpdate(){
+  const needed=imH3LicenseNeeded(), c=imComputeConfig(), scope=needed?[c?.node_id,c?.index,c?.gpu,c?.minutes,c?.rate,c?.cache].join("|"):"";
+  if(scope!==imH3LicenseScope){imH3LicenseClear();imH3LicenseScope=scope}
+  $("imH3SheetLicense").hidden=!needed;
+  const locale=document.documentElement.lang==="en"?"en":"zh-Hans";
+  if(needed&&locale!==imH3LicenseLocale&&window.videoModelStudio){
+    for(const id of ["imH3UserRegion","imH3NodeRegion"])window.videoModelStudio.fillRegions($(id),"h3image",locale);
+    imH3LicenseLocale=locale;
+  }
+  for(const id of ["imH3UserRegion","imH3NodeRegion","imH3LicenseCheck","imH3LicenseRead"])$(id).disabled=!!(imState.job||imState.batch||imState.loading);
+}
+function imH3LicenseOK(){
+  const vm=window.videoModelStudio;
+  return !imH3LicenseNeeded()||!!vm&&$("imH3LicenseCheck").checked&&["imH3UserRegion","imH3NodeRegion"].every(id=>vm.eligible($(id).value,"h3image"));
+}
+function imH3LicenseFields(){
+  return imH3LicenseNeeded()?{license_use_confirmed:imH3LicenseOK(),license_use:"license_permitted",license_region_confirmed:imH3LicenseOK(),
+    license_user_region:$("imH3UserRegion").value,license_node_region:$("imH3NodeRegion").value}:{};
+}
 function imComputeMessage(){
   return imRemote()?"云端图片生成 · 提交前确认上传和费用":"本机运行 · 不上传图片和提示词";
 }
@@ -384,6 +428,7 @@ function imBlockReason(submission=true){
     const c=imComputeConfig();
     if(c.provider!=="hyperstack"||c.tela||!c.cache||c.minutes<10)return "云端设定图需要 Hyperstack 标准 CUDA、启用模型缓存，建议设置较长总时限（最少 10 分钟）。";
   }
+  if(submission&&!imH3LicenseOK())return "请确认 H3 Image 许可、实际所在地及已核实的 GPU 节点地区。";
   if(submission&&!imRemote()&&!imState.ready)return "本机图片模型不可用，请配置模型路径。";
   return "";
 }
@@ -429,13 +474,14 @@ function imControls() {
   $("imReuse").disabled=busy||imState.loading;
   $("imUseSheetSource").disabled=busy||imState.loading;
   $("imRun").hidden = busy;
+  imH3LicenseUpdate();
   const blocked=imBlockReason();
   $("imRun").disabled = imState.loading || !imState.ready || !!blocked;
   $("imRun").title=blocked;
   $("imRun").textContent = sheet ? (remote?"生成设定图（云端）":"生成设定图") : !count ? (remote?"生成图片（云端）":"生成图片") :
     edit ? (remote?"按指令编辑（云端）":"按指令编辑") : (remote?"根据底图生成（云端）":"根据底图生成");
   $("imComputeStatus").textContent=sheet?
-    imSheetCloud()?(remote?"Hyperstack：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。":"Qwen 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。"):
+    imSheetCloud()?(remote?"Hyperstack：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。" :"Qwen 与 H3 Image 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。"):
     "此模型的设定图仅支持本机，不上传图片和提示词。" : ideo?
     "Ideogram 本机文生图，不上传图片和提示词。普通图片的环境选择保持不变。" :
     "图片与视频的运行环境独立。云端任务提交前确认上传和费用。";
@@ -453,7 +499,7 @@ function imControls() {
     $("imPath").textContent=$("imPath").title="tela · "+videoCloud.engine(compute);
     $("imCommand").textContent=label+" · tela"+(native.size==="canvas"?"":" · "+native.size);
   }
-  if(sheet) $("imCommand").textContent=h3?"MiniMax H3 Image · Metal × 4":remote?"Qwen-Image 2.1 · CUDA × 4":"Qwen-Image 2.1 · MLX × 4";
+  if(sheet) $("imCommand").textContent=h3?(remote?"MiniMax H3 Image · CUDA × 4":"MiniMax H3 Image · Metal × 4"):remote?"Qwen-Image 2.1 · CUDA × 4":"Qwen-Image 2.1 · MLX × 4";
   $("imKind").textContent = sheet ? "四个视角" : !count ? "文生图" : edit ? "参考图编辑" : "图生图";
   $("imPrompt").placeholder = sheet ? (count?"已有参考图时可留空，默认沿用原人物和服装。":"描述同一个人的五官、发型、身材、衣服、鞋和配饰…") : count ? "描述要修改的地方，以及希望保留的内容…" : "描述主体、场景、构图和光线…";
   $("imChars").textContent = $("imPrompt").value.length + ($("imSheet").checked?" / 4200":" / 5000");
@@ -1080,6 +1126,8 @@ $("vgCreateSheet")?.addEventListener("click",()=>{
   imageStudio.querySelector(".im-scroll").scrollTop=0;
   window.showImageStudio();
 });
+$("imH3LicenseRead").onclick=()=>window.videoModelStudio?.readLicense("model-license-h3-image.txt",$("imH3LicenseRead"));
+for(const id of ["imH3UserRegion","imH3NodeRegion"])$(id).onchange=()=>{$("imH3LicenseCheck").checked=false;imControls()};
 $("imBackend").onchange = () => {
   if ($("imBackend").value==="ideogram") {
     $("imAuto").checked=true;
@@ -1121,6 +1169,7 @@ window.addEventListener("imagecomputechange",e=>{
 $("imClose").onclick = () => imageStudio.close();
 imageStudio.addEventListener("close",()=>{
   if(imageStudio.open)return;
+  imH3LicenseClear();
   $("imStrip").replaceChildren();
   $("imOutput").removeAttribute("src");
   imUpdateSheetPreview();
@@ -1230,7 +1279,7 @@ async function imCompleteItem(batch,id,job) {
 $("imRun").onclick = async () => {
   if (imState.batch || imState.job || imState.loading || !imState.ready || imBlockReason()) return;
   try {
-    const params = imReadOptions();
+    const params = {...imReadOptions(),...imH3LicenseFields()};
     const seeds=imBatchPlan(params.seed,$("imBatchCount").valueAsNumber,$("imBatchSeeds").value);
     const refs = [...imState.refs];
     const mask = !params.character_sheet && refs.length && imState.mask;
@@ -1243,6 +1292,7 @@ $("imRun").onclick = async () => {
     const batch=imState.batch={params,compute:imComputeConfig(),seeds,ids:[],saved:0,stopped:false};
     imBatchStatus(batch);
     imState.loading = true;
+    imH3LicenseClear();
     imControls();
     if (refs.length) {
       params.sources = [];
@@ -1279,6 +1329,7 @@ function restoreImageSettings(p, recovery = false) {
     if (($("imPrompt").value || imState.refs.length) && !studioLocale.confirm("用上次任务替换当前的提示词、参考图和参数？不会启动生成。")) return;
     imState.lastJob = p.job_id;
   } else if ((imState.refs.some(r => !r.path) || (imState.mask && !imState.mask.path)) && !studioLocale.confirm("复用时会替换当前选择的参考图，继续吗？")) return;
+  imH3LicenseClear();
   $("imPrompt").value = p.prompt || "";
   const missing=new Set(p.missing_sources||[]);
   imReferences((p.sources || []).map((path,i) => ({path,sheetRole:p.sheet_reference_roles?.[i],missing:missing.has(path), url: API + "/api/asset/" + encodeURIComponent(path)})));

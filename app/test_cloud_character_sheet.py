@@ -32,7 +32,7 @@ class CloudSheet(unittest.TestCase):
         checker.touch()
         for p in (
             patch.object(jobs.mp,"read",return_value={}),
-            patch.object(jobs.mp,"path",return_value=im.STOCK),
+            patch.object(jobs.mp,"path",side_effect=lambda cfg,slot: im.STOCK if slot=="image" else self.root/("missing-"+slot)),
             patch.object(jobs,"UPLOADS",self.root),
             patch.object(g,"BIN",self.root/"StargateRender"),
             patch.object(g,"RUNTIME",self.root),
@@ -65,6 +65,57 @@ class CloudSheet(unittest.TestCase):
         with self.assertRaises(ValueError):
             wb.resolve(dict(self.body,params=dict(self.params,sources=[self.upload.name]*9)),self.cfg)
 
+    def use_h3(self,**changes):
+        self.params.update(image_engine="h3",steps=6,license_use_confirmed=True,license_region_confirmed=True,
+                           license_use="license_permitted",license_user_region="CA",license_node_region="CA",**changes)
+
+    def test_h3_admission_review_and_region_fail_closed(self):
+        self.use_h3()
+        spec=jobs.resolve(self.body)
+        self.assertEqual(spec["local_backend"],"h3_image")
+        self.assertEqual(spec["image_engine"],"h3")
+        self.assertEqual(spec["steps"],6)
+        self.assertEqual(spec["weights"],{field:wb.CATALOG[name] for field,name in
+                                        (("base","h3_still"),("video","h3_still_vae"),("clip","default_clip"))})
+        self.assertEqual(spec["cuda"]["kind"],"h3")
+        review=wb.review(spec)
+        self.assertEqual(review["sheet_views"],4)
+        self.assertEqual(review["steps"],6)
+        self.assertGreater(review["download"],40)
+        self.assertIn("Six-step H3 Image",str(review["notes"]))
+        self.assertEqual(im.picture_settings(dict(self.params,backend="cloud",cloud_render=self.cfg))["compute_provider"],"hyperstack")
+        self.assertNotIn("license_user_region",im.picture_settings(self.params))
+        for changes in (dict(license_use_confirmed=False),dict(license_user_region="US"),
+                        dict(license_node_region="GB"),dict(license_node_region=""),
+                        dict(license_node_region="KR"),dict(license_user_region="DE"),
+                        dict(image_strength=.5),dict(steps=40)):
+            with self.assertRaises(ValueError):wb.resolve(dict(self.body,params=dict(self.params,**changes)),self.cfg)
+        for provider in ("colab","deepinfra","deepinfra_ssh","local"):
+            with self.assertRaises(ValueError):wb.resolve(self.body,dict(self.cfg,provider=provider))
+        # Licenses are validated before even read-only node storage checks.
+        with patch.object(ssh_node,"storage_preflight") as storage,patch.object(cloud,"PENDING",{}):
+            self.params["license_node_region"]="US"
+            with self.assertRaises(ValueError):cloud.prepare(self.body,jobs.media)
+            storage.assert_not_called()
+            self.assertEqual(cloud.PENDING,{})
+
+    def test_h3_four_real_packets_with_retry(self):
+        self.use_h3()
+        calls=self.render_fixture(reject_at=2)
+        self.assertEqual([c[:2] for c in calls],[("0-0",42),("1-0",43),("2-0",44),("2-1",48),("3-0",45)])
+        self.assertEqual([c[2] for c in calls],[1,1,1,1,1])
+        self.assertEqual({c[3] for c in calls},{"h3"})
+
+    def test_h3_text_first_and_auto_fit_real_packets(self):
+        self.use_h3(sources=[],width=1440,height=1088,prompt="Fictional adult with broad wings",sheet_auto_fit=True)
+        calls=self.render_fixture(adaptive=True)
+        self.assertEqual(len(calls),4)
+        self.assertEqual([c[2] for c in calls],[0,1,1,1])
+
+    def test_h3_transport_failure_never_resubmits(self):
+        self.use_h3()
+        self.assertEqual(len(self.render_fixture(network_fail_at=2)),2)
+
     def test_composite_preflight_stops_before_node_access_or_ticket(self):
         with patch.object(sheet,"inspect",return_value={"faces":[{},{}],"poses":[{},{},{}]}), \
              patch.object(ssh_node,"storage_preflight") as storage,patch.object(cloud,"PENDING",{}):
@@ -86,9 +137,19 @@ class CloudSheet(unittest.TestCase):
             # This is the exact ZIP a normal SSH render would receive.
             with zipfile.ZipFile(tmp/"input.zip") as z:
                 job=json.loads(z.read("job.json"))
-                self.assertEqual(set(job["weights"]),{"qwen"})
+                h3=self.params["image_engine"]=="h3"
+                expected={"base","video","clip"} if h3 else {"qwen"}
+                self.assertEqual(set(job["weights"]),expected)
                 self.assertEqual(len(job["parts"]),1)
                 part=job["parts"][0]
+                if h3:
+                    self.assertEqual(job["model_license"],spec["model_license"])
+                    self.assertEqual(part["cuda"]["kind"],"h3")
+                    self.assertEqual(part["steps"],6)
+                    self.assertIsNone(part.get("image_strength"))
+                    self.assertTrue(all(f"<Picture {i+1}>" in part["prompt"] for i in range(len(part["images"]))))
+                    self.assertNotIn("license_node_region",str(job))
+                    self.assertNotIn("license_user_region",str(job))
                 self.assertNotIn("character_sheet",part)
                 self.assertNotIn(str(self.root),str(job))
                 self.assertTrue(all(name in z.namelist() for name in part["images"]))

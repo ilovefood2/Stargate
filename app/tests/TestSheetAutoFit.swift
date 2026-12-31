@@ -8,7 +8,7 @@ let config=WKWebViewConfiguration()
 config.websiteDataStore = .nonPersistent()
 let view=WKWebView(frame:NSRect(x:0,y:0,width:640,height:520),configuration:config)
 let html=try String(contentsOfFile:CommandLine.arguments[1],encoding:.utf8)
-let deadline=Date().addingTimeInterval(25)
+let deadline=Date().addingTimeInterval(60)
 var started=false
 let check="""
 (async()=>{
@@ -41,6 +41,27 @@ let check="""
       auto.click();if(imReadOptions().sheet_auto_fit)throw Error("Cannot opt out of adaptive layout");
       imApplyOptions({character_sheet:true,width:2048,height:864,requested_width:1440,requested_height:1088,sheet_auto_fit:true,image_engine:"generate",seed:42,steps:40});
       if(size.value!=="1440x1088"||!auto.checked)throw Error("Restore must use original requested size");
+      // H3 has a real Hyperstack route even without a local model. The
+      // dropdown must not present an unusable grey cloud option.
+      const runtime=el("imCompute"),backend=el("imBackend");
+      backend.value="h3";backend.dispatchEvent(new Event("change",{bubbles:true}));
+      if(runtime.querySelector('[value="hyperstack"]').disabled)throw Error("H3 sheet cloud runtime disabled");
+      if(["colab","deepinfra_ssh","deepinfra"].some(p=>!runtime.querySelector('[value="'+p+'"]').disabled))
+        throw Error("Unsupported sheet cloud runtime enabled");
+      runtime.value="hyperstack";runtime.dispatchEvent(new Event("change",{bubbles:true}));await tick();
+      if(runtime.value!=="hyperstack"||el("imH3SheetLicense").hidden||el("imComputeConfigure").hidden||!el("imRun").disabled)
+        throw Error("H3 cloud preflight/license controls unavailable");
+      if(!el("imH3UserRegion").querySelector('[value="CA"]')||!el("imH3NodeRegion").querySelector('[value="US"]'))
+        throw Error("Actual region options missing");
+      for(const id of ["imCompute","imH3UserRegion","imH3NodeRegion","imH3LicenseCheck"]){
+        const e=el(id);e.scrollIntoView({block:"nearest"});await tick();
+        const r=e.getBoundingClientRect(),p=el("imageStudio").getBoundingClientRect();
+        if(!(r.width>0&&r.height>0&&r.left>=p.left-1&&r.right<=p.right+1))throw Error("H3 control clipped "+id);
+      }
+      if(imReadOptions().image_engine!=="h3"||imReadOptions().steps!==6)throw Error("Wrong H3 parameters");
+      runtime.value="local";runtime.dispatchEvent(new Event("change",{bubbles:true}));
+      backend.value="qwen";backend.dispatchEvent(new Event("change",{bubbles:true}));
+      if(!el("imH3SheetLicense").hidden)throw Error("H3 license should not appear for Qwen local");
       for(const height of [864,640]){
         const last=imSheetBounds(2048,height,4);
         if(last.join()!==[1536,0,512,height].join())throw Error("Actual wide panel crop is wrong");

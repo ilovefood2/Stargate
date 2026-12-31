@@ -204,10 +204,8 @@ def resolve(data, media):
     mode = p["mode"]
     raw = data["cloud"]
     if p.get("character_sheet"):
-        require(mode=="image" and isinstance(raw,dict) and raw.get("provider")=="hyperstack" and
-                "tela" not in raw and p.get("image_engine","auto") in ("generate","edit","auto"),
-                "云端人物设定图仅支持 Hyperstack 标准 CUDA 原版 Qwen-Image 2.1")
-        require(raw.get("cache") is True,"云端人物设定图需要启用模型缓存")
+        import character_sheet
+        character_sheet.cloud_config(p,raw)
     import jobs
     if data.get("model")==jobs.REF_BF16 or p.get("clip_name")==jobs.CLIP_BF16:
         require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,

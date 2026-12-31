@@ -23,7 +23,7 @@ window.videoModelStudio=(()=>{
   const cloud=()=>videoCloud.active();
   const countries=new Set("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" "));
   const eu="AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE AX GF GP MQ RE YT MF".split(" "),us="US AS GU MP PR UM VI".split(" ");
-  const denied=key=>new Set(key==="sulphur"?[...eu,...us,"GB","KR"]:key==="hunyuan"?[...eu,"GB","KR"]:[]);
+  const denied=key=>new Set(["sulphur","h3image"].includes(key)?[...eu,...us,"GB","KR"]:key==="hunyuan"?[...eu,"GB","KR"]:[]);
   const eligible=(region,key)=>countries.has(region)&&!denied(key).has(region);
   const regionsOK=()=>licenseKey()==="ltx"||eligible($("vmUserRegion").value,licenseKey())&&(!cloud()||eligible($("vmNodeRegion").value,licenseKey()));
   const licenseOK=()=>!restricted()||$("vmLicenseCheck").checked&&regionsOK();
@@ -36,11 +36,11 @@ window.videoModelStudio=(()=>{
   }
   const licenseFile={sulphur:"model-license-sulphur.txt",hunyuan:"model-license-hunyuan.txt",ltx:"model-license-ltx.txt"};
   let showingLicense=false;
-  $("vmLicenseLink").onclick=async()=>{
-    if(showingLicense||!licenseFile[licenseKey()])return;
+  async function readLicense(file,button){
+    if(showingLicense||!file)return;
     showingLicense=true;
     try{
-      const reply=await fetch(API+"/"+licenseFile[licenseKey()]);
+      const reply=await fetch(API+"/"+file);
       if(!reply.ok)throw Error("License file unavailable");
       const content=await reply.text();
       if(!content||content.length>100000)throw Error("Invalid license");
@@ -50,9 +50,18 @@ window.videoModelStudio=(()=>{
       title.textContent=tr("原始模型许可条款（随应用提供）","Original model license (bundled locally)");
       close.type="button";close.textContent=tr("关闭","Close");close.onclick=()=>reader.close();header.append(title,close);
       pre.textContent=content;reader.append(header,pre);document.body.append(reader);
-      reader.onclose=()=>{reader.remove();showingLicense=false;$("vmLicenseLink").focus()};reader.showModal();close.focus();
+      reader.onclose=()=>{reader.remove();showingLicense=false;button?.focus()};reader.showModal();close.focus();
     }catch(err){showingLicense=false;toast(tr("无法读取内置许可，先不要生成。","Bundled license unavailable. Do not proceed."),"error")}
-  };
+  }
+  $("vmLicenseLink").onclick=()=>readLicense(licenseFile[licenseKey()],$("vmLicenseLink"));
+  function fillRegions(select,kind,locale){
+    let names;
+    try{names=new Intl.DisplayNames([locale],{type:"region"})}catch{}
+    const rows=[...countries].map(code=>[code,names?.of(code)||code]).sort((a,b)=>a[1].localeCompare(b[1],locale));
+    const old=select.value;select.replaceChildren(new Option(tr("请选择实际国家/地区","Choose actual country/region"),""));
+    for(const [code,label] of rows)select.add(new Option(label+" ("+code+")"+(eligible(code,kind)?"":tr(" · 不适用"," · excluded")),code));
+    select.value=old;
+  }
   const sizes={preview:[320,192],480:[832,480],720:[1280,704]};
   const get=()=>{
     const resolution=$("vmRes").value, portrait=$("vmAspect").value==="portrait";
@@ -82,14 +91,8 @@ window.videoModelStudio=(()=>{
     $("vmNodeRegionLabel").textContent=tr("已核实节点所在地","Verified GPU node location");
     const locale=document.documentElement.lang==="en"?"en":"zh-Hans",rk=kind+"|"+locale;
     if(regionsKey!==rk){
-      regionsKey=rk;let names;
-      try{names=new Intl.DisplayNames([locale],{type:"region"})}catch{}
-      const rows=[...countries].map(code=>[code,names?.of(code)||code]).sort((a,b)=>a[1].localeCompare(b[1],locale));
-      for(const id of ["vmUserRegion","vmNodeRegion"]){
-        const select=$(id),old=select.value;select.replaceChildren(new Option(tr("请选择实际国家/地区","Choose actual country/region"),""));
-        for(const [code,label] of rows)select.add(new Option(label+" ("+code+")"+(eligible(code,kind)?"":tr(" · 不适用"," · excluded")),code));
-        select.value=old;
-      }
+      regionsKey=rk;
+      for(const id of ["vmUserRegion","vmNodeRegion"])fillRegions($(id),kind,locale);
     }
   }
   function blockReason(){
@@ -164,7 +167,7 @@ window.videoModelStudio=(()=>{
   window.addEventListener("computechange",refresh);
   new MutationObserver(()=>{if(active()||restricted())refresh()}).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
   new MutationObserver(()=>{if(active())refresh()}).observe($("thumbFirst"),{childList:true});
-  return {active,sync,hide,draft,restore,licenseOK,licenseFields,clearLicense,afterSubmit:()=>{if(restricted()){$("vmLicenseCheck").checked=false;refresh()}},blockReason,
+  return {fillRegions,eligible,readLicense,active,sync,hide,draft,restore,licenseOK,licenseFields,clearLicense,afterSubmit:()=>{if(restricted()){$("vmLicenseCheck").checked=false;refresh()}},blockReason,
     summary:()=>{const m=model(),p=get();return [m.label,p.width+" × "+p.height,p.seconds+" s",p.steps+tr(" 步"," steps"),m.fps+" fps",cloud()?"Hyperstack":"Mac"].join(" · ")},
     actionLabel:()=>tr("生成 "+model().label.split(" · ")[0]+" 视频"+(cloud()?"（云端）":""),"Generate "+model().label.split(" · ")[0]+" video"+(cloud()?" (cloud)":""))};
 })();
