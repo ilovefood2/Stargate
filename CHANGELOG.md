@@ -1,0 +1,84 @@
+# Changelog · 更新日志
+
+[English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
+
+## [2.36](https://github.com/ilovefood2/Stargate/releases/tag/v2.36) · Build 52
+
+### English
+
+- Open **Gallery → Tasks** to see the current queue alongside earlier video and image jobs. Filter by status or type, or search by prompt, model, seed, job ID or error.
+- Select a page or all matching results. Cancel selected jobs or pause the queue after the current render. Jobs running in other windows are read-only.
+- Requeue eligible jobs with their saved settings and seeds. Each cloud job requires a new review. Cancelling a job does not terminate a rented GPU instance.
+- Move selected records and their outputs to the Mac Trash after confirmation. Uploaded source media stays in the project.
+
+### 中文
+
+- 打开 **作品库 → 任务管理**，同时查看当前队列与历史图片、视频任务。可按状态和类型筛选，也可搜索提示词、模型、种子、任务编号或报错。
+- 支持全选本页、全选筛选结果和批量取消。暂停队列后，当前渲染会继续，下一项等待恢复。其他窗口正在运行的任务只能查看。
+- 可按原参数和种子重新提交支持复用的任务。云端任务逐条重新确认。取消任务不会自动退租 GPU。
+- 确认后可将选中的任务记录及作品移到 Mac 废纸篓，项目中上传的源素材会保留。
+
+## 2.35.1 · Build 51
+
+**English** — Hyperstack now uses Xet for large BF16 downloads. SSH jobs report download failures after checking remote cleanup, so the original error remains visible.
+
+**中文** — Hyperstack 改用 Xet 下载大型 BF16 权重。SSH 任务核对远端清理状态后仍会显示原始下载错误，方便排查。
+
+## 2.35 · Build 50
+
+**English** — Name images and videos in the AI assistant and refer to them individually in a prompt. Added local Qwen4 High support.
+
+**中文** — AI 助手支持为多张图片和多段视频命名，在提示词中逐一引用。新增本机 Qwen4 High 支持。
+
+## 2.34 · Build 49
+
+**English** — Save prompts, generation settings and visual previews in a local library. Group, search and favorite entries for reuse.
+
+**中文** — 本地灵感库可保存提示词、生成参数和图片或视频预览，支持分类、搜索、收藏和复用。
+
+## 2.33 · Build 48
+
+**English** — Choose MAGI-2 INT8, W4A8 or QTIP weights on Hyperstack. The downloader verifies shards, resumes interrupted transfers and shares common files between variants.
+
+**中文** — Hyperstack 可选择 MAGI-2 的 INT8、W4A8 或 QTIP 权重。支持分片校验、断点续传和跨版本复用公共文件。
+
+## 2.32 · Build 47
+
+**English** — Switch between H3 and MAGI-2 in the main workbench. The assistant reuses saved credentials when switching between supported models on the same service.
+
+**中文** — 主工作台支持切换 H3 与 MAGI-2。在同一服务的兼容模型之间切换时，AI 助手可以复用已保存的凭据。
+
+## 2.31 · Build 46
+
+**English** — Added 20- and 25-step H3 Ref2VA BF16 presets for reference video and character swap on Hyperstack. The GPU node downloads weights on demand and loads the encoder and sampler in stages.
+
+**中文** — Hyperstack 的参考生成和人物替换新增 H3 Ref2VA BF16 的 20 步及 25 步预设。GPU 节点按需下载权重，分阶段加载编码器和采样模型。
+
+## 2.30 · Build 45
+
+**English** — Galleries load visible thumbnails first. Queued jobs protect their sources from deletion across windows. Cloud cancellation now reports local stop, remote cleanup and rental status separately.
+
+**中文** — 作品库优先加载可见缩略图。排队中的任务会跨窗口保护源文件。取消云端任务后，分别显示本机停止、远端清理和实例租用状态。
+
+## Earlier highlights · 早期版本摘要
+
+| Version · 版本 | English | 中文 |
+| --- | --- | --- |
+| 2.29.2 | Kept gallery covers visible during renders and refreshes. | 渲染和刷新队列时保留作品封面。 |
+| 2.29 | Added experimental native tela support for H100 and H200. | 原生 tela 新增 H100、H200 实验支持。 |
+| 2.28 | Added a fallback for SSH images without Python venv support. | 为缺少 Python venv 的 SSH 镜像增加备用安装方式。 |
+| 2.27 | Added HD continuation controls and separate generation and join sizes. | 续写支持高清画布，可分别核对生成尺寸和拼接尺寸。 |
+| 2.26 | Added Hyperstack SSH for existing GPU instances. | 支持通过 SSH 连接已有的 Hyperstack GPU 实例。 |
+| 2.25 | Added Metal model reuse, checkpoints and experimental settings. | 新增 Metal 模型复用、断点和实验选项。 |
+| 2.24 | Added prompt assistance for video and image workflows. | 视频和图片工作台新增提示词助手。 |
+| 2.20 | Added local keyframes, multiple reference images and render checks. | 新增本机关键帧、多图参考与渲染预检。 |
+| 2.19 | Added branching takes and retakes within long clips. | 长镜头支持分叉续写和局部重拍。 |
+| 2.18.1 | Added character sheet checks and fixed media selection order. | 新增人物设定图检查，修复素材选择顺序。 |
+| 2.18 | Added the local Muse Glimmer assistant. | 新增本机 Muse Glimmer 助手。 |
+| 2.17 | Added character sheets and multi-person swaps. | 新增人物设定图和多人替换。 |
+| 2.16.1 | Unified light and dark appearance. | 统一浅色与深色外观。 |
+| 2.16 | Added creative workflows and a local MCP interface. | 新增创作工作流和本地 MCP 接口。 |
+| 2.15 | Added preview and deblurring for reference portraits. | 参考人脸支持预览和去模糊。 |
+| 2.12–2.14 | Added motion alignment and expanded Colab connection and allocation options. | 新增动作校准，扩展 Colab 连接和资源申请方式。 |
+| 2.7–2.11 | Added Colab GPU selection, per-window logs and side-by-side exports. | 新增 Colab 显卡选择、分窗口日志与对比视频导出。 |
+| 2.1 | Added character swap and Markdown storyboards. | 新增人物替换和 Markdown 分镜。 |
