@@ -11,6 +11,7 @@ from pipeline import ROOT, MODELS, HISTORY, require, local, say, ff, GIB
 import model_paths as mp
 import model_scan
 from optional_weights import FILES, PIKA, REMIX, SINGULARITY
+import video_models as vm
 import image_models as images_backend
 from model_paths import RT, WEIGHTS, VIG, RELAY, DEC
 UPLOADS=RT/"uploads"
@@ -65,6 +66,11 @@ def catalog(cfg=None):
                 try:mp.inspect(slot,p)
                 except (OSError,ValueError):continue
                 loras[p.name]=p
+    sulphur=mp.path(cfg,"sulphur3")
+    try:
+        if sulphur.is_file() and not sulphur.is_symlink() and sulphur.stat().st_size==vm.SULPHUR_LOCAL["size"]:
+            models[vm.SULPHUR]=sulphur
+    except OSError:pass
     for group in (models,clips,vaes,loras):
         for k in list(group):
             if not group[k].is_file():del group[k]
@@ -104,9 +110,9 @@ def catalog_ui(remote=False):
     preferred={mp.custom_id(slot,cfg[slot]) for slot in mp.MAIN if slot in cfg}
     if CLIP in clips:clips={CLIP:clips[CLIP],**clips}
     return dict(models=[dict(**info(k,v),preferred=k in preferred,remix=k==REMIX_REF,singularity=k==SINGULARITY,fusion_base=k==REF,
-                             label="H3 Ref2VA · BF16 · Pruned" if k==REF_BF16 else FILES[SINGULARITY][0] if k==SINGULARITY else FILES[REMIX][0] if k==REMIX_REF else v.name if k in preferred or k.startswith("library_") else k,
+                             label="Sulphur-3 · H3 FL2VA · Q4_K_M" if k==vm.SULPHUR else "Sulphur-3 · H3 FL2VA · BF16" if k==vm.SULPHUR_CLOUD else "H3 Ref2VA · BF16 · Pruned" if k==REF_BF16 else FILES[SINGULARITY][0] if k==SINGULARITY else FILES[REMIX][0] if k==REMIX_REF else v.name if k in preferred or k.startswith("library_") else k,
                              family="hyperflow" if "hyperflow" in k.lower() else "minimax-h3",
-                             variant="ref2va" if "ref2va" in k.lower() else "fl2va") for k,v in models.items()],
+                             variant="ref2va" if "ref2va" in k.lower() else "fl2va",sulphur=k in (vm.SULPHUR,vm.SULPHUR_CLOUD)) for k,v in models.items()]+vm.catalog(cfg,remote),
                 loras=[lora(k,v) for k,v in loras.items()],text_encoders=list(clips),
                 encoder_paths={k:str(v) for k,v in clips.items()},vae=list(vaes))
 def location(name,folder):
@@ -157,6 +163,9 @@ def resolve(data, *, remote=False, cloud_sheet=False):
                 and p.get("metal_mode","quality")=="quality",
                 "BF16 高清使用 Euler 20 或 25 步，请关闭加速 LoRA 和采样复用并选择质量模式")
     require("magi_refine_source" not in p,"MAGI-2 精修须在 Hyperstack 工作台单独确认")
+    if mode=="diffusers_video":
+        require(not remote,"请通过已配置的云端确认提交")
+        return vm.resolve(data,media)
     if mode=="magi2":
         import magi
         require(not remote,"请通过 Hyperstack 工作台提交 MAGI-2")
@@ -230,6 +239,13 @@ def resolve(data, *, remote=False, cloud_sheet=False):
             f"当前模式需要 {expected}，请重新选择对应模型")
     slot="ref2va" if ref else "fl2va"
     custom=slot in cfg and name==mp.custom_id(slot,cfg[slot])
+    if name in (vm.SULPHUR,vm.SULPHUR_CLOUD):
+        require(p.get("license_region_confirmed") is True,"请确认 Sulphur-3 使用者与运行节点位于许可地区")
+        require(not flash and mode in ("t2v","i2v","flf2v"),"Sulphur-3 使用 H3 FL2VA")
+        if name==vm.SULPHUR:
+            require(not remote,"Sulphur-3 GGUF 用于本机 Metal；云端请选择 BF16")
+            vm.sulphur_file(models[name],verify=True)
+        if name==vm.SULPHUR_CLOUD:require(remote,"Sulphur-3 BF16 仅在云端下载使用")
     prompt=p["prompt"].strip()
     multi=(mode=="viggle" and p.get("swap_engine")=="metal") or p.get("longform")
     require(0<len(prompt)<=(100000 if multi else 8000) and "\0" not in prompt and
@@ -242,6 +258,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
                 clip=chosen("clip") if clip==CLIP else weight(clips[clip]),
                 vae=str(wb.default_file("video")) if bf16 else chosen("video"),
                 audio_vae=str(wb.default_file("audio")) if bf16 else chosen("audio"),flash=flash)
+    if name in (vm.SULPHUR,vm.SULPHUR_CLOUD):spec["sulphur"]=True
     if p.get("dials"):
         require(mode!="viggle" and name!=REMIX_REF and not p.get("extra_loras") and
                 p.get("lora_name") not in (PIKA,PI2,PI4),
@@ -316,7 +333,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
         spec["soundtrack"]=media(p["soundtrack"])
         require(g.probe(spec["soundtrack"])[2],"所选文件没有音轨")
     if not spec.get("swap"):spec["mute"]=bool(p.get("mute",False))
-    native=(method=="euler" or lora==PIKA) and (name in (FL,FL_INT8,REF,REF_BF16,REMIX_REF,SINGULARITY) or
+    native=(method=="euler" or lora==PIKA) and (name in (FL,FL_INT8,REF,REF_BF16,REMIX_REF,SINGULARITY,vm.SULPHUR,vm.SULPHUR_CLOUD) or
                ((custom or name.startswith("library_")) and not flash) or
                (flash and name.lower().endswith(".gguf")))
     if advanced.configure(p,spec,cfg,media,remote=remote):native=False
@@ -333,6 +350,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
         spec.update(width=w,height=h)
     if ref and (not (images or videos) or len(images)+len(videos)+len(sounds)>12 or len(sounds)+sum(bool(v.get('audio')) for v in videos)>3):native=False
     if lora==FUSION8:require(native,"Turbo Fusion 需要原生 H3 Euler 采样")
+    if name==vm.SULPHUR and not remote:require(native,"Sulphur-3 GGUF 本机使用原生 Metal Euler，请关闭不兼容高级采样")
     if not native and (lora==PIKA or name==REMIX_REF):
         raise ValueError("此组合需要原生 Metal 和默认 H3 编码器，至少一张图片或一条视频，最多 12 份参考素材。Remix 不带 Pika 时请用 Euler。")
     if not native and lora in (PI2,PI4):raise ValueError("Pi-H3 加速器需搭配原生 Metal 模型、Q4 编码器与 Euler，其他采样器请选择不使用 LoRA")
@@ -799,6 +817,7 @@ def metal(s,dest,tmp,session=None):
 def work(data,dest):
     dest=Path(dest)
     s=resolve(data)
+    if s.get("video_diffusers"):return vm.render(s,dest,data.get("_photos"))
     if s.get("magi"):
         import magi
         return magi.render(s,dest,data.get("_photos"))

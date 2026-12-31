@@ -2,6 +2,11 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39 · Build 63 (development / 开发版)
+- Add explicit video model selection for Wan 2.1 1.3B and LTX-Video 2B (local MPS and reviewed Hyperstack CUDA), original HunyuanVideo 13B (80GB-class cloud only), and Sulphur-3 (Metal Q4 / cloud BF16).
+- Independent parameters, exact pinned SHA256 snapshots, local integrity markers and cloud scratch-space preflight. Silent Diffusers output preserves the model's native frame rate. Territorial license attestation is never persisted.
+- Inference on a real GPU is not claimed by the offline contract tests.
+
 ## 2.38.5 · Build 62 (development / 开发版)
 
 **English** — Character-sheet reference inputs now have explicit identity, front, left, back and wardrobe roles. A known generated sheet can be split at its exact four-panel geometry; arbitrary imported sheets require the user to select and preview single-person crops. Crops create draft references without editing or removing the originals. Local geometry preflight rejects references where multiple faces or poses are detected before a paid cloud review. Front/profile/back generation uses the corresponding designated views and the already-approved portrait/front result where appropriate, without requesting a composite. A quality retry for duplicated subjects may switch to a single designated reference within the prior attempt/time approval; wardrobe references are not silently dropped. Existing four-view validation and complete-sheet-only publishing are retained. No live paid inference was run for this change.

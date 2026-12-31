@@ -313,6 +313,7 @@ def admit(body,timing,spec,ticket,names,fds,holds):
     dest.mkdir()
     fds.append(holds.enter_context(work_hold.hold(dest,exclusive=True)))
     settings=dict(body["params"],model=body.get("model",""),backend=spec["backend"])
+    settings.pop("license_region_confirmed",None)
     if spec.get("requested_canvas"):
         settings["sampling_canvas"]=[spec["width"],spec["height"]]
     if "take_import" in body:
@@ -634,7 +635,7 @@ def history():
             if work_hold.writing(path.parent):continue
             data=json.loads((path.parent/"job.json").read_text())
             if data.get("mode")=="test-pattern":continue
-            if not isinstance(data,dict) or (data.get("model") not in allowed and data.get("backend")!="cloud" and data.get("mode") not in ("montage","excerpt","finish","metal_scale","face_preview","magi2")):data={"mode":data.get("mode","")} if isinstance(data,dict) else {}
+            if not isinstance(data,dict) or (data.get("model") not in allowed and data.get("backend")!="cloud" and data.get("mode") not in ("montage","excerpt","finish","metal_scale","face_preview","magi2","diffusers_video")):data={"mode":data.get("mode","")} if isinstance(data,dict) else {}
             take=takes.summary(path.parent)
             timing=cloud_timing(path.parent) if data.get("cloud_render") else {}
             items.append(dict(name=name,settings=data,cover_version=materials.cover_version(path),

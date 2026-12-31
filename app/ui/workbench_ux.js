@@ -72,19 +72,20 @@
     write("workflowHint",tr(...(hints[mode]||hints.t2v)));
     const dims=$("width").value+" × "+$("height").value;
     const time=$("duration").selectedOptions[0]?.textContent.trim()||"—";
-    const model=m?.remix?"Remix Animate v2":m?.family==="hyperflow"?"HyperFlow H3":m?.name?"MiniMax-H3 "+String(m.variant||"").toUpperCase():"";
+    const model=m?.sulphur?"Sulphur-3":m?.remix?"Remix Animate v2":m?.family==="hyperflow"?"HyperFlow H3":m?.name?"MiniMax-H3 "+String(m.variant||"").toUpperCase():"";
     const lora=$("loraSelect").value;
     const adapter=state.loras.find(l=>l.name===lora);
     const compute=window.stargateCompute?.active?.()?window.stargateCompute.provider():"Mac";
     const general=[model,mode!=="viggle"?dims:"",mode!=="viggle"?time:"",
       mode!=="viggle"?$("steps").value+tr(" 步"," steps"):"",adapter?(adapter.label||adapter.name):m?.family==="minimax-h3"&&mode!=="viggle"?tr("原生采样","Native"):"",compute].filter(Boolean);
-    write("workflowSummary",magi?["MAGI-2",$("modelSelect").selectedOptions[0]?.textContent.replace(/^MAGI-2 · /,"").split(" · ")[0],$("miDims")?.textContent,$("miSec")?.value+" s",$("miSteps")?.value+tr(" 步"," steps"),compute].filter(Boolean).join(" · "):general.join(" · "));
+    write("workflowSummary",magi?["MAGI-2",$("modelSelect").selectedOptions[0]?.textContent.replace(/^MAGI-2 · /,"").split(" · ")[0],$("miDims")?.textContent,$("miSec")?.value+" s",$("miSteps")?.value+tr(" 步"," steps"),compute].filter(Boolean).join(" · "):window.videoModelStudio?.active?.()?window.videoModelStudio.summary():general.join(" · "));
     let message="",kind="";
     const req=workflowRequirements();
     if(state.catalogLoading){message=tr("正在刷新模型列表…","Refreshing models…")}
     else if(state.submitting){message=tr("正在核对并提交任务…","Reviewing and submitting…")}
     else if(!state.serviceReady){message=tr("等待本地服务连接","Waiting for the local service")}
     else if(mediaImports.size){message=tr("素材导入中…","Importing media…")}
+    else if(!magi&&window.videoModelStudio?.blockReason?.()){message=window.videoModelStudio.blockReason();kind="warn"}
     else if(!magi&&req.missing.length){message=tr("请先设置当前模式需要的模型","Set up the models for this mode");kind="warn"}
     else if(!magi&&req.unknown){message=tr("请核对模型路径","Check model paths");kind="warn"}
     else if(!magi&&mode==="i2v"&&!uploaded.first){message=tr("还需选择首帧图片","Choose a first-frame image");kind="warn"}

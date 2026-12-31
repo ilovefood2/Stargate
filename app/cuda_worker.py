@@ -194,7 +194,9 @@ def main():
     if job.get("schema")==2:
         sys.path.insert(0,str(Path.cwd()))
         sys.modules["cuda_worker"]=sys.modules[__name__]
-        if job.get("tela"):
+        if job.get("video_diffusers"):
+            from video_worker import run
+        elif job.get("tela"):
             from tela_worker import run
         else:
             from cuda_workbench import run

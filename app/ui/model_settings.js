@@ -8,9 +8,9 @@ async function loadModels(snapshot) {
     state.catalogError = null;
     const select = $("modelSelect");
     select.replaceChildren();
-    for (const family of ["minimax-h3", "hyperflow"]) {
+    for (const family of ["minimax-h3", "hyperflow", "video-diffusers"]) {
       const group = document.createElement("optgroup");
-      group.label = family === "hyperflow" ? "HyperFlow H3 Flash" : "MiniMax-H3";
+      group.label = family === "hyperflow" ? "HyperFlow H3 Flash" : family==="video-diffusers"?"Wan / LTX / Hunyuan":"MiniMax-H3";
       for (const model of state.models.filter((m) => m.family === family)) {
         const label =
           (model.preferred ? "自定 · " + model.variant.toUpperCase() + " · " : "") +
@@ -18,7 +18,7 @@ async function loadModels(snapshot) {
           "  ·  " +
           model.format.toUpperCase() +
           "  ·  " +
-          (model.available ? model.size_gb + "G" : "文件不可用");
+          (model.available ? model.size_gb + "G" : model.family==="video-diffusers"&&!model.local ? "Hyperstack CUDA" : "文件不可用");
         const option = new Option(label, model.name);
         option.title = model.path;
         group.appendChild(option);
@@ -66,6 +66,7 @@ async function loadCatalog() {
 function updatePathLabel(model) {
   const label = $("activeModelPath");
   label.textContent = model ? (model.available ? "" : "文件不可用 · ") + model.path : "";
+  if(model?.family==="video-diffusers"){label.classList.toggle("offline",!model.available);return;}
   const picker = $("clipSelect"), path = state.encoderPaths?.[picker.value] || state.paths?.clip?.path;
   if (path) {
     picker.title = path;
@@ -76,6 +77,8 @@ function updatePathLabel(model) {
 }
 $("clipSelect").addEventListener("change",()=>updatePathLabel(state.currentModel));
 function acceptsModel(m) {
+  if(m?.family==="video-diffusers")return state.expertMode && m.modes?.includes(state.mode);
+  if(m?.sulphur&&!state.expertMode)return false;
   const variant = variantForMode(state.mode);
   if(m && m.name===window.precisionStudio?.model && !window.precisionStudio.available())return false;
   return m?.variant === variant && (state.mode !== "viggle" ||
@@ -163,6 +166,7 @@ async function refreshConfiguredModels() {
     showConfiguredNames();
     selectModelForMode(false,magi || (state.expertMode && state.models.some(m=>m.name===requested && acceptsModel(m)) ? requested : ""));
     updateModelMeta();
+    if(previous?.sulphur&&previous.name!==state.currentModel?.name)toast("原 Sulphur 模型不支持当前环境，请重新选择适用模型","error");
     if (
       state.expertMode &&
       previous &&
@@ -207,6 +211,7 @@ const modelSections = [
       ["remix", "Remix Animate v2", "可选 · 参考生成和 Metal 换人，可搭配 Pika 6 步。"],
     ],
   ],
+  ["其他视频模型",[["sulphur3","Sulphur-3 Q4_K_M","H3 FL2VA · 固定版本 GGUF。"],["wan21","Wan 2.1 1.3B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"],["ltx","LTX-Video 2B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"]]],
   [
     "视频编码器与 VAE",
     [
@@ -252,6 +257,7 @@ const modelSections = [
 ];
 // Only requirements for the selected workflow belong in the blocking banner.
 function workflowRequirements() {
+  if (window.videoModelStudio?.active?.()) return {missing:state.currentModel?.available===false?[state.currentModel.label]:[],remote:!!window.stargateCompute?.active?.()};
   if (window.stargateCompute?.active?.() || window.magiStudio?.active?.()) return {missing:[],remote:true};
   if (!state.paths || state.catalogError) return {missing:[],unknown:true};
   const missing = [];

@@ -217,6 +217,16 @@ def resolve(data, media):
         require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,
                 "精修请选择 Hyperstack 标准 CUDA")
         return magi.refine(data,ssh_node.options(raw))
+    import video_models as vm
+    if data.get("model") in (vm.SULPHUR,vm.SULPHUR_CLOUD):
+        require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw, "Sulphur-3 请选择 Hyperstack 标准 CUDA")
+        vm.check_cloud(ssh_node.options(raw),"sulphur_bf16" if data["model"]==vm.SULPHUR_CLOUD else "sulphur")
+    if mode=="diffusers_video":
+        import video_models
+        require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,
+                "此视频系列仅支持 Hyperstack 标准 CUDA")
+        require(status()["installed"]["hyperstack"],"请安装 cloud-env 客户端")
+        return video_models.resolve(data,media,ssh_node.options(raw))
     if mode=="magi2":
         import magi
         require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and not raw.get("tela"),
@@ -350,7 +360,10 @@ def prepare(body, media):
     body["_photos"] = hashes(spec)
     if spec.get("workbench"):
         import colab_workbench as wb
-        review = wb.review(spec)
+        if spec.get("video_diffusers"):
+            import video_models
+            review=video_models.review(spec)
+        else:review = wb.review(spec)
         if spec["cloud"]["provider"] in ssh_node.PROVIDERS:
             target=ssh_node.lookup(spec["cloud"])["target"]
             review["sshTarget"]=target["address"]+":"+str(target["port"])

@@ -1,0 +1,93 @@
+import copy,hashlib,json,tempfile,unittest,zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+import video_models as v
+import video_worker as worker
+import pipeline as g
+import colab_workbench as wb
+import cloud, ssh_node, ssh_runner
+
+class VideoModels(unittest.TestCase):
+    def request(self,model="wan21",**kw):
+        return dict(model=model,params=dict(mode="diffusers_video",prompt="synthetic cloud",resolution="480",
+                   portrait=False,seconds=3,steps=20,seed=42,quality="native",**kw))
+
+    def test_pinned_manifests(self):
+        self.assertEqual(set(v.MODELS),{"wan21","ltx","hunyuan"})
+        for key,row in v.MODELS.items():
+            w=v.weights(key)["video_diffusers"]
+            self.assertEqual(w["revision"],row["revision"])
+            self.assertTrue(w["exact_files"])
+            self.assertEqual(len(w["files"]),len(row["files"]))
+            self.assertEqual(w["size"],sum(a for a,b in row["files"].values()))
+            for entry,(size,sha) in row["files"].items():
+                self.assertEqual(len(sha),64)
+                self.assertGreater(size,0)
+                self.assertFalse(Path(entry).is_absolute())
+                self.assertNotIn("..",Path(entry).parts)
+
+    def test_integrity_marker_invalidated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);(p/"weights").write_bytes(b"synthetic")
+            fixture={"files":{"weights":[9,hashlib.sha256(b"synthetic").hexdigest()]},"revision":"0"*40}
+            with patch.dict(v.MODELS,{"fixture":fixture}):
+                self.assertEqual(v.snapshot_state("fixture",p),(9,False))
+                self.assertEqual(v.verify_snapshot("fixture",p),9)
+                self.assertEqual(v.snapshot_state("fixture",p),(9,True))
+                (p/"weights").write_bytes(b"modified!")
+                self.assertEqual(v.snapshot_state("fixture",p),(9,False))
+                with self.assertRaises(ValueError):v.verify_snapshot("fixture",p)
+
+    def test_local_resolution_and_ltx_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);image=p/"image.png";image.write_bytes(b"synthetic")
+            with patch.object(v,"local_status",return_value={"wan21":{"ready":True},"ltx":{"ready":True}}),patch.object(v,"folder",return_value=p):
+                wan=v.resolve(self.request(),lambda x:image)
+                self.assertEqual((wan["backend"],wan["width"],wan["height"],wan["fps"],wan["frames"]),("video_mps",832,480,16,49))
+                b=self.request("ltx",image_path="0"*32+".png")
+                b["params"].update(portrait=True)
+                ltx=v.resolve(b,lambda x:image)
+                self.assertEqual((ltx["width"],ltx["height"],ltx["fps"],ltx["frames"]),(480,832,24,73))
+                self.assertEqual(ltx["images"],[str(image)])
+                for b in [self.request("hunyuan",license_region_confirmed=True),self.request("wan21",image_path="0"*32+".png")]:
+                    with self.assertRaises(ValueError):v.resolve(b,lambda x:image)
+                for field,value in [("seconds",4),("resolution","720"),("steps",61),("lora_name","unsupported")]:
+                    b=self.request();b["params"][field]=value
+                    with self.assertRaises(ValueError):v.resolve(b,lambda x:image)
+
+    def test_cloud_requires_exact_card_and_territory(self):
+        cfg=dict(provider="hyperstack",gpu="A100",index=0,node_id="synthetic",minutes=30,rate=1.0,cache=True,profile="workbench")
+        card=dict(uuid="synthetic",gpu="A100",total=81920)
+        with patch.object(ssh_node,"lookup",return_value={"uuid":"synthetic","target":{"address":"127.0.0.1","port":22}}),patch.object(ssh_node,"saved",return_value={"cards":[card]}):
+            with self.assertRaises(ValueError):v.resolve(self.request("hunyuan"),str,cfg)
+            s=v.resolve(self.request("hunyuan",license_region_confirmed=True),str,cfg)
+            self.assertEqual(s["backend"],"cloud")
+            self.assertEqual(s["fps"],24)
+            self.assertEqual(s["cloud"]["gpu"],"A100")
+            self.assertEqual(ssh_node.storage_kind(s),"workspace")
+            self.assertEqual(v.review(s)["download"],round(v.total(v.MODELS["hunyuan"])/1e9,2))
+            card["total"]=40960
+            with self.assertRaises(ValueError):v.resolve(self.request("hunyuan",license_region_confirmed=True),str,cfg)
+            with self.assertRaises(ValueError):v.resolve(self.request(),str,dict(cfg,provider="colab"))
+            with tempfile.TemporaryDirectory() as tmp:
+                p=Path(tmp);packet=wb.Packet(s,p,wb.stamp(s));packet.parts.append(v.part(s,packet))
+                packet.write()
+                with zipfile.ZipFile(p/"input.zip") as z:
+                    job=json.loads(z.read("job.json"))
+                    self.assertTrue(job["video_diffusers"])
+                    self.assertIn("video_worker.py",z.namelist())
+                    self.assertEqual(worker.validate(job["parts"][0]),"hunyuan")
+                    self.assertIn("video_diffusers",job["weights"])
+                    self.assertNotIn("license_region_confirmed",str(job))
+                opts=json.loads((p/"options.json").read_text())
+                self.assertEqual(opts["storage"],"workspace")
+                self.assertGreater(sum(x["size"] for x in opts["capacity"]),0)
+
+    def test_worker_frame_contract(self):
+        part=dict(mode="diffusers_video",family="ltx",width=832,height=480,seconds=3,steps=20,seed=42,frames=73,fps=24,prompt="sample",image="input0.png")
+        self.assertEqual(worker.validate(part),"ltx")
+        for k,x in (("frames",72),("image","../user.png"),("width",888),("steps",61)):
+            with self.assertRaises(ValueError):worker.validate(dict(part,**{k:x}))
+
+if __name__=="__main__": unittest.main()

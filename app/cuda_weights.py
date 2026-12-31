@@ -165,7 +165,7 @@ def fetch(weights,cache):
                 for name in item["files"]:cache_target(cache,item["revision"]+"/"+name)
                 marker.unlink(missing_ok=True)
                 check_space(root,item.get("size",0))
-                try:snapshot_download(**opts,allow_patterns=[*item["files"],"*.json","*.txt","*.model","*.jinja"])
+                try:snapshot_download(**opts,allow_patterns=list(item["files"]) if item.get("exact_files") else [*item["files"],"*.json","*.txt","*.model","*.jinja"])
                 except Exception as exc:raise download_error(exc,root,item.get("size",0)) from None
                 for name,digest in item["files"].items():
                     if not match(cache_target(cache,item["revision"]+"/"+name),digest):raise WeightVerificationError("model shard verification failed")

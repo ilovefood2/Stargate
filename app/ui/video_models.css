@@ -1,0 +1,12 @@
+#videoFamilyPanel[hidden],#videoLicense[hidden]{display:none!important}
+body.video-family-active #secParams > :not(.section-head):not(#videoFamilyPanel),
+body.video-family-active :is(#btnAdvToggle,#advBody,#remixPreset,#h3Precision,#macExport,.output-setting,#rmBox,#woFaceRow,#sgBoardOpen){display:none!important}
+#videoFamilyPanel .vm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#videoFamilyPanel .vm-grid label{display:grid;gap:5px;color:var(--muted);font-size:12px}
+#videoFamilyPanel :is(input,select){min-width:0;width:100%}
+#videoFamilyPanel .vm-error{color:var(--red);font-size:12px;line-height:1.5}
+#videoFamilyPanel .vm-error:empty{display:none}
+#videoLicense{margin-top:8px;padding:9px 10px;border:1px solid var(--border-light);border-radius:8px}
+#videoLicense .info-note{margin-top:0}
+.vm-license-check{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.5;cursor:pointer}
+.vm-license-check input{flex:0 0 auto;margin-top:3px;accent-color:var(--accent)}

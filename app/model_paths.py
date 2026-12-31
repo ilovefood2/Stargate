@@ -38,7 +38,8 @@ REF4 = "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"
 REF8 = "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors"
 PIKA = "pika_h3_flex_ref2va_v1_bf16.safetensors"
 REMIX = "FeiHou_MiniMax-H3_Remix_Animate_v2_pruned.safetensors"
-OPTIONAL = {"ref4": WEIGHTS/REF4, "ref8": WEIGHTS/REF8, "pika": WEIGHTS/PIKA,
+from video_models import DEFAULTS as VIDEO_MODELS
+OPTIONAL = {**VIDEO_MODELS,"ref4": WEIGHTS/REF4, "ref8": WEIGHTS/REF8, "pika": WEIGHTS/PIKA,
             "remix": WEIGHTS/REMIX, "h3image": MODELS/"H3-Image",
             "depth": MODELS/"Depth-Anything-V2-Large",
             "control": WEIGHTS/"minimax_h3_fun_controlnet_union_2.0.safetensors",
@@ -307,6 +308,15 @@ def depth_folder(p):
 
 
 def inspect(slot, p):
+    if slot in ("wan21","ltx"):
+        import video_models as v
+        amount,verified=v.snapshot_state(slot,p)
+        require(amount==v.total(v.MODELS[slot]),"需要完整固定版本 Diffusers 模型目录")
+        return False
+    if slot=="sulphur3":
+        import video_models as v
+        v.sulphur_file(p,verify=True)
+        return False
     if slot=="depth":
         depth_folder(p)
         return False
@@ -345,6 +355,13 @@ def describe(cfg):
         items[key] = dict(path=str(p), default=str(default), custom=key in cfg,
                           bytes=size, flash=cfg.get(key,{}).get("flash",False))
     items["models"]=dict(path=cfg.get("models",{}).get("path",""),default="",folder=True)
+    import video_models as v
+    for slot in ("wan21","ltx"):
+        amount,verified=v.snapshot_state(slot,path(cfg,slot))
+        items[slot].update(folder=True,bytes=amount if verified else 0,received=amount,verified=verified,
+                           total=v.total(v.MODELS[slot]))
+    # The pinned download becomes selectable only after an exact-length file.
+    if items["sulphur3"]["bytes"]!=v.SULPHUR_LOCAL["size"]:items["sulphur3"]["bytes"]=0
     for slot in VR_FOLDERS:
         items[slot]["folder"]=True
         try:items[slot]["bytes"]=vr_folder(slot,path(cfg,slot))

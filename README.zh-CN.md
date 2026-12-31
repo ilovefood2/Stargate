@@ -550,3 +550,6 @@ swiftc -swift-version 5 app/VideoExport.swift app/tests/TestVideoExport.swift -o
 StargateRender 使用 H3 引擎加载模型、应用 LoRA 并在 Metal 上生成视频。Metal 矩阵运算采用了 ccv 的部分分块调度和 INT8 量化设计。当前构建没有链接独立的 ccv 库，也没有打包 Real-ESRGAN 权重。工作台的 2× 视频放大使用本机 RelayVSR。
 
 构建时会原样保留 [H3 引擎许可](engine/LICENSE) 与 [上游第三方声明](engine/THIRD_PARTY_NOTICES.md)。声明也涵盖上游应用的可选组件。外部模型和可选组件适用各自的许可。
+
+### 独立视频模型（2.39 开发版）
+在视频工作台打开专家模式，选择 Wan 2.1 1.3B（文生）、LTX-Video 2B（文生/首帧）或 HunyuanVideo 原版 13B（文生）。Wan/LTX 本机 MPS 预览或 480p、最多 3 秒；Hyperstack 标准 CUDA 最多 5 秒（Wan 仍限 480p）；Hunyuan 仅 80GB 级 A100/H100/H200。三种输出为无声视频；按模型原生帧率导出。Sulphur-3 是 H3 FL2VA 衍生模型，本机 Q4_K_M GGUF / 云端官方 BF16，保留 H3 工作流。云端权重仅在确认费用和上传后按需下载至独立临时盘；首次下载及安装计入时限。使用前确认模型地域许可（Sulphur 不含欧盟、英、美、韩国；Hunyuan 不含欧盟、英、韩国）。模型路径可从已有固定版本目录选择；本机 Wan/LTX 需要单独 video-mps 环境和 SHA256 验证。参见 [独立视频模型安装与限制](VIDEO_MODELS.md)。

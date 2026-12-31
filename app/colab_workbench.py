@@ -20,6 +20,9 @@ RES = Path(__file__).resolve().parent
 CATALOG = json.loads((RES/"colab_models.json").read_text())
 from optional_weights import SINGULARITY,SINGULAR_ROW
 CATALOG[SINGULARITY]=SINGULAR_ROW
+import video_models as vm
+CATALOG[vm.SULPHUR]=vm.SULPHUR_LOCAL
+CATALOG[vm.SULPHUR_CLOUD]=vm.SULPHUR_REMOTE
 VIRTUAL = Path("/__stargate_colab__")
 DEFAULTS = {"clip":"default_clip","video":"minimax_h3_video_vae_fp16.safetensors",
             "audio":"minimax_h3_audio_vae_fp32.safetensors","viggle":"viggle","relay":"relay","decoder":"decoder"}
@@ -44,7 +47,7 @@ def size(path):
 
 def supplement(models,clips,vaes,loras):
     import jobs as j
-    for k in [j.FL,j.REF,j.FL_INT8,j.REMIX_REF,SINGULARITY,*[name for name in CATALOG if "hyperflow" in name]]:
+    for k in [j.FL,j.REF,j.FL_INT8,j.REMIX_REF,SINGULARITY,vm.SULPHUR_CLOUD,*[name for name in CATALOG if "hyperflow" in name]]:
         models.setdefault(k,virtual(k))
     for k in [j.PI2,j.PI4,mp.T4,mp.T8,j.REF_TURBO,j.FUSION8,mp.PIKA,*[name for name in CATALOG
             if "motion_transfer" in name or "character_swap" in name]]:
@@ -237,6 +240,8 @@ def review(s):
             *s.get("sources",[]),*[i["path"] for i in s.get("guides",[])]] if p]
     uploads=[]
     notes=[]
+    if s.get("sulphur"):
+        notes.append("Sulphur-3 · MiniMax H3 Community License · 使用者与运行节点需位于许可地区；已确认。 / Licensed territory confirmed by user; EU, UK, South Korea and US excluded.")
     if s["weight_names"].get("base")=="minimax_h3_ref2va_pruned_bf16.safetensors":
         notes.append("H3 Ref2VA BF16 · Qwen3-VL BF16 · 视频 FP16 · 音频 FP32 · 无加速 LoRA")
         notes.append("编码与采样分阶段加载。基础权重 97.55 GB，附加模型另计。")
@@ -474,6 +479,7 @@ class Packet:
 
     def write(self):
         job=dict(schema=2,gpu=self.s["cloud"]["gpu"],weights=self.s["weights"],parts=self.parts)
+        if self.s.get("video_diffusers"):job["video_diffusers"]=True
         if self.s.get("magi"):
             job["magi2"]=True
             job["parts"]=[dict(part,magi_model=self.s["model"]) for part in self.parts]
@@ -500,6 +506,7 @@ class Packet:
             else:
                 for filename in ("cuda_worker.py","cuda_workbench.py","cuda_media.py","cuda_weights.py","cuda_optim.py","cuda_reuse.py","encoder_merge.py"):
                     z.write(RES/filename,"worker.py" if filename=="cuda_worker.py" else filename)
+                if self.s.get("video_diffusers"):z.write(RES/"video_worker.py","video_worker.py")
             for name in self.assets.values():
                 g.check_stop()
                 z.write(self.s["state"] if name=="state.safetensors" else self.tmp/name,name)
@@ -548,7 +555,7 @@ class Packet:
                 from fractions import Fraction
                 require(int(video["nb_frames"])==part["frames"] and
                         Fraction(video["avg_frame_rate"])==Fraction(part.get("fps",24)),"云端视频的帧数或帧率不符")
-                if part["mode"] not in ("metal_scale","viggle_2x","viggle") and not preview:require(sound,"缺少云端音轨")
+                if part["mode"] not in ("metal_scale","viggle_2x","viggle","diffusers_video") and not preview:require(sound,"缺少云端音轨")
             if preview:
                 state=Path(self.s["state"])
                 state.parent.mkdir(mode=0o700,exist_ok=True)

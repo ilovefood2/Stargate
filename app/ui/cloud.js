@@ -816,7 +816,7 @@ const videoCloud = (() => {
     }finally{reviewing=false}
   }
   return {submit,usesWorkbench,engine,tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
-    imageConfig,chooseImage,configureImage:(provider,sheet=false)=>openCompute(false,provider,sheet)};
+    selectionKey:()=>[selected.provider,selected.gpu,selected.node_id,selected.node,selected.index,selected.tela].join("|"),imageConfig,chooseImage,configureImage:(provider,sheet=false)=>openCompute(false,provider,sheet)};
 })();
 
 window.stargateCompute=videoCloud;

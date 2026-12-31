@@ -7,7 +7,7 @@
   const dialog=document.createElement("dialog");
   dialog.id="taskManager";dialog.setAttribute("aria-labelledby","tmTitle");dialog.setAttribute("translate","no");
   document.body.append(dialog);
-  const modes={ref2v:["参考生成","References"],viggle:["人物替换","Swap"],image:["图片生成","Image"],magi2:["MAGI-2","MAGI-2"],
+  const modes={ref2v:["参考生成","References"],viggle:["人物替换","Swap"],image:["图片生成","Image"],magi2:["MAGI-2","MAGI-2"],diffusers_video:["独立视频模型","Video model"],
     t2v:["文生视频","Text"],i2v:["首帧生成","First frame"],flf2v:["首尾帧","First & last"],excerpt:["原片直出","Excerpt"],
     finish:["成片处理","Post-process"],montage:["合并成片","Joined"],viggle_2x:["视频超分","Upscale"],metal_scale:["视频超分","Upscale"]};
   const states={running:["运行中","Running"],queued:["排队中","Queued"],cancelling:["清理中","Stopping"],other:["其他窗口","Other window"],
@@ -224,7 +224,7 @@
       <button id="tmRetry" class="tmPrimary">${tr("重新提交","Requeue")}</button></footer>
       <div id="tmMessage" role="status"></div>`;
     for(const [key,value] of Object.entries(tabs)){const b=node("button",tr(...value));b.value=key;$("tmTabs").append(b);}
-    for(const key of ["viggle","ref2v","magi2","excerpt","montage","t2v","i2v","flf2v","finish","metal_scale"])
+    for(const key of ["viggle","ref2v","magi2","diffusers_video","excerpt","montage","t2v","i2v","flf2v","finish","metal_scale"])
       $("tmKind").add(new Option(tr(...modes[key]),key));
     $("tmTabs").onclick=e=>{if(e.target.tagName==="BUTTON"){tab=e.target.value;reset();}};
     $("tmSearch").oninput=$("tmKind").onchange=reset;

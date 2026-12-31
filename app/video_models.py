@@ -1,0 +1,268 @@
+"""Pinned video-family registry. Local MPS or reviewed Hyperstack CUDA only."""
+from pathlib import Path
+from fractions import Fraction
+import functools,hashlib,json,os,secrets,tempfile
+
+import pipeline as g
+from pipeline import require
+
+RES=Path(__file__).parent
+MODELS=json.loads((RES/"video_models.json").read_text())
+BASE=Path("/Volumes/Data/models")
+PY=g.RUNTIME/"video-mps/bin/python"
+SIZES={"preview":(320,192),"480":(832,480),"720":(1280,704)}
+SULPHUR="sulphur3_q4_k_m.gguf"
+SULPHUR_CLOUD="sulphur3_bf16.safetensors"
+SULPHUR_LOCAL=dict(repo="Abiray/Sulphur-3-GGUF",revision="2ee414b2804c73c1d249499c0a666ecf66182baa",
+                   file="Sulphur-3-Q4_K_M.gguf",size=11564180576,
+                   sha256="c7598a83b62f0003a8e1a77495ea53d4e4844da788b5ae662cfc3001a34bed14")
+SULPHUR_REMOTE=dict(repo="SulphurAI/Sulphur-3",revision="988224b9913740d60ee54b5a53c7a892467edc76",
+                    file="s3.safetensors",size=40225724328,
+                    sha256="410bfffc7dd999a56dbabad5c2801bd67bcdc81557abfff513155b332d8c0a64")
+DEFAULTS={"wan21":BASE/MODELS["wan21"]["slug"],"ltx":BASE/MODELS["ltx"]["slug"],
+          "sulphur3":BASE/"Sulphur-3"/SULPHUR_LOCAL["file"]}
+
+
+def fingerprint(st):
+    return [st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns]
+
+
+def manifest_hash(row):
+    return hashlib.sha256(json.dumps(row["files"],sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+def total(row):
+    return sum(size for size,_ in row["files"].values())
+
+
+def folder(key,cfg=None):
+    import model_paths as mp
+    return mp.path(mp.read() if cfg is None else cfg,key)
+
+
+def safe_file(root,name):
+    p=root/name
+    require(p.resolve().is_relative_to(root.resolve()) and not p.is_symlink() and
+            p.is_file() and not any(q.is_symlink() for q in p.parents if q!=root and q.is_relative_to(root)),
+            "模型文件缺失或链接无效")
+    return p
+
+
+def snapshot_state(key,root):
+    row=MODELS[key]
+    count=0;files={}
+    if not root.is_dir() or root.is_symlink():return 0,False
+    for name,(size,_) in row["files"].items():
+        try:
+            p=safe_file(root,name);st=p.stat()
+            if st.st_size==size:count+=size;files[name]=fingerprint(st)
+        except (OSError,ValueError):pass
+    if count!=total(row):return count,False
+    marker=root/(".stargate-verified-"+row["revision"]+".json")
+    try:
+        require(marker.is_file() and not marker.is_symlink() and marker.stat().st_size<1<<20,"未校验")
+        verified=json.loads(marker.read_text())
+        valid=verified==dict(revision=row["revision"],manifest=manifest_hash(row),files=files)
+    except (OSError,ValueError):valid=False
+    return count,valid
+
+
+def verify_snapshot(key,root,*,stamp=True):
+    row=MODELS[key]
+    amount,verified=snapshot_state(key,root)
+    require(amount==total(row),"模型缺少固定版本组件，请检查 Data 盘")
+    if verified:return amount
+    files={}
+    for name,(size,digest) in row["files"].items():
+        g.check_stop()
+        p=safe_file(root,name);st=p.stat()
+        h=hashlib.sha256()
+        with p.open("rb") as f:
+            while block:=f.read(8<<20):g.check_stop();h.update(block)
+        require(h.hexdigest()==digest and fingerprint(p.stat())==fingerprint(st),"视频权重校验失败 · "+name)
+        files[name]=fingerprint(st)
+    if stamp:
+        marker=root/(".stargate-verified-"+row["revision"]+".json")
+        with tempfile.NamedTemporaryFile(mode="w",dir=root,prefix=".stargate-verify-",delete=False) as f:
+            json.dump(dict(revision=row["revision"],manifest=manifest_hash(row),files=files),f);pending=Path(f.name)
+        try:pending.replace(marker)
+        finally:pending.unlink(missing_ok=True)
+    return amount
+
+
+@functools.lru_cache(maxsize=8)
+def sulphur_sha(path,fp):
+    h=hashlib.sha256()
+    with open(path,"rb") as f:
+        while data:=f.read(8<<20):g.check_stop();h.update(data)
+    require(h.hexdigest()==SULPHUR_LOCAL["sha256"] and fingerprint(Path(path).stat())==list(fp),
+            "Sulphur-3 GGUF 校验失败，请检查下载")
+    return True
+
+
+def sulphur_file(path,verify=False):
+    import model_paths as mp
+    require(path.is_file() and not path.is_symlink() and path.stat().st_size==SULPHUR_LOCAL["size"],
+            "Sulphur-3 尚未下载完整")
+    mp.inspect("fl2va",path)
+    if verify:sulphur_sha(str(path),tuple(fingerprint(path.stat())))
+    return path
+
+
+def local_status(cfg=None):
+    result={}
+    for key,row in MODELS.items():
+        if not row["local"]:
+            result[key]=dict(local=False,present=0,verified=False,ready=False,path="Hyperstack · CUDA")
+            continue
+        p=folder(key,cfg);amount,verified=snapshot_state(key,p)
+        result[key]=dict(local=True,present=amount,verified=verified,ready=verified and PY.is_file(),path=str(p))
+    return result
+
+
+def catalog(cfg=None,remote=False):
+    states=local_status(cfg)
+    models=[]
+    for key,m in MODELS.items():
+        s=states[key]
+        models.append(dict(name=key,label=m["label"],family="video-diffusers",variant="t2v",
+                           modes=["t2v","i2v"] if key=="ltx" else ["t2v"],
+                           format="diffusers",path="Hyperstack · CUDA (on demand)" if remote else s["path"],
+                           available=remote or s["ready"],local=s["local"],local_ready=s["ready"],
+                           verified=s["verified"],present=s["present"],bytes=total(m),size_gb=round(total(m)/g.GIB,2),
+                           fps=m["fps"],license=m["license"],steps=m["steps"]))
+    return models
+
+
+def check_cloud(cfg,key):
+    import ssh_node
+    require(cfg["provider"]=="hyperstack" and not cfg.get("tela"),"请选择 Hyperstack 标准 CUDA · 独立临时盘")
+    link=ssh_node.lookup(cfg)
+    node=ssh_node.saved("hyperstack")
+    card=next((c for c in (node or {}).get("cards",[]) if c["uuid"]==link["uuid"] and c["gpu"]==cfg["gpu"]),None)
+    require(card is not None and cfg["gpu"]!="T4","请使用经验证、支持 BF16 的 CUDA GPU")
+    if key in ("hunyuan","sulphur_bf16"):
+        require(card["total"]>=76*1024 and cfg["gpu"] in ("A100","H100","H200"),
+                "HunyuanVideo / Sulphur BF16 需要已验证的 80GB 级 A100/H100/H200")
+    else:
+        require(card["total"]>=22*1024,"Wan / LTX 云端至少需要 24GB 级显存")
+
+
+def weights(key):
+    m=MODELS[key]
+    return dict(video_diffusers=dict(repo=m["repo"],revision=m["revision"],size=total(m),
+                 files={n:digest for n,(_,digest) in m["files"].items()},exact_files=True))
+
+
+def resolve(data,media,cloud=None):
+    key=data.get("model");p=data["params"]
+    require(isinstance(key,str) and key in MODELS and p.get("mode")=="diffusers_video","视频模型无效")
+    m=MODELS[key]
+    require(set(p)<={"mode","prompt","seed","resolution","portrait","seconds","steps","image_path",
+                     "duration_mode","quality","width","height","length","sampler_name","license_region_confirmed"}
+            and p.get("duration_mode","manual")=="manual" and not data.get("auto_face") and not data.get("auto_relay"),
+            "此模型不能使用 H3 专属参数")
+    text=p.get("prompt")
+    require(type(text) is str and 0<len(text.strip())<=4000 and "\0" not in text,"请输入提示词，最多 4000 字")
+    steps,seconds,seed=p.get("steps"),p.get("seconds"),p.get("seed",-1)
+    require(type(steps) is int and 4<=steps<=60 and type(seconds) is int and 1<=seconds<=5,"时长为 1–5 秒，采样 4–60 步")
+    require(type(seed) is int and -1<=seed<2**31,"种子无效")
+    if seed<0:seed=secrets.randbelow(2**31)
+    res=p.get("resolution");portrait=p.get("portrait",False)
+    require(type(res) is str and res in SIZES and type(portrait) is bool,"尺寸无效")
+    require(key!="wan21" or res!="720","Wan 2.1 1.3B 使用 480p 或预览")
+    quality=p.get("quality","native")
+    require(quality in ("native","1080"),"请选择原始尺寸或 1080p")
+    w,h=SIZES[res];w,h=(h,w) if portrait else (w,h)
+    image=p.get("image_path")
+    require(not image or key=="ltx" and type(image) is str and Path(image).suffix.lower() in (".jpg",".jpeg",".webp",".png"),
+            "此系列仅 LTX-Video 支持首帧")
+    images=[str(media(image))] if image else []
+    if images:require(Path(images[0]).stat().st_size<=64*1024**2,"首帧图片不能超过 64 MiB")
+    if key=="hunyuan":
+        require(p.get("license_region_confirmed") is True,"请确认 HunyuanVideo 使用者与云端节点均位于许可地区")
+    if cloud:check_cloud(cloud,key)
+    else:
+        require(m["local"],"HunyuanVideo 原版仅支持指定的 80GB 云端 GPU")
+        require(res!="720" and seconds<=3,"本机支持预览或 480p，最多 3 秒")
+        status=local_status()[key]
+        require(status["ready"],"请确认模型目录完整校验且本机 video-mps 环境已安装")
+    fps=m["fps"];frames=seconds*fps+1
+    require((frames-1)%m["stride"]==0,"帧数不符合模型步长")
+    p.update(seed=seed,width=w,height=h,length=frames,quality=quality,sampler_name="Diffusers",duration_mode="manual")
+    spec=dict(mode="diffusers_video",video_diffusers=True,family=key,model=key,
+              backend="cloud" if cloud else "video_mps",prompt=text.strip(),seconds=seconds,steps=steps,
+              seed=seed,width=w,height=h,frames=frames,fps=fps,quality=quality,images=images,videos=[],sounds=[],
+              windows=1,weights=weights(key) if cloud else {},local_files={},
+              sampler="Diffusers",weight_names=dict(base=m["label"],repo=m["repo"]))
+    if cloud:spec.update(cloud=cloud,workbench=True)
+    else:spec["model_folder"]=str(folder(key))
+    return spec
+
+
+def review(s):
+    m=MODELS[s["family"]]
+    gb=round(total(m)/1e9,2)
+    notes=[f"{m['repo']} · {gb} GB · {s['fps']} fps · silent video / 无内置音轨",
+           "确认后仅在节点的独立临时盘按需下载/校验固定版本模型及独立运行环境。首次安装和权重校验计入任务时限；缓存保留至节点释放，不会改变节点租赁。 / Verified scratch cache, no Mac weights uploaded; node rental continues."]
+    if s["family"]=="hunyuan":
+        notes.append("原版 Tencent Hunyuan Community License；已确认使用者及节点位于许可地区（不含欧盟、英国、韩国）。 / Licensed territory confirmed by user; EU, UK and South Korea excluded.")
+    return dict(workbench=True,model=m["label"],weights=s["weight_names"],download=gb,windows=1,
+                mode=s["mode"],width=s["width"],height=s["height"],steps=s["steps"],sampler=s["sampler"],
+                seed=s["seed"],seconds=s["seconds"],prompt=s["prompt"],negative="",loras=[],
+                photos=[Path(x).name for x in s["images"]],uploads=["首帧 / First frame"] if s["images"] else [],
+                notes=notes)
+
+
+def part(s,batch):
+    data={k:s[k] for k in ("mode","family","width","height","seconds","fps","frames","prompt","steps","seed")}
+    if s["images"]:data["image"]=batch.asset(s["images"][0],"image")
+    return data
+
+
+def render(s,dest,expected=None):
+    import colab_workbench as wb
+    from resource_guard import Budget
+    g.room(dest,4*g.GIB)
+    if s.get("cloud"):
+        require(wb.stamp(s)==expected,"素材或权重已变化，请重新确认")
+    with tempfile.TemporaryDirectory(dir=dest,prefix=".video-") as d:
+        tmp=Path(d)
+        batch=wb.Packet(s,tmp,expected)
+        data=part(s,batch)
+        native=dest/"native.mp4"
+        if s.get("cloud"):
+            batch.parts.append(data);batch.outputs.append(native);batch.finish()
+        else:
+            require(snapshot_state(s["family"],Path(s["model_folder"]))[1],"模型校验已过期，请重新验证")
+            (tmp/"job.json").write_text(json.dumps(data))
+            with g.model_lock():
+                g.run([PY,"-IBu",RES/"video_worker.py",tmp,Path(s["model_folder"])],
+                      {"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","HF_HUB_DISABLE_TELEMETRY":"1",
+                       "TOKENIZERS_PARALLELISM":"false","PYTORCH_ENABLE_MPS_FALLBACK":"1"},
+                      Budget(g.ROOT,image=True))
+            (tmp/"result.mp4").replace(native)
+        info,_,sound=g.probe(native)
+        require(not sound and (info["width"],info["height"])==(s["width"],s["height"]) and
+                int(info["nb_frames"])==s["frames"] and Fraction(info["avg_frame_rate"])==s["fps"],
+                "视频尺寸、帧率、帧数或音轨不符")
+        g.check_stop()
+        args=[]
+        if s["quality"]=="1080":
+            w,h=(1920,1080) if s["width"]>=s["height"] else (1080,1920)
+            args=["-vf",f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1"]
+        movie=tmp/"final.mp4"
+        g.say(f"STAGE 导出 · {s['fps']} fps")
+        g.ff("-i",native,"-an",*args,"-frames:v",str(s["seconds"]*s["fps"]),"-c:v","libx264","-pix_fmt","yuv420p","-crf","14","-movflags","+faststart",movie)
+        info,duration,audio=g.probe(movie)
+        require(not audio and abs(duration-s["seconds"])<.065 and Fraction(info["avg_frame_rate"])==s["fps"],"成片时长或帧率不符")
+        g.check_stop();movie.replace(dest/"video.mp4");g.say("RESULT "+str(dest/"video.mp4"))
+
+
+if __name__=="__main__":
+    import argparse
+    cli=argparse.ArgumentParser(description="Verify an existing pinned video model snapshot without running inference")
+    cli.add_argument("--verify",choices=("wan21","ltx"),required=True)
+    cli.add_argument("folder",type=Path)
+    args=cli.parse_args()
+    print(f"Verified {verify_snapshot(args.verify,args.folder.expanduser().resolve())} bytes")

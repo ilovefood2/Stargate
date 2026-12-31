@@ -79,6 +79,11 @@ function syncGenerateButton() {
     if(!mediaImports.size&&!state.submitting&&!t)$("genLabel").textContent=window.stargateCompute.provider()==="local"?"生成 MAGI-2 视频":"生成 MAGI-2 视频（云端）";
     if($("miError").textContent)e.title=$("miError").textContent;
   }
+  if(!window.magiStudio?.active?.()){
+    const reason=window.videoModelStudio?.blockReason?.();
+    if(reason){e.disabled=true;e.title=reason;}
+    if(window.videoModelStudio?.active?.()&&!mediaImports.size&&!state.submitting&&!t) $("genLabel").textContent=window.videoModelStudio.actionLabel();
+  }
   window.updateWorkflowSummary?.();
 }
 async function checkService() {
@@ -100,9 +105,9 @@ async function readService() {
       if(e&&state.catalogError&&!state.catalogLoading&&!state.serviceReady)refreshConfiguredModels().catch(()=>{});
     }
   } catch (e) {}
-  const a = $("statusChip");
-  ((state.serviceReady = e || (t && videoCloud.active())),
-    (e || (t && videoCloud.active()))
+  const a = $("statusChip"), ready=e||(t&&(videoCloud.active()||window.videoModelStudio?.active?.()&&state.currentModel?.local_ready));
+  ((state.serviceReady = ready),
+    (ready)
       ? ((a.className = "status-chip online"), ($("statusText").textContent = videoCloud.active()?"云端模式 · 本机服务已连接":"本地服务就绪"))
       : ((a.className = "status-chip offline"),
         ($("statusText").textContent = t
@@ -200,7 +205,9 @@ function syncModelToMode() {
   selectModelForMode();
 }
 function updateModelMeta() {
-  if(window.magiStudio?.sync?.())return;
+  const video=window.videoModelStudio;
+  if(window.magiStudio?.sync?.()){video?.hide?.();return;}
+  if(video?.sync?.())return;
   const e = state.models.find((e) => e.name === $("modelSelect").value);
   if (((state.currentModel = e || null), updatePathLabel(e), !e)){
     $("modelMeta").textContent = "";
@@ -208,7 +215,7 @@ function updateModelMeta() {
     return;
   }
   const t = "hyperflow" === e.family,
-    a = t ? "HyperFlow H3 Flash" : e.name===window.precisionStudio?.model ? "MiniMax-H3 BF16" : e.remix ? "Remix Animate v2" : e.singularity ? "Singularity V3" : "MiniMax-H3",
+    a = t ? "HyperFlow H3 Flash" : e.sulphur ? "Sulphur-3" : e.name===window.precisionStudio?.model ? "MiniMax-H3 BF16" : e.remix ? "Remix Animate v2" : e.singularity ? "Singularity V3" : "MiniMax-H3",
     s = t ? "HyperFlowLoader" : "gguf" === e.format ? "UnetLoaderGGUF" : "UNETLoader";
   $("modelMeta").innerHTML =
     `<b>${a}</b> · ${e.variant.toUpperCase()} · ${e.format.toUpperCase()} · ${e.size_gb}G<br><span id="computeEngine">${window.stargateCompute?.engine()||"Apple Silicon · 本地推理"}</span>`;
@@ -235,7 +242,7 @@ function updateModelMeta() {
       ($("loraNote").textContent = "Pi-H3 使用 Euler 和标注步数。参考生成可选 Ref2V Turbo 4 / 8 步。要使用原生 20 步，请选择「不使用 LoRA」。"));
     const t = (state.loras || []).filter(l => l.available !== false),
       a = "ref2va" === e.variant ? "ref2v" : "fl2v",
-      s = e.remix ? t.find((l) => l.pika) :
+      s = e.sulphur ? null : e.remix ? t.find((l) => l.pika) :
         t.find((l) => !l.fusion && l.variant === a && l.steps===8) || t.find((l) => !l.fusion && l.variant === a && !l.pika && l.steps);
     if (s) {
       o.value = s.name;
@@ -249,9 +256,10 @@ function updateModelMeta() {
   updateAdapters(true);
   window.magiStudio?.resumeH3?.(e);
   modelCheckup();
+  if(e.sulphur)syncGenerateButton(); else if(window.videoModelStudio)syncGenerateButton();
 }
 function updateAdapters(reset = false) {
-  if(window.magiStudio?.active?.())return;
+  if(window.magiStudio?.active?.()||window.videoModelStudio?.active?.())return;
   if (window.precisionStudio?.active())queueMicrotask(window.precisionStudio.display);
   studioTools.sync();
   const model = state.currentModel;
@@ -989,6 +997,11 @@ function videoDraft(forBoard=false) {
   if(window.precisionStudio?.active() && !window.precisionStudio.available())
     throw Error("BF16 高清需要 Hyperstack 标准 CUDA，请复核计算资源");
   currentModeModel();
+  if(window.videoModelStudio?.active?.()){
+    if(forBoard)throw Error("当前分镜使用 H3 模型");
+    return window.videoModelStudio.draft();
+  }
+  if(state.currentModel?.sulphur&&forBoard)throw Error("Sulphur-3 分镜需单独确认许可，请先选择普通 H3");
   const a = 32 * Math.round((parseInt($("width").value) || 1344) / 32),
     s = 32 * Math.round((parseInt($("height").value) || 768) / 32),
     n =
@@ -1034,6 +1047,7 @@ function videoDraft(forBoard=false) {
   if (!forBoard && state.mode!=="viggle") longVideo.apply(r);
   workspaceTools.apply(r,forBoard);
   window.precisionStudio?.apply(r);
+  if(state.currentModel?.sulphur)r.license_region_confirmed=window.videoModelStudio.licenseOK();
   return {model:state.currentModel?.name || "",params:r};
 }
 async function generate() {
@@ -1041,6 +1055,7 @@ async function generate() {
   if (!state.serviceReady) return void toast("服务尚未就绪，请稍候…", "error");
   if(window.magiStudio?.active?.())return window.magiStudio.submit();
   const e = currentModeModel();
+  const blocked=window.videoModelStudio?.blockReason?.();if(blocked)return toast(blocked,"error");
   if ((!e || e.available===false) && !videoCloud.active())
     return void toast(variantForMode(state.mode)==="ref2va"?"请在模型路径中配置 Ref2VA":"请在模型路径中配置 FL2VA","error");
   const t = state.mode === "viggle" ? swapStudio.prompt() : $("prompt").value.trim();
@@ -1058,7 +1073,7 @@ async function generate() {
   const correctFace=r.mode==="ref2v"&&$("woFace")?.checked&&!$("woFaceRow").hidden;
   if(correctFace&&(!r.refs?.images.length||e?.family!=="minimax-h3"||r.seconds>15||r.longform||videoCloud.active()||$("xaRelay")?.checked))
     return toast("自动修脸需要本机 H3 参考生成、第一张人物图和不超过 15 秒的片段，不能同时自动超分","error");
-  if (r.seed < 0) $(r.mode==="viggle" ? "swSeed" : "seed").value = r.seed = Math.floor(Math.random() * 2 ** 31);
+  if (r.seed < 0) $(r.mode==="diffusers_video"?"vmSeed":r.mode==="viggle" ? "swSeed" : "seed").value = r.seed = Math.floor(Math.random() * 2 ** 31);
   state.submitting=true;
   (($("btnGenerate").disabled = !0),
     ($("genLabel").textContent = "提交中…"),
@@ -1067,7 +1082,7 @@ async function generate() {
     ($("progressFill").style.width = "5%"),
     ($("progressText").textContent = "正在提交任务…"));
   try {
-    const body={model:state.currentModel?.name || "",params:r,...(correctFace?{auto_face:true}:{}),auto_relay:extraVideo.requestRelay(r)};
+    const body={model:state.currentModel?.name || "",params:r,...(correctFace?{auto_face:true}:{}),auto_relay:r.mode==="diffusers_video"?false:extraVideo.requestRelay(r)};
     if (!videoCloud.active() && window.reviewLocalVideo && !(await window.reviewLocalVideo(body))) {
       restorePreview();
       return;
@@ -1311,6 +1326,8 @@ function stop() { return cancelVideoJobs([...state.activeJobs]); }
 function reuseSettings(e) {
   if (e) {
     if(e.mode==="magi2")return window.magiStudio.restore(e);
+    if(e.mode==="diffusers_video")return window.videoModelStudio.restore(e);
+    if(state.models.some(m=>m.name===e.model&&m.sulphur)){state.expertMode=true;applyExpertMode();window.videoModelStudio.clearLicense();}
     if(e.magi_refine_source)return window.magiStudio.open(e);
     if(e.model && e.model===window.precisionStudio?.model &&
        (window.stargateCompute?.provider?.()!=="hyperstack" || window.stargateCompute.tela?.()))

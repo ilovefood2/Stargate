@@ -49,8 +49,9 @@ async function installVideoDraft() {
   function valid(p) {
     if (!p.model||!p.prompt?.trim()||p.prompt.length>(p.swap_engine==="metal"||p.longform?100000:8000)||p.prompt.includes("\0")||
         !Number.isInteger(p.seed)||p.seed< -1||p.seed>=2147483648||
-        !Number.isInteger(p.steps)||p.steps<1||p.steps>40||
+        !Number.isInteger(p.steps)||p.steps<1||p.steps>(p.mode==="diffusers_video"?60:40)||
         !assets(p).every(id=>/^[0-9a-f]{32}\.[a-z0-9]{2,6}$/.test(id))) return false;
+    if(p.mode==="diffusers_video")return ["wan21","ltx","hunyuan"].includes(p.model)&&["preview","480","720"].includes(p.resolution)&&typeof p.portrait==="boolean"&&Number.isInteger(p.seconds)&&p.seconds>=1&&p.seconds<=5&&(!p.image_path||p.model==="ltx");
     if (p.mode==="magi2") {
       const r=p.refs;
       return window.magiStudio?.isModel?.(p.model)&&r&&[r.images,r.videos,r.audios].every(Array.isArray)&&
@@ -71,9 +72,10 @@ async function installVideoDraft() {
     let raw;
     try {
       const {model,params}=videoDraft();
-      if (!valid({...params,model})||!["magi2","viggle"].includes(params.mode)&&
+      if (!valid({...params,model})||!["magi2","viggle","diffusers_video"].includes(params.mode)&&
         ["width","height","seed"].some(k=>!$(k).value||!$(k).checkValidity())) throw Error();
       delete params.live_preview;
+      delete params.license_region_confirmed;
       raw=JSON.stringify({...params,model,frameMode:params.mode!=="magi2"&&$("duration").value==="frames"&&!params.longform});
     } catch {
       status.textContent="请补全视频参数，原草稿已保留";
