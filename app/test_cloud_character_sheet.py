@@ -65,6 +65,14 @@ class CloudSheet(unittest.TestCase):
         with self.assertRaises(ValueError):
             wb.resolve(dict(self.body,params=dict(self.params,sources=[self.upload.name]*9)),self.cfg)
 
+    def test_composite_preflight_stops_before_node_access_or_ticket(self):
+        with patch.object(sheet,"inspect",return_value={"faces":[{},{}],"poses":[{},{},{}]}), \
+             patch.object(ssh_node,"storage_preflight") as storage,patch.object(cloud,"PENDING",{}):
+            with self.assertRaisesRegex(ValueError,"参考图 1.*选择单个视角"):
+                cloud.prepare(self.body,jobs.media)
+            storage.assert_not_called()
+            self.assertEqual(cloud.PENDING,{})
+
     def render_fixture(self, *, reject_at=None,reject_always=False,network_fail_at=None,cancel_at=None,expire_after=None):
         dest=self.root/"out"
         dest.mkdir()

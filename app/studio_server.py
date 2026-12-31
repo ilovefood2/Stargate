@@ -274,6 +274,9 @@ def submit(body,*,ticket=None):
         fds=work_hold.read_sources(holds,HISTORY,names)
         config=work_hold.stamp(mp.CONFIG)
         spec=j.resolve(body)
+        if spec.get("character_sheet"):
+            import character_sheet
+            character_sheet.check_references(spec)
         if spec.get("workbench"):
             require(cloud.hashes(spec)==body["_photos"],"待上传内容或模型发生变化，请重新确认")
         with guard:

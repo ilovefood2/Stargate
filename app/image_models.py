@@ -19,7 +19,7 @@ MFLUX = Path.home()/".local/share/uv/tools/mflux/bin"
 ENTRY = MFLUX/"mflux-generate-qwen-2.1"
 EDIT_ENTRY = MFLUX/"mflux-generate-qwen-2.1-edit"
 ENGINES = {"generate": ENTRY, "edit": EDIT_ENTRY}
-IMAGE_FIELDS = ("image_engine","character_sheet","quantize","compute_precision","low_ram","guidance","negative_prompt",
+IMAGE_FIELDS = ("image_engine","character_sheet","sheet_reference_roles","quantize","compute_precision","low_ram","guidance","negative_prompt",
                 "image_strength","step_cache_ratio","edit_strength","reference_resolution",
                 "auto_mask","use_kv_cache","use_step_cache")
 STOCK = Path.home()/".cache/huggingface/hub/models--Qwen--Qwen-Image-2.1/snapshots/d26bb61231c349cf6b7896fa83353113880e1ba3"
@@ -286,6 +286,12 @@ def picture_settings(data):
     if not isinstance(sources,list):sources=[]
     photo["sources"]=[s for s in sources[:10] if isinstance(s,str) and
                       re.fullmatch(r"[0-9a-f]{32}\.(?:jpe?g|webp|png)",s)]
+    if photo.get("character_sheet") and "sheet_reference_roles" in photo:
+        try:
+            import character_sheet
+            photo["sheet_reference_roles"]=character_sheet.reference_roles(photo["sheet_reference_roles"],len(photo["sources"]))
+        except ValueError:photo.pop("sheet_reference_roles",None)
+    else:photo.pop("sheet_reference_roles",None)
     # Restore only a safe provider enum, never an endpoint, node ID, cost
     # approval or previous cloud target. Local-only modes override it in UI.
     cloud=data.get("cloud_render")

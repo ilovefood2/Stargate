@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.38.5 · Build 62 (development / 开发版)
+
+**English** — Character-sheet reference inputs now have explicit identity, front, left, back and wardrobe roles. A known generated sheet can be split at its exact four-panel geometry; arbitrary imported sheets require the user to select and preview single-person crops. Crops create draft references without editing or removing the originals. Local geometry preflight rejects references where multiple faces or poses are detected before a paid cloud review. Front/profile/back generation uses the corresponding designated views and the already-approved portrait/front result where appropriate, without requesting a composite. A quality retry for duplicated subjects may switch to a single designated reference within the prior attempt/time approval; wardrobe references are not silently dropped. Existing four-view validation and complete-sheet-only publishing are retained. No live paid inference was run for this change.
+
+**中文** — 人物设定图参考图新增脸部身份、正面、左侧、背面、服装角色。已生成的 Stargate 设定图可按准确版式一键拆成四栏；其他来源合图由用户明确拖选单人视角、预览并应用裁切，原素材及作品不修改、不删除。云端费用确认前在 Mac 检查参考图，检测多脸或多姿态时提示先分栏。正面及旋转视角沿用已检查结果和明确指定的对应视角，不生成拼图；重复人物的质量重试可在已确认次数和时限内改用单张明确参考，不擅自丢弃服装参考。原四栏构图/方向/脚部质量检查与完整设定图保存条件不变。本次未运行真实付费推理。
+
 ## [2.38.4](https://github.com/ilovefood2/Stargate/releases/tag/v2.38.4) · Build 61
 
 **English** — Qwen-Image 2.1 character sheets can now use Local Mac or a verified existing Hyperstack standard CUDA node. The image and sheet runtimes remember separate session choices without changing video compute. Cloud sheets require the stock model, cached weights and a total time budget. A single upload/cost review covers four linked views and up to two quality retries per view. Only the accepted portrait/front panel is used as a generated identity reference; the Mac checks orientation/framing and assembles a complete sheet. Transport failure, cancellation, exhausted retries or time budget stop the sequence. No incomplete sheet is published. The rental stays under the owner's control; cleanup may take extra time. Other cloud providers and H3 Image cloud sheets are not supported.

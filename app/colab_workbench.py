@@ -264,7 +264,10 @@ def review(s):
     if s.get("auto_relay"):uploads.append("另运行一次 RelayVSR，上传生成视频 / Additional RelayVSR job to upscale the result")
     if s.get("character_sheet"):
         uploads.append("四个视角 · 原参考图及通过检查的生成分栏 / Four views · selected references and approved generated panels")
-        notes.append("每栏最多重试 2 次，最多 12 次生成；Mac 逐栏检查并合成，失败或超时停止，不发布不完整设定图。 / Up to 2 quality retries per view, 12 renders total. The Mac checks and assembles the views; stop on failure or timeout, no incomplete sheet.")
+        if s.get("sheet_reference_roles"):
+            roles={"identity":"脸部身份 / Identity","front":"正面 / Front","left":"左侧 / Left","back":"背面 / Back","wardrobe":"服装 / Wardrobe"}
+            uploads.append("参考角色 / Reference roles · "+", ".join(f"{i+1}: {roles[r]}" for i,r in enumerate(s["sheet_reference_roles"])))
+        notes.append("每栏最多重试 2 次，最多 12 次生成；若多参考造成重复人物，可在已确认的重试次数内改用单个指定参考。Mac 逐栏检查并合成，失败或超时停止，不发布不完整设定图。 / Up to 2 quality retries per view, 12 renders total. A duplicate-person retry may use one designated reference. The Mac checks and assembles the views; stop on failure or timeout, no incomplete sheet.")
         notes.append(f"总时限 {s['cloud']['minutes']} 分钟，涵盖上传、下载、检查及重试；超时不发起后续生成，清理可能额外用时；同一已租用节点，不申请新 GPU，整机租费仍按租期计算。 / {s['cloud']['minutes']} min budget for transfer, checks and retries; cleanup may take extra time. Same rented node; no new GPU allocation; node rental continues independently.")
     labels=s["weight_names"]
     title=labels.get("base",labels.get("qwen",labels.get("swift")))

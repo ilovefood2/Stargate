@@ -1,6 +1,24 @@
 // A separate image workspace keeps the video draft and sampler untouched.
 Object.assign(studioEnglish,{
   "人物设定图":"Character sheet","生成设定图":"Generate sheet","设定图尺寸":"Sheet size","用于参考生成":"Use as reference","用于人物替换":"Use for swap",
+  "参考视角":"Reference role","选择单个视角":"Select one view","脸部身份":"Face / identity","正面构图":"Front view","左侧构图":"Left profile","背面构图":"Back view","服装细节":"Wardrobe",
+  "选定参考图中的单人视角。多视角拼图请先分栏，不要上传整张合图作为设定图参考。":"Select a single-person view. Crop multi-view sheets before using them as character-sheet references.",
+  "裁切人物参考图":"Crop character reference","拖选单个视角，或输入百分比。确认后仅替换当前参考项，原图保留。可添加多个分栏。":"Drag around one view or enter percentages. Add multiple crops; applying replaces only this reference, not the original file.",
+  "左 %":"Left %","上 %":"Top %","宽 %":"Width %","高 %":"Height %","预览与添加分栏":"Preview and add crop","应用分栏":"Use crops","选择有效裁切区域":"Select a valid crop area.",
+  "人物设定图参考视角设置无效":"Invalid character-sheet reference roles.",
+  "脸部、正面、左侧和背面各只能指定一张参考图":"Assign at most one face, front, left and back reference each.",
+  "将这张已生成的设定图按实际版式分成四张参考图，并替换当前参考项？原作品与提示词保留。":"Split this generated sheet into its four exact views and replace the current references? The original work and prompt are kept.",
+  "用作设定图参考 · 四栏":"Use as sheet reference · 4 views",
+  "已添加四张单独视角，原作品保留。请描述要修改的服装或人物细节。":"Added four separate views. The original work is kept. Describe the outfit or character changes.",
+  "已应用分栏，原图保留。":"Applied crops; original image retained.",
+  "选定作品的尺寸与设定图不符，请使用手动分栏。":"The selected work does not match the sheet layout. Use manual crops.",
+  "检测到多个视角或人物，请先使用「选择单个视角」裁切，再生成设定图。":"Multiple people or views detected. Use Select one view to crop references before generating.",
+  "等宽四栏 1":"Equal column 1","等宽四栏 2":"Equal column 2","等宽四栏 3":"Equal column 3","等宽四栏 4":"Equal column 4",
+  "设定图版式 1":"Sheet layout 1","设定图版式 2":"Sheet layout 2","设定图版式 3":"Sheet layout 3","设定图版式 4":"Sheet layout 4",
+  "预览分栏":"Crop preview","删除此分栏":"Remove crop","手动选择":"Manual selection","分栏":"Crop layout",
+  "该分栏已添加，请选择其他视角":"This crop is already added. Select a different view.",
+  "裁切结果为空，请重新选择视角":"The crop is blank. Select another view.",
+  "无法检查单个视角，请确认图片可用或重新裁切。":"Could not check a single view. Verify the image or crop it again.",
   "脸部特写":"Portrait","正面":"Front","左侧":"Profile","背面":"Back",
   "自动生成顺序":"Automatic generation order",
   "四个视角依次生成，无需逐项选择。完成后可分别预览。":"All four views are generated in order. No selection is needed. Inspect them individually when finished.",
@@ -154,6 +172,12 @@ imageStudio.innerHTML = `
           <input type="file" id="imFile" multiple hidden accept="image/jpeg,image/png,image/webp">
         </div>
         <div id="imRefs" hidden></div>
+        <div id="imSheetRefTools" hidden>
+          <div class="im-row"><label for="imSheetRefPick">参考图</label><select id="imSheetRefPick"></select>
+            <label for="imSheetRefRole">参考视角</label><select id="imSheetRefRole"></select></div>
+          <div class="im-row"><button type="button" id="imCropSheetRef">选择单个视角</button></div>
+          <p class="im-help">选定参考图中的单人视角。多视角拼图请先分栏，不要上传整张合图作为设定图参考。</p>
+        </div>
         <p class="im-help" id="imDragHint" hidden>拖动缩略图排序，素材编号同步更新。</p>
       </div>
       <div class="im-field" id="imManual" hidden>
@@ -266,13 +290,13 @@ imageStudio.innerHTML = `
       </div>
       <p class="im-help">点击切换预览视角，下方操作仍使用整张设定图。</p>
     </div>
-    <div class="im-row" id="imActions" hidden><span id="imMeta"></span><button id="imReuse">复用参数</button><button id="imReveal">在访达显示</button><button id="imSend">用作首帧</button><button id="imToRef">用于参考生成</button><button id="imToSwap">用于人物替换</button></div>
+    <div class="im-row" id="imActions" hidden><span id="imMeta"></span><button id="imReuse">复用参数</button><button id="imUseSheetSource" hidden>用作设定图参考 · 四栏</button><button id="imReveal">在访达显示</button><button id="imSend">用作首帧</button><button id="imToRef">用于参考生成</button><button id="imToSwap">用于人物替换</button></div>
     <div class="jobReceipts" id="imReceipts" role="status"></div>
     <div class="im-library"><strong id="imCount">图片库</strong><div id="imStrip"></div></div>
   </div>
   </div>`;
 document.body.appendChild(imageStudio);
-const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local", sheetCompute:"local" };
+const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local", sheetCompute:"local", refPick:null };
 function imNote(text, bad = false) {
   $("imStatus").textContent = text;
   $("imStatus").classList.toggle("im-error", bad);
@@ -336,6 +360,10 @@ function imBlockReason(submission=true){
   if(!$("imSheet").checked&&imState.mask?.missing)return "手动蒙版已不可用，请移除后重新添加。";
   if($("imBackend").value==="ideogram"&&imState.refs.length)return "请先移除 Ideogram 的参考图（仅支持文生图）。";
   if($("imSheet").checked&&imState.refs.length>8)return "人物设定图最多 8 张参考图";
+  if($("imSheet").checked){
+    const roles=imState.refs.map(imSheetRole);
+    if(imSheetRoles.some(r=>r!=="wardrobe"&&roles.filter(x=>x===r).length>1))return "脸部、正面、左侧和背面各只能指定一张参考图";
+  }
   if(submission&&imRemote()&&!imComputeConfig())return "请先配置所选图片云端环境。不会切换视频环境，也不会启动任务。";
   if(submission&&imSheetCloud()&&imRemote()){
     const c=imComputeConfig();
@@ -382,6 +410,7 @@ function imControls() {
   const kv = $("imKV").checked;
   $("imRecovery").hidden = busy || imState.loading || !imState.unfinished;
   $("imReuse").disabled=busy||imState.loading;
+  $("imUseSheetSource").disabled=busy||imState.loading;
   $("imRun").hidden = busy;
   const blocked=imBlockReason();
   $("imRun").disabled = imState.loading || !imState.ready || !!blocked;
@@ -407,7 +436,7 @@ function imControls() {
     $("imPath").textContent=$("imPath").title="tela · "+videoCloud.engine(compute);
     $("imCommand").textContent=label+" · tela"+(native.size==="canvas"?"":" · "+native.size);
   }
-  if(sheet) $("imCommand").textContent=h3?"MiniMax H3 Image · Metal × 4":"Qwen-Image 2.1 · MLX × 4";
+  if(sheet) $("imCommand").textContent=h3?"MiniMax H3 Image · Metal × 4":remote?"Qwen-Image 2.1 · CUDA × 4":"Qwen-Image 2.1 · MLX × 4";
   $("imKind").textContent = sheet ? "四个视角" : !count ? "文生图" : edit ? "参考图编辑" : "图生图";
   $("imPrompt").placeholder = sheet ? (count?"已有参考图时可留空，默认沿用原人物和服装。":"描述同一个人的五官、发型、身材、衣服、鞋和配饰…") : count ? "描述要修改的地方，以及希望保留的内容…" : "描述主体、场景、构图和光线…";
   $("imChars").textContent = $("imPrompt").value.length + ($("imSheet").checked?" / 4200":" / 5000");
@@ -416,6 +445,7 @@ function imControls() {
   $("imChoose").textContent = limit === 1 ? "添加底图…" : "添加参考图…";
   $("imClear").hidden = $("imRefs").hidden = !count;
   $("imDragHint").hidden=count<2;
+  imSheetRefControls(busy||imState.loading);
   $("imRefHint").textContent = imState.refs.some(r=>r.missing)?"参考图已不可用，请移除后重新添加。":sheet && count>limit ? "人物设定图最多 8 张参考图" : count > limit ? "多图请选指令编辑" : count ? count + " / " + limit + " 张"
     : $("imAuto").checked ? "添加后自动切换到指令编辑" : "最多 " + limit + " 张";
   $("imManual").hidden = sheet || !count;
@@ -554,6 +584,197 @@ function imReferences(refs) {
   }));
   imControls();
 }
+
+// Explicit reference roles and local-only cropping. The original media item
+// is never moved, edited or deleted. Only selected crops enter the draft.
+const imSheetRoles=["identity","front","left","back","wardrobe"];
+const imSheetRoleLabels={identity:"脸部身份",front:"正面构图",left:"左侧构图",back:"背面构图",wardrobe:"服装细节"};
+function imSheetRole(ref,index){
+  return imSheetRoles.includes(ref.sheetRole)?ref.sheetRole:index===0?"identity":"wardrobe";
+}
+function imRoleOptions(select){
+  select.replaceChildren(...imSheetRoles.map(role=>new Option(imSheetRoleLabels[role],role)));
+}
+imRoleOptions($("imSheetRefRole"));
+function imSheetRefControls(busy){
+  const refs=imState.refs, i=Math.max(0,refs.indexOf(imState.refPick));
+  imState.refPick=refs[i]||null;
+  $("imSheetRefTools").hidden=!$("imSheet").checked||!refs.length;
+  const pick=$("imSheetRefPick");
+  pick.replaceChildren(...refs.map((r,n)=>new Option(String(n+1)+" · "+imSheetRoleLabels[imSheetRole(r,n)],String(n))));
+  pick.value=String(i);
+  $("imSheetRefRole").value=refs.length?imSheetRole(refs[i],i):"identity";
+  pick.disabled=$("imSheetRefRole").disabled=$("imCropSheetRef").disabled=busy||!refs.length;
+  if(refs[i]?.missing)$("imCropSheetRef").disabled=true;
+}
+$("imSheetRefPick").onchange=()=>{imState.refPick=imState.refs[Number($("imSheetRefPick").value)];imControls()};
+$("imSheetRefRole").onchange=()=>{
+  if(imState.job||imState.batch||imState.loading||!imState.refPick)return;
+  imState.refPick.sheetRole=$("imSheetRefRole").value;imControls();
+};
+function imCropRectangle(width,height,values){
+  if(![width,height,...values].every(Number.isFinite)||values.length!==4)throw Error("选择有效裁切区域");
+  const [x,y,w,h]=values;
+  if(x<0||y<0||w<=0||h<=0||x+w>100.00001||y+h>100.00001)throw Error("选择有效裁切区域");
+  const a=Math.round(x*width/100),b=Math.round(y*height/100),
+    c=Math.min(width,Math.round((x+w)*width/100)),d=Math.min(height,Math.round((y+h)*height/100));
+  if(c-a<32||d-b<32)throw Error("选择有效裁切区域");
+  return [a,b,c-a,d-b];
+}
+async function imCropFile(img,rect,role){
+  const [x,y,w,h]=rect, factor=Math.min(1,2048/Math.max(w,h));
+  const canvas=document.createElement("canvas");
+  canvas.width=Math.round(w*factor);canvas.height=Math.round(h*factor);
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});
+  if(!ctx)throw Error("选择有效裁切区域");
+  // WKWebView may return a transparent canvas for a lazily decoded image.
+  // Materialize the cropped bitmap, force a pixel readback before encoding,
+  // and never add an empty reference. No pixels leave the Mac here.
+  let bitmap=null,raster=null;
+  try{
+    if(typeof createImageBitmap==="function"){
+      try{bitmap=await createImageBitmap(img,x,y,w,h)}catch{}
+    }
+    for(let attempt=0;attempt<2;attempt++){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      if(bitmap)ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+      else ctx.drawImage(img,x,y,w,h,0,0,canvas.width,canvas.height);
+      const data=ctx.getImageData(0,0,canvas.width,canvas.height);
+      for(let i=3;i<data.data.length;i+=4)if(data.data[i]){raster=data;break}
+      if(raster)break;
+      if(bitmap){bitmap.close?.();bitmap=null}
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+    }
+    if(!raster)throw Error("裁切结果为空，请重新选择视角");
+    ctx.putImageData(raster,0,0);
+  }finally{bitmap?.close?.()}
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+  if(!blob||!blob.size||blob.size>32*1024*1024)throw Error("选择有效裁切区域");
+  const file=new File([blob],"sheet-"+role+".png",{type:"image/png"});
+  return {file,url:URL.createObjectURL(file),sheetRole:role};
+}
+const imCropDialog=document.createElement("dialog");
+imCropDialog.id="imSheetCrop";imCropDialog.setAttribute("aria-labelledby","imCropTitle");
+imCropDialog.innerHTML=`<header><strong id="imCropTitle">裁切人物参考图</strong><button type="button" id="imCropClose">取消</button></header>
+  <div class="im-crop-body"><p class="im-help">拖选单个视角，或输入百分比。确认后仅替换当前参考项，原图保留。可添加多个分栏。</p>
+  <div class="im-crop-stage"><div id="imCropWrap"><img id="imCropImage" alt="参考图" draggable="false"><span id="imCropBox"></span></div></div>
+  <div class="im-crop-grid">
+    <label>左 %<input id="imCropX" type="number" min="0" max="100" step="0.01" value="0"></label>
+    <label>上 %<input id="imCropY" type="number" min="0" max="100" step="0.01" value="0"></label>
+    <label>宽 %<input id="imCropW" type="number" min="0.1" max="100" step="0.01" value="100"></label>
+    <label>高 %<input id="imCropH" type="number" min="0.1" max="100" step="0.01" value="100"></label>
+  </div>
+  <div class="im-row"><select id="imCropPreset" aria-label="分栏"><option value="">手动选择</option>
+    <option value="equal1">等宽四栏 1</option><option value="equal2">等宽四栏 2</option><option value="equal3">等宽四栏 3</option><option value="equal4">等宽四栏 4</option>
+    <option value="sheet1">设定图版式 1</option><option value="sheet2">设定图版式 2</option><option value="sheet3">设定图版式 3</option><option value="sheet4">设定图版式 4</option>
+    </select><label for="imCropRole">参考视角</label><select id="imCropRole"></select><button type="button" id="imCropAdd">预览与添加分栏</button></div>
+  <div id="imCropList" aria-label="预览分栏"></div><output id="imCropStatus" role="status" aria-live="polite"></output></div>
+  <div class="im-row im-crop-actions"><button type="button" id="imCropApply" disabled>应用分栏</button></div>`;
+document.body.append(imCropDialog);imRoleOptions($("imCropRole"));
+let imCropSource=null,imCropItems=[],imCropDrag=null,imCropGeneration=0,imCropBusy=false;
+const imCropInputs=["imCropX","imCropY","imCropW","imCropH"];
+function imCropValues(){return imCropInputs.map(id=>$(id).valueAsNumber)}
+function imCropSet(values){
+  const rounded=values.map(v=>Math.round(v*100)/100);
+  rounded[2]=Math.min(rounded[2],100-rounded[0]);rounded[3]=Math.min(rounded[3],100-rounded[1]);
+  rounded.forEach((v,i)=>$(imCropInputs[i]).value=String(Math.round(v*100)/100));
+  imCropPreview();
+}
+function imCropPreview(){
+  const [x,y,w,h]=imCropValues(),box=$("imCropBox"),img=$("imCropImage");
+  let ok=false;
+  try{
+    imCropRectangle(img.naturalWidth,img.naturalHeight,[x,y,w,h]);ok=true;
+    Object.assign(box.style,{left:x+"%",top:y+"%",width:w+"%",height:h+"%"});
+  }catch{}
+  box.hidden=!ok;
+  $("imCropAdd").disabled=!ok||imCropBusy||imCropItems.length+imState.refs.length-1>=8;
+}
+function imCropList(){
+  $("imCropList").replaceChildren(...imCropItems.map(ref=>{
+    const card=document.createElement("button"),img=document.createElement("img");
+    card.type="button";card.title="删除此分栏";card.setAttribute("aria-label","删除此分栏");
+    img.src=ref.url;img.alt=imSheetRoleLabels[ref.sheetRole];card.append(img,imSheetRoleLabels[ref.sheetRole]," ×");
+    card.onclick=()=>{if(imCropBusy)return;URL.revokeObjectURL(ref.url);imCropItems=imCropItems.filter(r=>r!==ref);imCropList()};
+    return card;
+  }));
+  $("imCropApply").disabled=imCropBusy||!imCropItems.length;
+  imCropPreview();
+}
+function imCropDiscard(){
+  ++imCropGeneration;imCropBusy=false;
+  for(const r of imCropItems)URL.revokeObjectURL(r.url);
+  imCropItems=[];imCropSource=null;imCropDrag=null;$("imCropImage").removeAttribute("src");
+}
+$("imCropClose").onclick=()=>imCropDialog.close();
+imCropDialog.addEventListener("close",()=>{if(!imCropDialog.open)imCropDiscard()});
+for(const id of imCropInputs)$(id).oninput=()=>{$("imCropPreset").value="";imCropPreview()};
+$("imCropImage").onload=()=>{
+  const img=$("imCropImage");
+  for(const o of $("imCropPreset").options)if(o.value.startsWith("sheet"))
+    o.disabled=!imSheetBounds(img.naturalWidth,img.naturalHeight,1);
+  imCropPreview();
+};
+$("imCropPreset").onchange=()=>{
+  const mode=$("imCropPreset").value,img=$("imCropImage"),n=Number(mode.at(-1));
+  if(mode.startsWith("equal"))imCropSet([(n-1)*25,0,25,100]);
+  else if(mode.startsWith("sheet")){
+    const r=imSheetBounds(img.naturalWidth,img.naturalHeight,n);
+    if(r)imCropSet([100*r[0]/img.naturalWidth,100*r[1]/img.naturalHeight,100*r[2]/img.naturalWidth,100*r[3]/img.naturalHeight]);
+  }
+};
+function imCropPoint(e){
+  const r=$("imCropImage").getBoundingClientRect();
+  return [Math.max(0,Math.min(100,100*(e.clientX-r.left)/r.width)),Math.max(0,Math.min(100,100*(e.clientY-r.top)/r.height))];
+}
+$("imCropWrap").onpointerdown=e=>{
+  if(e.button!==0||imCropBusy)return;
+  imCropDrag=imCropPoint(e);$("imCropWrap").setPointerCapture?.(e.pointerId);e.preventDefault();
+};
+$("imCropWrap").onpointermove=e=>{
+  if(!imCropDrag)return;
+  const [x,y]=imCropPoint(e),[a,b]=imCropDrag;
+  $("imCropPreset").value="";imCropSet([Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)]);
+};
+$("imCropWrap").onpointerup=$("imCropWrap").onpointercancel=()=>{imCropDrag=null};
+$("imCropAdd").onclick=async()=>{
+  if(imCropBusy||!imCropSource)return;
+  const gen=imCropGeneration,role=$("imCropRole").value,img=$("imCropImage");
+  if(role!=="wardrobe"&&(imCropItems.some(r=>r.sheetRole===role)||
+      imState.refs.some((r,i)=>r!==imCropSource&&imSheetRole(r,i)===role))){
+    $("imCropStatus").textContent="脸部、正面、左侧和背面各只能指定一张参考图";return;
+  }
+  try{
+    const rect=imCropRectangle(img.naturalWidth,img.naturalHeight,imCropValues());
+    if(imCropItems.some(r=>r.cropRect?.join()===rect.join()))throw Error("该分栏已添加，请选择其他视角");
+    imCropBusy=true;imCropList();
+    const ref=await imCropFile(img,rect,role);
+    if(gen!==imCropGeneration||!imCropDialog.open){URL.revokeObjectURL(ref.url);return}
+    ref.cropRect=rect;imCropItems.push(ref);$("imCropStatus").textContent="";
+    $("imCropRole").value=imSheetRoles.find(r=>r!=="wardrobe"&&!imCropItems.some(x=>x.sheetRole===r))||"wardrobe";
+  }catch(e){if(gen===imCropGeneration)$("imCropStatus").textContent=e.message}
+  finally{if(gen===imCropGeneration){imCropBusy=false;imCropList()}}
+};
+$("imCropApply").onclick=()=>{
+  const i=imState.refs.indexOf(imCropSource);
+  if(i<0||imCropBusy||!imCropItems.length||imState.job||imState.batch||imState.loading)return;
+  const next=imState.refs.slice();next.splice(i,1,...imCropItems);
+  if(next.length>8)return;
+  const roles=next.map(imSheetRole);
+  if(imSheetRoles.some(r=>r!=="wardrobe"&&roles.filter(x=>x===r).length>1)){
+    $("imCropStatus").textContent="脸部、正面、左侧和背面各只能指定一张参考图";return;
+  }
+  imState.refPick=imCropItems[0];imCropItems=[];imReferences(next);
+  imCropDialog.close();imNote("已应用分栏，原图保留。");
+};
+$("imCropSheetRef").onclick=()=>{
+  const ref=imState.refPick;
+  if(!ref||ref.missing||imState.job||imState.batch||imState.loading)return;
+  imCropDiscard();imCropSource=ref;
+  $("imCropRole").value=imSheetRole(ref,imState.refs.indexOf(ref));$("imCropPreset").value="";
+  $("imCropStatus").textContent="";imCropSet([0,0,100,100]);$("imCropImage").src=ref.url;
+  imCropList();imCropDialog.showModal();$("imCropX").focus();
+};
 function imReadOptions() {
   const sheet=$("imSheet").checked;
   const blocked=imBlockReason(false);
@@ -568,7 +789,7 @@ function imReadOptions() {
   const [width, height] = custom ? [$("imWidth").valueAsNumber, $("imHeight").valueAsNumber]
     : $(sheet?"imSheetSize":"imFormat").value.split("x").map(Number);
   const params = {
-    ...(sheet?{character_sheet:true}:{}), mode: "image", image_engine: imEngine(), prompt: $("imPrompt").value.trim(),
+    ...(sheet?{character_sheet:true,sheet_reference_roles:imState.refs.map(imSheetRole)}:{}), mode: "image", image_engine: imEngine(), prompt: $("imPrompt").value.trim(),
     width, height, steps: $("imSteps").valueAsNumber, seed: $("imSeed").valueAsNumber,
     quantize: $("imQuantize").value === "none" ? "none" : Number($("imQuantize").value),
     compute_precision: $("imPrecision").value, low_ram: $("imLowRam").checked,
@@ -589,7 +810,7 @@ function imReadOptions() {
   }
   if (!edit && count > 1) throw new Error("标准生成只支持一张底图。请移除多余图片或切到指令编辑。");
   if ($("imBackend").value === "h3") {
-    const h3 = {...(sheet?{character_sheet:true}:{}),mode:"image",image_engine:"h3",prompt:params.prompt,width,height,steps:6,seed:params.seed};
+    const h3 = {...(sheet?{character_sheet:true,sheet_reference_roles:imState.refs.map(imSheetRole)}:{}),mode:"image",image_engine:"h3",prompt:params.prompt,width,height,steps:6,seed:params.seed};
     for(const id of ["imSeed",...(custom?["imWidth","imHeight"]:[]),...(count && !edit?["imInfluence"]:[])]){
       if(!$(id).checkValidity()){
         $(id).reportValidity();
@@ -687,6 +908,7 @@ function selectPicture(pic) {
   imState.selected = pic;
   $("imEmpty").hidden = !!pic;
   $("imActions").hidden = !pic;
+  $("imUseSheetSource").hidden=!pic?.character_sheet;
   if (pic) {
     if(imageStudio.open && $("imOutput").src!==imageUrl(pic.name))$("imOutput").src=imageUrl(pic.name);
     const steps=pic.image_engine==="h3" && pic.image_strength!=null?"最多 6 步":pic.steps+" 步";
@@ -1032,7 +1254,7 @@ function restoreImageSettings(p, recovery = false) {
   } else if ((imState.refs.some(r => !r.path) || (imState.mask && !imState.mask.path)) && !studioLocale.confirm("复用时会替换当前选择的参考图，继续吗？")) return;
   $("imPrompt").value = p.prompt || "";
   const missing=new Set(p.missing_sources||[]);
-  imReferences((p.sources || []).map(path => ({path,missing:missing.has(path), url: API + "/api/asset/" + encodeURIComponent(path)})));
+  imReferences((p.sources || []).map((path,i) => ({path,sheetRole:p.sheet_reference_roles?.[i],missing:missing.has(path), url: API + "/api/asset/" + encodeURIComponent(path)})));
   imApplyOptions(p);
   // Restore only the declared compatible environment type. A saved cloud
   // job does not re-activate an old node or copy a stale target/credential.
@@ -1053,6 +1275,24 @@ function restoreImageSettings(p, recovery = false) {
 }
 $("imReuse").onclick = () => restoreImageSettings(imState.selected);
 $("imRecovery").onclick = () => restoreImageSettings(imState.unfinished, true);
+$("imUseSheetSource").onclick=async()=>{
+  const picture=imState.selected;
+  if(!picture?.character_sheet||imState.job||imState.batch||imState.loading||!studioLocale.confirm("将这张已生成的设定图按实际版式分成四张参考图，并替换当前参考项？原作品与提示词保留。"))return;
+  const created=[];
+  imState.loading=true;imControls();
+  try{
+    const shown=$("imOutput"), img=shown.src===imageUrl(picture.name)&&shown.complete&&shown.naturalWidth?shown:new Image();
+    if(img!==shown){img.src=imageUrl(picture.name);await img.decode()}
+    if(img.naturalWidth!==picture.width||img.naturalHeight!==picture.height||!imSheetBounds(img.naturalWidth,img.naturalHeight,1))
+      throw Error("选定作品的尺寸与设定图不符，请使用手动分栏。");
+    for(let i=1;i<=4;i++)created.push(await imCropFile(img,imSheetBounds(img.naturalWidth,img.naturalHeight,i),imSheetRoles[i-1]));
+    if(!imageStudio.open||imState.selected!==picture)throw Error("选定作品已更改");
+    if($("imBackend").value==="ideogram")$("imBackend").value="qwen";
+    $("imSheet").checked=true;imState.refPick=created[0];
+    imReferences(created);imNote("已添加四张单独视角，原作品保留。请描述要修改的服装或人物细节。");
+  }catch(e){for(const r of created)if(!imState.refs.includes(r))URL.revokeObjectURL(r.url);imNote(e.message,true)}
+  finally{imState.loading=false;imControls()}
+};
 async function imShare(picture) {
     const response = await fetch(imageUrl(picture.name));
     if (!response.ok) throw new Error("图片已不可用");

@@ -1,4 +1,5 @@
 """Four linked still renders. Only publish a fully assembled sheet."""
+import functools
 import json
 import re
 import subprocess
@@ -10,6 +11,40 @@ from pipeline import require
 # Portrait + three equal columns. Dimensions are native multiples of 32.
 SIZES = {(1152, 864): 256, (1440, 1088): 320, (1728, 1280): 384}
 VIEWS = ("正面特写", "正面全身", "左侧全身", "背面全身")
+ROLES = ("identity","front","left","back","wardrobe")
+
+
+def reference_roles(raw,count):
+    if raw is None:return (["identity"]+["wardrobe"]*(count-1)) if count else []
+    require(type(raw) is list and len(raw)==count and all(type(x) is str and x in ROLES for x in raw),
+            "人物设定图参考视角设置无效")
+    require(all(raw.count(r)<=1 for r in ROLES if r!="wardrobe"),
+            "脸部、正面、左侧和背面各只能指定一张参考图")
+    return list(raw)
+
+
+@functools.lru_cache(maxsize=64)
+def _source_counts(path, fingerprint):
+    # No face identities, embeddings, source image pixels or prompt are
+    # retained here. The native checker returns local geometry only.
+    row=inspect(path,timeout=6)
+    return len(row["faces"]),len(row["poses"])
+
+
+def check_references(spec):
+    refs=spec.get("sources",spec.get("images",[]))
+    roles=reference_roles(spec.get("sheet_reference_roles"),len(refs))
+    for i,path in enumerate(refs,1):
+        p=Path(path)
+        try:
+            st=p.stat()
+            faces,poses=_source_counts(str(p),(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns))
+        except (OSError,ValueError,TypeError,KeyError):
+            raise ValueError(f"参考图 {i} · 无法检查单个视角，请确认图片可用或重新裁切。") from None
+        if faces>1 or poses>1:
+            raise ValueError(f"参考图 {i} · 检测到多个视角或人物，请先使用「选择单个视角」裁切，再生成设定图。")
+    return roles
+
 
 
 def configure(spec, *, remote=False):
@@ -19,6 +54,8 @@ def configure(spec, *, remote=False):
     require(len(spec.get("sources", spec.get("images", []))) <= 8, "人物设定图最多 8 张参考图")
     require(len(spec["prompt"]) <= 4200, "人物设定最多 4200 字")
     spec["character_sheet"] = True
+    if "sheet_reference_roles" in spec:
+        spec["sheet_reference_roles"]=reference_roles(spec["sheet_reference_roles"],len(spec.get("sources",spec.get("images",[]))))
     if spec["backend"] == "mlx":
         import image_models as im
         require(remote or im.EDIT_ENTRY.is_file(), "请先安装 Qwen-Image 2.1 指令编辑")
@@ -36,39 +73,68 @@ def portrait_text(text):
     return "，".join(p.strip() for p in parts if p.strip() and not re.search(lower, p, re.I))
 
 
-def panel(spec, index, outputs, attempt=0):
+def panel(spec, index, outputs, attempt=0, *, previous_reason=""):
     width, height = spec["width"], spec["height"]
     column = SIZES[width, height]
     qwen = spec["backend"] == "mlx"
     key = "sources" if qwen else "images"
-    studio = "单人写实棚拍，中性浅灰无缝背景，柔和均匀的光线，无文字或拼图。"
+    supplied=spec[key]
+    explicit="sheet_reference_roles" in spec
+    roles=reference_roles(spec.get("sheet_reference_roles"),len(supplied))
+    grouped={r:[p for p,v in zip(supplied,roles) if v==r] for r in ROLES}
+    identity=(grouped["identity"] or grouped["front"] or supplied)[:1]
+    single_retry=attempt>0 and previous_reason=="画面有多个人物"
+    studio = "只生成一张单人写实棚拍照片，中性浅灰无缝背景，柔和均匀的光线，无文字、拼图、并列视角、重复人物或参考图布局。"
     full = "竖构图，从头顶到两只鞋的鞋底完整入镜，头顶和脚下各留一小段灰色空白，人物居中自然站立，双臂自然垂落。"
     if index == 0:
-        refs = spec[key][:1]
+        refs = identity
         anchor = "保持参考图中人物的面貌和发型，重新取景。" if refs else ""
         frame = ("正面脸部大特写，目光直视镜头。画面只包含完整的头部、颈部和肩膀，脸占画面宽度的三分之二。",
                  "Zoom in tightly on the face. Straight-on headshot from crown to collarbone, both eyes looking into camera. ",
                  "证件照式正脸近景，完整头顶到锁骨，双眼平视。面部占据画面中心大部分区域。")[attempt]
         prompt = anchor + frame + portrait_text(spec["prompt"]) + "。" + studio + "构图从发顶到肩部，仅展示服装领口。"
     elif index == 1:
-        refs = [str(outputs[0]), *spec[key]]
+        clothes=grouped["front"]+grouped["wardrobe"] if explicit else supplied
+        if explicit and not clothes:clothes=identity  # ordinary single full-body photo may also contain the outfit
+        refs=[str(outputs[0]),*clothes]
+        role_hint="图一只参考面貌和发型。"
+        if explicit and grouped["front"]:
+            role_hint+="第二张是同一人物的正面构图参考（只参考人物，服装以本次要求为准）。"
+            if grouped["wardrobe"]:role_hint+="其余图片只参考服饰。"
+        elif clothes:role_hint+="沿用服饰参考的细节，服装以本次要求为准。"
+        # If a multi-image edit duplicated the subject, a quality retry can
+        # use a single designated front view or the validated portrait. Do
+        # not drop separately supplied wardrobe references.
+        if single_retry and not grouped["wardrobe"]:
+            if explicit and grouped["front"]:
+                refs=grouped["front"]
+                role_hint="仅以此同一人物的正面参考图保持身份和比例，按要求修改服装。"
+            else:
+                refs=[str(outputs[0])]
+                role_hint="仅以这一张已经检查的脸部参考保持人物身份，根据本次描述生成完整服装。"
         frame = ("将半身肖像扩展成正面全身照。", "Zoom out to a complete head-to-toe front view. ",
                  "拉远镜头，完整展示人物从发顶到双脚的正面穿搭。")[attempt]
-        prompt = (frame + "图一只参考面貌和发型。" + ("沿用其余参考图的服饰。" if spec[key] else "")
-                  + spec["prompt"] + "。" + studio + full + "脸、肩、胯和双脚正对镜头，双脚稍微分开。")
+        if explicit and grouped["front"]:
+            frame="按正面参考图生成一张同一人物的正面全身照片，保持完整头脚和自然比例。"
+        prompt = (frame + role_hint + spec["prompt"] + "。" + studio + full + "脸、肩、胯和双脚正对镜头，双脚稍微分开。")
     else:
         # A single approved, clothed body is the sole rotation reference.
         refs = [str(outputs[1])]
+        view_refs=grouped["left" if index==2 else "back"] if explicit and not single_retry else []
+        refs+=view_refs
         side = ("将图中人物整体转身90度，改为严格的左侧全身照。鼻尖、胸口、膝盖和鞋尖全部指向画面左边，肩膀重叠，只看见一只眼睛。",
                 "Rotate the entire person 90 degrees to face the LEFT edge. Strict left-facing profile, only one eye visible, shoulders aligned, both toes pointing left. ",
                 "相机移到人物的正侧方，拍摄朝画面左侧站立的全身侧影。鼻尖朝左，头与躯干同向，鞋尖朝左。")
         back = ("将图中人物整体旋转180度，拍摄正背面全身照。人物完全背对相机，只能看到后脑勺、后背和鞋跟，脸部完全不可见。",
                 "Turn the entire person around 180 degrees. Full rear view from behind, back of head and both heels visible. Face completely hidden. ",
                 "相机移到人物正后方。只展示同一人的背影，从后脑到两只鞋跟，头和身体朝远离相机的方向，不回头。")
-        prompt = (side if index == 2 else back)[attempt] + "保持同一个人、发型、服装、鞋和配饰，保持原图背景和光线。" + full
+        hint="第一张已通过的正面照决定同一人物和新服装、鞋及配饰。"
+        if view_refs:hint+="第二张只参考同一人物的对应朝向和姿势，不沿用第二张旧服饰或复制第二张中的构图。"
+        prompt = (side if index == 2 else back)[attempt] + hint + "保持人物身份、背景和光线。" + studio + full
     result = dict(spec, width=column if index else 2*column, height=height,
                   seed=(spec["seed"] + index + 4*attempt) % 2**31, prompt=prompt, **{key:refs})
     result.pop("character_sheet", None)
+    result.pop("sheet_reference_roles",None)
     if qwen and refs:
         result.update(image_engine="edit", edit_strength=1, auto_mask="", use_kv_cache=spec.get("use_kv_cache",True),
                       use_step_cache=spec.get("use_step_cache",False),
@@ -76,11 +142,11 @@ def panel(spec, index, outputs, attempt=0):
     return result
 
 
-def inspect(path):
+def inspect(path, *, timeout=30):
     g.check_stop()
     try:
         proc = subprocess.run([g.BIN.with_name("StargateSheetCheck"), path], env=g.CLEAN,
-                              capture_output=True, timeout=30, check=True)
+                              capture_output=True, timeout=timeout, check=True)
         info = json.loads(proc.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         raise ValueError("无法启动人物视角检查，请检查 Stargate 安装") from exc
@@ -181,13 +247,14 @@ def render(spec, dest, render_one, *, check=None):
     with tempfile.TemporaryDirectory(prefix=".sheet-", dir=dest) as d:
         root, outputs = Path(d), []
         for i, view in enumerate(VIEWS):
+            duplicate_failure=False
             for attempt in range(3):
                 guard()
                 work = root/f"{i}-{attempt}"
                 work.mkdir()
                 suffix = f" · 重试 {attempt}/2 · {reason}" if attempt else ""
                 g.say(f"STAGE 人物设定图 {i+1}/4 · {view}{suffix}")
-                piece = panel(spec, i, outputs, attempt)
+                piece = panel(spec, i, outputs, attempt,previous_reason="画面有多个人物" if duplicate_failure else reason if attempt else "")
                 g.say(f"SHEET {i+1}/4 · seed {piece['seed']}")
                 render_one(piece, work)
                 guard()
@@ -199,12 +266,15 @@ def render(spec, dest, render_one, *, check=None):
                 path = raw if i else work/"portrait.png"
                 reason = "" if i else portrait_crop(raw,path,width,height)
                 if not reason:
-                    reason = reject(inspect(path),i)
+                    geometry=inspect(path)
+                    reason=reject(geometry,i)
+                    g.say(f"CHECK 人物视角 {i+1}/4 · faces={len(geometry['faces'])} poses={len(geometry['poses'])}")
                 guard()
                 if not reason:
                     outputs.append(path)
                     g.say("SHEET 通过 · "+view)
                     break
+                duplicate_failure=duplicate_failure or reason=="画面有多个人物"
                 g.say("SHEET 未通过 · "+view+" · "+reason)
             else:
                 raise ValueError(view+" · "+reason+" · 已重试 2 次，未合成设定图")

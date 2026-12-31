@@ -303,6 +303,9 @@ def prepare(body, media):
     import duration
     timing = duration.apply(body["params"],media)
     spec = resolve(body,media)
+    if spec.get("character_sheet"):
+        import character_sheet
+        character_sheet.check_references(spec)
     account=None
     storage=None
     if spec["cloud"]["provider"] in ssh_node.PROVIDERS and ssh_node.storage_kind(spec):

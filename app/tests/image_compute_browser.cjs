@@ -7,6 +7,15 @@ w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
 w.HTMLDialogElement.prototype.close=function(answer){this.open=false;this.returnValue=answer;this.dispatchEvent(new w.Event("close"))};
 w.HTMLMediaElement.prototype.pause=w.HTMLMediaElement.prototype.load=w.HTMLElement.prototype.scrollIntoView=()=>{};
 w.confirm=()=>true;
+const cropDraws=[],revoked=[];let fakeFile=0;
+w.HTMLImageElement.prototype.decode=async()=>{};
+for(const [field,normal,sheet] of [["naturalWidth",2048,1440],["naturalHeight",1152,1088]])
+  Object.defineProperty(w.HTMLImageElement.prototype,field,{configurable:true,get(){return this.src.includes("/api/still/")?sheet:normal}});
+w.HTMLCanvasElement.prototype.getContext=()=>({drawImage(...args){cropDraws.push(args.slice(1))},clearRect(){},
+  getImageData(){return {data:Uint8ClampedArray.from([100,100,100,255])}},putImageData(){}});
+w.HTMLCanvasElement.prototype.toBlob=function(fn){fn(new w.Blob(["fixture-pixels"],{type:"image/png"}))};
+w.URL.createObjectURL=()=> "blob:fixture-"+(++fakeFile);
+w.URL.revokeObjectURL=url=>revoked.push(url);
 const ref="a".repeat(32)+".png", mask="b".repeat(32)+".png";
 const sheet={job_id:"20261231-001122-aabbccdd",character_sheet:true,image_engine:"edit",width:1440,height:1088,seed:42,steps:40,quantize:4,prompt:"Fictional character",sources:[ref],compute_provider:"local",missing_sources:[]};
 const cloudState={installed:{hyperstack:true,deepinfra_ssh:true,deepinfra:true,colab:true,runpod:true,modal:true},
@@ -28,7 +37,7 @@ w.fetch=async(url,r)=>{
 };
 const scripts=read("webui.py").split("SCRIPTS = (")[1].split(")")[0].match(/[a-z_]+\.js/g).filter(n=>n!=="start.js");
 w.eval("const studioEnglish="+read("ui/en.json")+";\n"+scripts.map(f=>read("ui/"+f)).join("\n;\n")+
-"; checkService=()=>Promise.resolve();refreshComputeCatalog=()=>Promise.resolve();window.ex={videoCloud,imState,imControls,imReadOptions,restoreImageSettings,imReferences,refreshImages,syncGenerateButton,state};");
+"; checkService=()=>Promise.resolve();refreshComputeCatalog=()=>Promise.resolve();window.ex={videoCloud,imState,imControls,imReadOptions,restoreImageSettings,imReferences,refreshImages,syncGenerateButton,state,selectPicture,imCropRectangle};");
 const ex=w.ex,im=ex.imState;
 const change=(id,value)=>{const el=$(id);el.value=value;el.dispatchEvent(new w.Event("change",{bubbles:true}))};
 const count=route=>calls.filter(c=>c.route===route).length;
@@ -128,6 +137,43 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   ex.restoreImageSettings({...sheet,character_sheet:false,manual_mask:mask,missing_mask:true});
   assert.equal($("imRun").disabled,true);assert.match($("imBlockedReason").textContent,/蒙版/);
   $("imMaskRemove").click();assert.equal($("imRun").disabled,false);
+  // Imported composite: select explicit regions, preserve source, and retain
+  // the two selected roles without submitting a generation or a cloud ticket.
+  ex.restoreImageSettings(sheet);
+  const nGenerate=count("/api/generate"),nCloud=count("/api/cloud/prepare");
+  $("imCropSheetRef").click();assert.equal($("imSheetCrop").open,true);
+  $("imCropImage").onload();
+  change("imCropPreset","equal1");
+  assert.equal($("imCropW").valueAsNumber,25);
+  change("imCropRole","identity");await $("imCropAdd").onclick();
+  assert.deepEqual(cropDraws.at(-1).slice(0,4),[0,0,512,1152]);
+  assert.equal($("imCropList").children.length,1);
+  change("imCropPreset","equal2");change("imCropRole","front");await $("imCropAdd").onclick();
+  assert.deepEqual(cropDraws.at(-1).slice(0,4),[512,0,512,1152]);
+  assert.equal($("imCropList").children.length,2);
+  $("imCropApply").click();assert.equal($("imSheetCrop").open,false);
+  assert.deepEqual(Array.from(im.refs,r=>r.sheetRole),["identity","front"]);
+  assert.deepEqual(Array.from(ex.imReadOptions().sheet_reference_roles),["identity","front"]);
+  assert.ok(im.refs.every(r=>r.file&&!r.path));assert.equal($("imPrompt").value,sheet.prompt);
+  assert.equal(count("/api/generate"),nGenerate);assert.equal(count("/api/cloud/prepare"),nCloud);
+  assert.throws(()=>ex.imCropRectangle(2048,1152,[90,0,20,100]),/选择有效裁切区域/);
+  // Restoring a saved selection keeps roles in the same order without recropping.
+  ex.restoreImageSettings({...sheet,sources:[ref,mask],sheet_reference_roles:["identity","front"]});
+  assert.deepEqual(Array.from(im.refs,r=>[r.path,r.sheetRole]),[[ref,"identity"],[mask,"front"]]);
+  // A known generated sheet is split by the same exact geometry as previews.
+  const pic={...sheet,name:"20261231-110000-aabbccdd.png",cover_version:"fixture"};
+  ex.selectPicture(pic);assert.equal($("imUseSheetSource").hidden,false);
+  const beforeDraws=cropDraws.length;
+  await $("imUseSheetSource").onclick();
+  assert.deepEqual(cropDraws.slice(beforeDraws,beforeDraws+4).map(x=>x.slice(0,4)),
+    [[0,0,480,1088],[480,0,320,1088],[800,0,320,1088],[1120,0,320,1088]]);
+  assert.deepEqual(Array.from(im.refs,r=>r.sheetRole),["identity","front","left","back"]);
+  assert.equal($("imSheet").checked,true);assert.equal($("imPrompt").value,sheet.prompt);
+  assert.equal(count("/api/generate"),nGenerate);assert.equal(count("/api/cloud/prepare"),nCloud);
+  // Closing the crop dialog without applying leaves the draft unchanged.
+  const prior=im.refs.slice();
+  $("imCropSheetRef").click();$("imCropClose").click();
+  assert.deepEqual(Array.from(im.refs),Array.from(prior));
   // Bilingual runtime controls, no prompt mutation.
   ex.restoreImageSettings(sheet);w.setInterfaceLanguage("en");await tick();
   assert.match($("imComputeStatus").textContent,/Qwen sheets support Local Mac or standard Hyperstack CUDA/);
@@ -144,5 +190,5 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   ex.state.activeJobs=[{id:"fixture"}];ex.syncGenerateButton();assert.match($("genLabel").textContent,/加入队列/);
   ex.state.activeJobs=[];ex.state.submitting=true;ex.syncGenerateButton();assert.match($("genLabel").textContent,/正在准备/);
   w.magiStudio=savedMagi;w.close();
-  console.log("PASS independent image compute, local and cloud sheet recovery, cloud review, separate configs, missing inputs, busy queue, bilingual CTA");
+  console.log("PASS independent image compute, local and cloud sheet recovery, cloud review, separate configs, missing inputs, busy queue, bilingual CTA, explicit crop roles and exact sheet layout");
 })().catch(e=>{console.error(e);w.close();process.exitCode=1});

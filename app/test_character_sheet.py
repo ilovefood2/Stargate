@@ -62,6 +62,44 @@ class Sheets(unittest.TestCase):
                               for i in range(4) for n in range(3)}),12)
         self.assertEqual([p["sources"] for p in prompts],[[],["face"],["body"],["body"]])
 
+    def test_explicit_panel_roles_and_single_reference_quality_retry(self):
+        spec=dict(self.base(),sources=["face","front","left","back"],image_engine="edit",
+                  sheet_reference_roles=["identity","front","left","back"],prompt="New blue jacket")
+        head=sheet.panel(spec,0,[])
+        front=sheet.panel(spec,1,["portrait"])
+        left=sheet.panel(spec,2,["portrait","new-front"])
+        back=sheet.panel(spec,3,["portrait","new-front","new-left"])
+        self.assertEqual(head["sources"],["face"])
+        self.assertEqual(front["sources"],["portrait","front"])
+        self.assertEqual(left["sources"],["new-front","left"])
+        self.assertEqual(back["sources"],["new-front","back"])
+        self.assertIn("New blue jacket",front["prompt"])
+        self.assertIn("新服装",left["prompt"])
+        self.assertNotIn("sheet_reference_roles",front)
+        reason="画面有多个人物"
+        self.assertEqual(sheet.panel(spec,1,["portrait"],1,previous_reason=reason)["sources"],["front"])
+        self.assertEqual(sheet.panel(spec,2,["portrait","new-front"],1,previous_reason=reason)["sources"],["new-front"])
+        wardrobe=dict(spec,sources=["face","front","coat"],sheet_reference_roles=["identity","front","wardrobe"])
+        self.assertIn("coat",sheet.panel(wardrobe,1,["portrait"],1,previous_reason=reason)["sources"])
+        for invalid in (["identity"],["identity","front","front","back"],["identity","front","left","unknown"],"front"):
+            with self.assertRaises(ValueError):sheet.reference_roles(invalid,4)
+
+    def test_multi_subject_references_rejected_before_admission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);a=root/"a.png";b=root/"b.png";a.write_bytes(b"fixture-a");b.write_bytes(b"fixture-b")
+            spec=dict(self.base(),sources=[str(a),str(b)],sheet_reference_roles=["identity","front"])
+            with patch.object(sheet,"inspect",side_effect=[{"faces":[{}],"poses":[{}]},{"faces":[{},{}],"poses":[{},{},{}]}]) as detect:
+                with self.assertRaisesRegex(ValueError,"参考图 2.*选择单个视角"):
+                    sheet.check_references(spec)
+                self.assertEqual(detect.call_count,2)
+            # Changing the reference invalidates cached geometry without
+            # recording the image, prompt, or identity.
+            b.write_bytes(b"single fixture view")
+            with patch.object(sheet,"inspect",return_value={"faces":[{}],"poses":[{}]}) as detect:
+                self.assertEqual(sheet.check_references(spec),["identity","front"])
+                self.assertEqual(detect.call_count,1)
+            self.assertEqual(a.read_bytes(),b"fixture-a")
+
     def test_four_views_and_pixels(self):
         calls=[]
         def render(s,work):

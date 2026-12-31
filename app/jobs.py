@@ -206,6 +206,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
             result=images_backend.resolve(mp.path(cfg,"image"),p,seed,media,remote=remote)
         if p.get("character_sheet"):
             import character_sheet
+            if "sheet_reference_roles" in p:result["sheet_reference_roles"]=p["sheet_reference_roles"]
             return character_sheet.configure(result,remote=remote)
         return result
     quality=p.get("quality","native")
