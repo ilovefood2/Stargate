@@ -815,7 +815,14 @@ const videoCloud = (() => {
       return await post("confirm",{ticket:plan.ticket});
     }finally{reviewing=false}
   }
-  return {submit,usesWorkbench,engine,tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
+  async function prepareStoryboard(body){
+    if(reviewing)throw Error(tr("请先完成当前确认","Finish the open review first"));
+    const request=body.shots.every(s=>s.pass)?{provider:"local"}:clone(selected);
+    if(request.provider!=="local"&&(!isSSH(request.provider)||request.tela))
+      throw Error(tr("批量云端仅支持固定 Hyperstack / DeepInfra SSH 标准 CUDA","Batch cloud requires fixed Hyperstack / DeepInfra SSH standard CUDA."));
+    return api("/api/storyboard-batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,cloud:request.provider==="local"?{provider:"local"}:request})});
+  }
+  return {submit,prepareStoryboard,usesWorkbench,engine,tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
     selectionKey:()=>[selected.provider,selected.gpu,selected.node_id,selected.node,selected.index,selected.tela].join("|"),imageConfig,chooseImage,configureImage:(provider,sheet=false)=>openCompute(false,provider,sheet)};
 })();
 

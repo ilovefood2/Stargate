@@ -51,3 +51,5 @@
  #taskManager small{display:none}
  #taskManager #tmTools{padding:5px 16px;gap:4px}
 }
+
+#tmStoryboard:not([hidden]){margin:8px 14px;text-align:left;color:var(--accent-text);background:var(--accent-glow)}

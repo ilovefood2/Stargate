@@ -2,6 +2,10 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.1 · Build 64 (development / 开发版)
+- Confirm a whole storyboard once, with a frozen ordered list, model/download scope, fixed GPU/node, references (including explicitly scoped previous-shot continuation), timeout and cost estimate.
+- Project-owned queue persists independently of the storyboard window. Progress, stop after current, cancel current/remaining and fail-closed continuation are visible. Interrupted service sessions preserve status without automatically resubmitting ambiguous paid work.
+- Standard Hyperstack/DeepInfra SSH and local queues supported; dynamic or native tela allocations still require individual review. Shared Markdown context is not a separate shot when explicit shot headings are present.
 ## 2.39 · Build 63 (development / 开发版)
 - Add explicit video model selection for Wan 2.1 1.3B and LTX-Video 2B (local MPS and reviewed Hyperstack CUDA), original HunyuanVideo 13B (80GB-class cloud only), and Sulphur-3 (Metal Q4 / cloud BF16).
 - Independent parameters, exact pinned SHA256 snapshots, local integrity markers and cloud scratch-space preflight. Silent Diffusers output preserves the model's native frame rate. Territorial license attestation is never persisted.

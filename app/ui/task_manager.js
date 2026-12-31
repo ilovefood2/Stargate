@@ -21,6 +21,13 @@
   let rows=[],shown=[],filteredRows=[],page=0,tab="all",paused=false,busy=false,timer=null,epoch=0,refreshFlight=null,lastFingerprint="",lastRefresh=0;
   const label=()=>{open.textContent=tr("任务管理","Tasks")+(paused?tr(" · 已暂停"," · Paused"):"");open.classList.toggle("paused",paused);};
   label();new MutationObserver(label).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
+  function storyboardStatus(){
+    const btn=$("tmStoryboard");if(!btn)return;
+    const summary=typeof stargateBoard!=="undefined"?stargateBoard.liveSummary?.():null;
+    btn.hidden=!summary;
+    if(summary)btn.textContent=tr("分镜后台队列 · ","Storyboard queue · ")+summary.remaining+" / "+summary.total+tr(" 待完成 · 查看"," remaining · View");
+  }
+  window.addEventListener("storyboardbatchchange",storyboardStatus);
   function message(text,error=false){
     $("tmMessage").textContent=text;
     $("tmMessage").classList.toggle("tmError",error);
@@ -206,7 +213,7 @@
     tab="all";rows=[];selected.clear();page=0;lastFingerprint="";lastRefresh=0;
     dialog.innerHTML=`<header><div><h2 id="tmTitle">${tr("任务管理","Task manager")}</h2><small>${tr("当前窗口的队列与本项目历史 · 暂停只影响后续任务","Current queue and project history · Pause affects upcoming jobs only")}</small></div>
       <button id="tmPause"></button><button id="tmRefresh">${tr("刷新","Refresh")}</button><button id="tmClose">${tr("关闭","Close")}</button></header>
-      <div id="tmBanner" hidden>${tr("队列已暂停。运行中的任务会继续，恢复后才启动下一项。","Paused. Running jobs continue. Resume to start the next job.")}</div>
+      <button type="button" id="tmStoryboard" hidden></button><div id="tmBanner" hidden>${tr("队列已暂停。运行中的任务会继续，恢复后才启动下一项。","Paused. Running jobs continue. Resume to start the next job.")}</div>
       <section id="tmPanel">
        <div class="tmFilters"><input type="search" id="tmSearch" aria-label="${tr("搜索任务","Search tasks")}" placeholder="${tr("搜索任务编号、提示词、种子、模型或错误","Search ID, prompt, seed, model or error")}">
         <select id="tmKind" aria-label="${tr("任务类型","Task type")}"><option value="">${tr("所有类型","All types")}</option>
@@ -223,6 +230,7 @@
       <button id="tmCancel">${tr("取消任务","Cancel jobs")}</button>
       <button id="tmRetry" class="tmPrimary">${tr("重新提交","Requeue")}</button></footer>
       <div id="tmMessage" role="status"></div>`;
+    $("tmStoryboard").onclick=()=>{dialog.close();window.openStoryboard?.("shots")};storyboardStatus();
     for(const [key,value] of Object.entries(tabs)){const b=node("button",tr(...value));b.value=key;$("tmTabs").append(b);}
     for(const key of ["viggle","ref2v","magi2","diffusers_video","excerpt","montage","t2v","i2v","flf2v","finish","metal_scale"])
       $("tmKind").add(new Option(tr(...modes[key]),key));

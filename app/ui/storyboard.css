@@ -80,3 +80,20 @@
 #sgBoard #sbScene input,#sgBoard .sbIn { width:96px }
 #sbWatch { width:100%; max-height:20vh; object-fit:contain; background:#050609; border-radius:8px }
 .sbShot .sbLine + .sbLine { margin-top:6px }
+#sbBatchReview{margin:auto;padding:0;color:var(--text);background:var(--panel);border:1px solid var(--border-light);border-radius:16px;width:min(760px,93vw);max-height:90vh;overflow:auto}
+#sbBatchReview::backdrop{background:var(--backdrop);backdrop-filter:blur(5px)}
+#sbBatchReview header,#sbBatchReview footer{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--border)}
+#sbBatchReview h2{font-size:18px;flex:1}
+#sbBatchReview p{font-size:13px;line-height:1.5;margin:12px 20px;overflow-wrap:anywhere}
+#sbBatchReviewRows{max-height:45vh;overflow:auto;padding:0 20px}
+#sbBatchReviewRows article{border:1px solid var(--border-light);border-radius:10px;padding:12px;margin-bottom:10px}
+#sbBatchReviewRows h3{font-size:14px;margin:0}
+#sbBatchReviewRows p{font-size:12px;color:var(--muted);margin:6px 0}
+#sbBatchReviewRows pre{font:inherit;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+#sbBatchReview footer{position:sticky;bottom:0;background:var(--panel);justify-content:flex-end;border-top:1px solid var(--border);border-bottom:0;flex-wrap:wrap}
+#sbBatchReview button{border:1px solid var(--border-light);background:var(--panel-2);color:var(--text);border-radius:8px;padding:8px 13px;font:inherit;cursor:pointer}
+#sbBatchReview button.sbPrimary{background:var(--accent);color:white}
+.sbBatchRow{display:grid;grid-template-columns:1fr auto;gap:8px;padding:13px;border:1px solid var(--border-light);border-radius:10px;margin:0 0 10px}
+.sbBatchRow span{grid-column:1/-1;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.sbBatchRow progress{width:100%;grid-column:1/-1;accent-color:var(--accent)}
+#sgBoardOpen[data-count]:not([data-count=""])::after{content:attr(data-count);margin-left:6px;border-radius:999px;padding:2px 6px;background:var(--accent-glow);color:var(--accent-text);font-size:11px;font-weight:600}

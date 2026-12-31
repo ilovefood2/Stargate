@@ -22,5 +22,6 @@ init().then(async()=>{
   installVideoDraft().catch(err=>toast(err.message,"error"));
   // Later health checks also recover jobs if the service starts slowly.
   await checkService();
+  stargateBoard.recover?.().catch(()=>{});
 }).catch(err=>toast("工作台加载失败 · "+err.message,"error"))
   .finally(()=>{state.catalogLoading--;syncGenerateButton();modelCheckup();});

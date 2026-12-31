@@ -18,7 +18,7 @@ import materials
 import asset_trash
 import inspiration
 import optional_weights
-import storyboard, model_scan, finishing, mcp_local, refmods, batch_jobs
+import storyboard, model_scan, finishing, mcp_local, refmods, batch_jobs, storyboard_queue
 from glimmer import Assistant
 from jobs import ROOT,RT,UPLOADS,HISTORY,require,GIB
 from webui import page
@@ -783,6 +783,9 @@ class Handler(BaseHTTPRequestHandler):
                 group=params.get("group",[""])[0]
                 return assets.receive(self.rfile,size,params.get("ext",[""])[0],
                                       params.get("name",[""])[0],int(group) if group else None)
+            if key=="storyboard-batch":
+                require(self.headers.get_content_type()=="application/json" and 0<size<=storyboard_queue.LIMIT,"分镜请求格式无效或过大")
+                return storyboard_queue.command(sys.modules[__name__],json.loads(self.rfile.read(size)))
             limit=12288 if key=="glimmer" else 1024 if key in ("generate","takes","video-plan") else 512 if key in ("assistant","cloud/prepare") else 128
             require(0<=size<limit*1024,"请求过大")
             if key=="tasks":
@@ -976,7 +979,7 @@ class Handler(BaseHTTPRequestHandler):
                 # All normal mutations can proceed together, but not while a
                 # confirmed media removal holds exclusive access. Cancellation
                 # remains available; it cannot create a media reference.
-                if self.command=="POST" and key not in ("api/materials/trash-plan","api/materials/trash","api/clear_vram") and not key.startswith("api/cancel/"):
+                if self.command=="POST" and key not in ("api/materials/trash-plan","api/materials/trash","api/clear_vram","api/storyboard-batch") and not key.startswith("api/cancel/"):
                     with asset_trash.access(RT):data=self.api(key[4:],parse_qs(parsed.query))
                 else:data=self.api(key[4:],parse_qs(parsed.query))
                 return self.send_body(json.dumps(data,ensure_ascii=False).encode())

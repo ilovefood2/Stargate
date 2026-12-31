@@ -143,6 +143,13 @@ def references(db,history,runtime,protected):
         require(not ui.is_symlink() and (not ui.exists() or ui.is_dir()),REF_ERROR)
         for filename,kind in ((ui/"inspiration.json","inspiration"),(ui/"prompt-library.json","inspiration"),(runtime/"prompt-templates.json","presets")):
             if filename.exists() or filename.is_symlink():docs.append((kind,_json_refs(filename)))
+        batch=runtime/"storyboard-batch.json"
+        if batch.exists() or batch.is_symlink():
+            require(batch.is_file() and not batch.is_symlink() and batch.stat().st_size<=4*1024*1024,REF_ERROR)
+            record=json.loads(batch.read_text("utf8"))
+            require(isinstance(record,dict) and record.get("schema")==1,REF_ERROR)
+            if record.get("status") in ("queued","running","stopping"):
+                docs.append(("presets",ids(record.get("plans",[]))))
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shot_presets'").fetchone():
             for (raw,) in db.execute("SELECT data FROM shot_presets"):
                 require(isinstance(raw,str) and len(raw)<=1024*1024,REF_ERROR)

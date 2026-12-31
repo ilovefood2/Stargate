@@ -143,13 +143,21 @@ const stargateBoard = (() => {
       rows.push(row);
     }
     const source = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+    const numberedHeading=/^(?:#{1,5}\s*)?(?:(?:镜头|分镜|Shot)\s*)?\d+(?:[.、：:\s]|$)/i;
+    const hasShotHeadings=source.some(l=>numberedHeading.test(l.trim())&&/^#{1,5}\s+/.test(l.trim())||/^(?:#+\s*)?\d+[^|｜]*[|｜]\s*[\d:.：]+\s*[-–—~～至]/.test(l.trim()));
+    const context=[];
+
     const md = source.some(s => /^=+\s*FEIHOU_SHOT\s+\d+\s*=+$/i.test(s.trim()));
     for (const line of source) {
       const bare = line.trim();
       const block = /^=+\s*FEIHOU_SHOT\s+(\d+)\s*=+$/i.exec(bare);
       // Also accept the app's human-readable shooting plan: 01 Title ｜ 00:00 – 00:03 ｜ 3 秒.
       const heading = !md && /^(?:#+\s*)?(\d+[^|｜]*?)[|｜]\s*([\d:.：]+\s*[-–—~～至]\s*[\d:.：]+)(?:\s*[|｜].*)?$/.exec(bare);
-      const section = !md && /^#{1,5}\s+(.+)$/.exec(bare);
+      let section = !md && /^#{1,5}\s+(.+)$/.exec(bare);
+      if(section&&hasShotHeadings&&!heading&&(!numberedHeading.test(section[1])||/角色锁定|人物锁定|全局设置|character lock|global settings/i.test(section[1]))){
+        if(!part){context.push(line);continue;}
+        body.push(line);continue;
+      }
       if (block || heading || section) {
         finish();
         part = {name:(block || heading || section)[1].trim(), md:!!block};
@@ -169,8 +177,10 @@ const stargateBoard = (() => {
           warnings.add("@" + field[1]);
         }
       } else if (part && !/^检查点[\s：:]/.test(bare)) body.push(line);
+      else if(!part&&(hasShotHeadings||md)&&bare)context.push(line);
     }
     finish();
+    if(context.length&&rows.length){const shared=normalize(context.join("\n").trim());for(const row of rows)if(!row.pass)row.prompt=shared+"\n\n"+row.prompt;}
     if (!rows.length) {
       if (/FEIHOU_SHOT/i.test(text)) fail("分隔行格式不正确", "Malformed shot header");
       for (const paragraph of text.split(/^\s*---+\s*$/m)) {
@@ -178,7 +188,7 @@ const stargateBoard = (() => {
       }
     }
     if (!rows.length || rows.length > 128) fail("请选择 1–128 个分镜", "Use 1–128 shots");
-    return {rows, warnings:[...warnings]};
+    return {rows, warnings:[...warnings],sharedContext:!!context.length};
   }
 
   // Work on a snapshot. The global controls, references and draft remain untouched.
@@ -384,10 +394,13 @@ const stargateBoard = (() => {
 
   const json = data => ({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
   const post = data => api("/api/storyboard",json(data));
+  const batchPost=data=>api("/api/storyboard-batch",json(data));
   const views = {shots:["分镜批量","Storyboard"], presets:["我的预设","Presets"], gallery:["作品管理","Gallery"]};
   let timings = {}, draft, rows = [], selected = [], tab, stars = new Set(), presets = [], warning = "", query = "", filter = "", starred = false;
   let folders={}, folder="", checking=false;
   let merge = true, relay = false, vary = false, batch = null, working = false, result = "";
+  let lastBatch=null,dismissedBatch="",batchTimer=0,pollingBatch=false,boardRows=null;
+  const live=b=>b&&["queued","running","stopping"].includes(b.status);
   const message = (text,bad=false) => {
     const status = $("sbNote");
     if (status) {status.textContent = text; status.classList.toggle("bad", bad);}
@@ -437,12 +450,13 @@ const stargateBoard = (() => {
       '<footer><span id="sbNote" role="status"></span><div id="sbActions"></div></footer>';
     $("sbClose").onclick = ()=>dialog.close();
     for (const b of dialog.querySelectorAll("[data-tab]")) b.onclick = ()=>show(b.dataset.tab);
-    if (view === "shots") edit();
+    if (view === "shots") {if(batch||lastBatch&&lastBatch.id!==dismissedBatch)drawBatch();else edit();}
     if (view === "gallery") browse();
     if (view === "presets") saved();
   }
   async function open(view="shots") {
     if (!rows.length) rows.push(shot(currentPrompt()));
+    if(view==="shots")await recoverBatch();
     show(view);
     if (!dialog.open) dialog.showModal();
     if(view==="gallery")drawGallery();
@@ -455,7 +469,7 @@ const stargateBoard = (() => {
       await loadHistory();
       if (dialog.open && tab==="gallery") {fillFolders();drawGallery();}
     } else if (tab==="presets") drawPresets();
-    else if (!batch) updateCount();
+    else if (!batch&&(!lastBatch||lastBatch.id===dismissedBatch)) updateCount();
   }
   board.onclick = safe(()=>open());
   gallery.onclick = safe(()=>open("gallery"));
@@ -924,12 +938,7 @@ const stargateBoard = (() => {
       field("[data-copy]").onclick=()=>{rows.splice(i+1,0,{...r,title:"",note:""});drawRows();};
     });
     $("sbList").inert=$("sbTools").inert=!!batch;
-    if (batch) {
-      $("sbActions").innerHTML=button("sbPause","停止后续分镜","Stop after current shot");
-      $("sbPause").onclick=()=>{batch.stop=true; $("sbPause").disabled=true;message(tr("本镜结束后停止","Stopping after current shot"));};
-      $("sbPause").disabled=batch.stop;
-      message(tr("按顺序生成，请保持工作台开启。","Rendering in order. Keep the app open."));
-    } else updateCount();
+    if (batch) drawBatch(); else updateCount();
   }
   async function submit(body) {
     if (!state.serviceReady) fail("本机服务未就绪","Local renderer is offline");
@@ -940,49 +949,6 @@ const stargateBoard = (() => {
     addGenPlaceholder(response.job_id,body.params.prompt);
     startJobPolling(); syncGenerateButton();
     return response.job_id;
-  }
-  function completed(id, progress) {
-    return waitForVideoJob(id,poll=>progress(poll.status==="queued"?tr("排队中","Queued"):
-      (poll.note||"")+" "+(poll.progress||0)+"%"));
-  }
-  async function prepare(plan, previous) {
-    const {model,params:p,source,range}=plan;
-    if (plan.pass) return (await post({op:"excerpt",path:source,...range})).name;
-    if (plan.slice) {
-      const v=p.refs.videos[0];
-      v.video=(await post({op:"slice",path:source,...range})).path;
-      if (p.soundtrack===source) p.soundtrack=v.video;
-      if (v.audio) v.audio=(await post({op:"slice",path:v.audio,...range})).path;
-    }
-    if (p.segment_mask) {
-      p.mask_file=(await post({op:"slice",path:p.mask_file,...p.segment_mask})).path;
-      delete p.segment_mask;
-    }
-    if (plan.sound) {
-      const sourceAudio=/^(source|forced|原声|原声音频)$/.test(plan.sound);
-      if (p.mode==="viggle") p.swap_audio=sourceAudio?"source":"generate";
-      else {
-        p.mute=false;
-        if (sourceAudio) {
-          p.soundtrack=p.refs?.videos?.[0]?.video;
-          if (!p.soundtrack || !(await post({op:"probe",path:p.soundtrack})).audio)
-            fail("原片没有可用的声音","Source has no audio");
-        } else delete p.soundtrack;
-      }
-    }
-    if (plan.carry) {
-      if(!previous)fail("缺少上一镜成片","Missing previous output");
-      Object.assign(p,{finish_op:"extend",finish_source:previous,overlap:plan.carry,extend_only:true});
-    } else if (previous) {
-      const asset=await api("/api/last-frame",json({name:previous}));
-      if (p.mode==="ref2v") {
-        p.refs.images.push(asset.path);
-        const tag="<Picture "+p.refs.images.length+">";
-        p.prompt=tr("承接 "+tag+" 画面，以它作为起始构图。","Begin with the composition in "+tag+". ")+p.prompt;
-      } else p.image_path=asset.path;
-    }
-    if (batch.stop) return null;
-    return completed(await submit({model,params:p}),batch.progress);
   }
   async function run() {
     if (batch) return;
@@ -1013,53 +979,127 @@ const stargateBoard = (() => {
         fail("分镜超出原片时长，请调整起止时间","A shot extends beyond the source. Check in/out times.");
       if (!dialog.open || tab!=="shots") return;
     }
-    if (!confirm(tr("将依次处理 "+chosen.length+" 个分镜。请保持工作台开启。遇到失败或取消将停止后续分镜。","Process "+chosen.length+" shots in order? Keep the app open. Cancellation or failure stops the remaining shots."))) return;
     cameraStop();
-    const outputs=[];
-    batch={stop:false};
-    result="";
-    rows.forEach(r=>r.note=r.checked?tr("待处理","Pending"):"");
-    drawRows();
-    let error;
-    try {
-      for (const [i,entry] of jobs.entries()) {
-        if (batch.stop) break;
-        const row=chosen[i];
-        batch.progress=note=>{
-          row.note=note;
-          if (tab==="shots") $("sbList").children[rows.indexOf(row)].querySelector(".sbStage").textContent=note;
-        };
-        batch.progress(tr("准备中","Preparing"));
-        const name=await prepare(entry,(relay||entry.carry) && outputs.at(-1));
-        if (!name) break;
-        outputs.push(name);
-        row.checked=false;
-        batch.progress(tr("完成","Done"));
-      }
-      if (merge && outputs.length>1 && !batch.stop) {
-        if (tab==="shots") message(tr("合并中…","Joining clips…"));
-        const joined=await post({op:"merge",names:outputs});
-        preview(joined.name);
-      } else if (outputs.length) preview(outputs.at(-1));
-      result=tr("完成 ","Completed ")+outputs.length+" / "+jobs.length;
-    } catch(e) {error=e;}
-    finally {
-      batch=null;
-      if (tab==="shots") edit();
-      await loadHistory();
-      if (tab==="gallery") {fillFolders();drawGallery();}
+    const request=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+    const entries=jobs.map((j,i)=>({...j,index:rows.indexOf(chosen[i]),title:chosen[i].title||tr("分镜 ","Shot ")+(rows.indexOf(chosen[i])+1),carry:j.carry||0}));
+    message(tr("核对全部分镜、素材及计算资源…","Reviewing all shots, references and compute…"));
+    const report=await videoCloud.prepareStoryboard({op:"prepare",request,shots:entries,merge,relay});
+    if(report.batch){applyBatch(report.batch);return;}
+    if(!await approveBatch(report)){
+      await batchPost({op:"discard",ticket:report.ticket});message(tr("已取消，未提交任务","Cancelled. Nothing submitted."));return;
     }
-    if (error) {
-      result=error.message;
-      if (tab==="shots" && dialog.open) message(result,true); else toast(result,"error");
-    } else toast(result,"success");
+    boardRows=chosen;
+    const {batch:submitted}=await batchPost({op:"confirm",ticket:report.ticket});
+    if(!submitted?.id)throw Error(tr("未返回批量编号，请重新打开分镜核对，勿重复提交","No batch ID returned. Reopen storyboard to verify before retrying."));
+    applyBatch(submitted);
+  }
+  function approveBatch(plan){
+    const review=document.createElement("dialog");review.id="sbBatchReview";review.setAttribute("aria-labelledby","sbBatchReviewTitle");
+    const paid=plan.paid_count>0, c=plan.cloud;
+    review.innerHTML='<header><h2 id="sbBatchReviewTitle"></h2><button id="sbBatchNo" type="button">×</button></header>'+
+      '<p id="sbBatchScope"></p><p id="sbBatchCost"></p><p id="sbBatchNotice"></p><div id="sbBatchReviewRows"></div>'+
+      '<footer><button id="sbBatchCancel" type="button"></button><button id="sbBatchYes" class="sbPrimary" type="button"></button></footer>';
+    review.querySelector("#sbBatchReviewTitle").textContent=paid?tr("确认云端批量生成","Confirm cloud storyboard batch"):tr("确认批量生成","Confirm storyboard batch");
+    review.querySelector("#sbBatchScope").textContent=tr("按顺序排队：","Queue in order: ")+plan.count+tr(" 镜"," shots")+
+      (paid?" · "+c.provider+" · "+c.gpu+" #"+c.index+" · "+plan.target:" · Mac");
+    review.querySelector("#sbBatchCost").textContent=paid?
+      tr("付费镜头 ","Paid shots ")+plan.paid_count+" · "+tr("单镜时限 ","Timeout/shot ")+c.minutes+" min · "+
+      tr("合计任务时限 ","Total render timeout ")+plan.timeout_minutes+" min · "+
+      (plan.estimate==null?tr("费用未知","Rate unknown"):"USD $"+plan.estimate.toFixed(2)+tr(" 按时限估算"," timeout estimate"))+
+      " · "+tr("模型全集最多约 ","Distinct model weights ~")+plan.download_gb+" GB · "+tr("若无缓存累计最多 ","Up to ")+(plan.max_download_gb??plan.download_gb)+" GB "+tr("（独立模型缓存"+(c.cache?"开":"关")+"）",c.cache?"(cache enabled)":"(cache disabled)"):
+      tr("全部本机执行，不上传云端，不使用付费算力。","Local only; no cloud uploads or paid compute.");
+    review.querySelector("#sbBatchNotice").textContent=tr("仅本次冻结的分镜及所列素材；失败或取消即停止剩余镜头。","Only these frozen shots and listed references; any failure or cancellation stops remaining shots.")+
+      (plan.continuation?tr(" 已确认上一镜成功后生成的尾帧或指定衔接片段可用于下一镜。"," Approval includes generated prior-shot frames/tail segments for the next shot. "):"")+
+      (paid?tr(" 节点租赁持续计费，等待及安装/下载可能增加实际费用；不自动换节点或扩展范围。"," Node rental continues while waiting; setup/download can add cost. No automatic node changes or expanded scope. "):"");
+    for(const shot of plan.shots){
+      const card=document.createElement("article"),heading=document.createElement("h3"),meta=document.createElement("p"),prompt=document.createElement("pre"),assets=document.createElement("p");
+      heading.textContent=(shot.index+1)+". "+shot.title;
+      meta.textContent=[shot.model,shot.seconds?.toFixed?.(2)+" s",shot.canvas?.join(" × "),shot.steps?shot.steps+tr(" 步"," steps"):"",shot.sampler,shot.windows>1?shot.windows+tr(" 窗"," windows"):"",shot.quality,shot.source_range?shot.source_range.start+"–"+shot.source_range.end+" s":"",shot.seed!=null?"Seed "+shot.seed:"",shot.continuation?tr("承接上一镜","Continue previous shot")+(shot.carry?" · "+shot.carry+" frames":""):""].filter(Boolean).join(" · ");
+      prompt.textContent=shot.prompt||tr("原片直出","Source excerpt");
+      assets.textContent=tr("已冻结素材：","Frozen references: ")+(shot.assets?.join(", ")||"—");
+      card.append(heading,meta,prompt,assets);
+      if(shot.uploads?.length||shot.notes?.length){
+        const detail=document.createElement("details"),label=document.createElement("summary"),info=document.createElement("p");
+        label.textContent=tr("上传范围与模型说明","Uploads and model notes");
+        info.textContent=[...(shot.uploads||[]),...(shot.notes||[])].join(" · ");detail.append(label,info);card.append(detail);
+      }
+      review.querySelector("#sbBatchReviewRows").append(card);
+    }
+    review.querySelector("#sbBatchCancel").textContent=tr("取消","Cancel");
+    review.querySelector("#sbBatchYes").textContent=paid?tr("同意上传并使用付费算力（全部 "+plan.count+" 镜）","Upload and use paid compute (all "+plan.count+" shots)"):tr("加入队列（全部 "+plan.count+" 镜）","Queue all "+plan.count+" shots");
+    document.body.append(review);
+    return new Promise(resolve=>{
+      review.onclose=()=>{const ok=review.returnValue==="yes";review.remove();resolve(ok)};
+      review.querySelector("#sbBatchNo").onclick=review.querySelector("#sbBatchCancel").onclick=()=>review.close("no");
+      review.querySelector("#sbBatchYes").onclick=()=>review.close("yes");
+      review.showModal();review.querySelector("#sbBatchCancel").focus();
+    });
+  }
+  function drawBatch(){
+    if(tab!=="shots"||!$("sbList"))return;
+    const item=batch||lastBatch;if(!item)return;
+    $("sbTools").inert=false;$("sbList").inert=false;
+    $("sbTools").replaceChildren();
+    const header=document.createElement("p");
+    header.textContent=tr("已一次提交 ","Submitted together: ")+item.count+tr(" 镜 · 后端独立排队，可关闭分镜窗口。"," shots. The backend queue runs with this window closed.")+" · "+item.provider;
+    $("sbTools").append(header);
+    $("sbList").replaceChildren();
+    const labels={queued:["排队中","Queued"],preparing:["准备素材","Preparing"],running:["生成中","Generating"],done:["完成","Done"],error:["失败","Failed"],blocked:["后续已阻止","Blocked"],stopped:["已停止","Stopped"],interrupted:["中断，未重投","Interrupted; not replayed"]};
+    for(const shot of item.shots){
+      const card=document.createElement("article");card.className="sbBatchRow";
+      const title=document.createElement("strong"),status=document.createElement("span"),bar=document.createElement("progress");
+      title.textContent=(shot.index+1)+". "+shot.title;
+      status.textContent=tr(...(labels[shot.status]||[shot.status,shot.status]))+(shot.message?" · "+shot.message:"");
+      bar.max=100;bar.value=shot.progress||0;bar.setAttribute("aria-label",status.textContent);
+      card.append(title,status,bar);
+      if(shot.output){const view=document.createElement("button");view.textContent=tr("预览","Preview");view.onclick=()=>preview(shot.output);card.append(view)}
+      $("sbList").append(card);
+    }
+    if(live(item)){
+      $("sbActions").innerHTML=button("sbPause","停止后续分镜","Stop after current shot")+button("sbCancelBatch","取消当前及后续","Cancel current & remaining");
+      $("sbPause").disabled=item.status==="stopping";
+      $("sbPause").onclick=safe(async()=>{await batchPost({op:"stop",id:item.id,mode:"after"});message(tr("本镜结束后停止","Stopping after current shot"));$("sbPause").disabled=true});
+      $("sbCancelBatch").onclick=safe(async()=>{if(!confirm(tr("取消正在执行的任务并停止全部后续分镜？","Cancel the current render and stop all remaining shots?")))return;
+        await batchPost({op:"stop",id:item.id,mode:"now"});message(tr("取消中…","Cancelling…"))});
+    }else{
+      $("sbActions").innerHTML=button("sbBatchBack","返回分镜编辑","Back to editing",true);
+      $("sbBatchBack").onclick=()=>{dismissedBatch=item.id;lastBatch=null;edit()};
+    }
+    message(tr("完成 ","Completed ")+item.shots.filter(s=>s.status==="done").length+" / "+item.count+(item.message?" · "+item.message:""),item.status==="error"||item.status==="interrupted");
+  }
+  function applyBatch(item){
+    const old=batch;
+    if(!item){batch=null;board.dataset.count="";return}
+    batch=live(item)?item:null;lastBatch=item;
+    board.dataset.count=batch?String(item.shots.filter(s=>s.status!=="done").length):"";
+    window.dispatchEvent(new Event("storyboardbatchchange"));
+    for(const shot of item.shots){
+      if(shot.job&&["running","preparing"].includes(shot.status)&&!state.activeJobs.includes(shot.job)){
+        state.activeJobs.push(shot.job);addGenPlaceholder(shot.job,shot.title);startJobPolling();syncGenerateButton();
+      }
+    }
+    if(tab==="shots"&&dialog.open&&!(!batch&&item.id===dismissedBatch))drawBatch();
+    if(batch){clearTimeout(batchTimer);batchTimer=setTimeout(recoverBatch,1800)}
+    else if(old){
+      if(boardRows)for(const shot of item.shots)if(shot.status==="done"&&rows[shot.index])rows[shot.index].checked=false;
+      boardRows=null;result=tr("完成 ","Completed ")+item.shots.filter(s=>s.status==="done").length+" / "+item.count;
+      if(item.output)preview(item.output);
+      loadHistory();toast(result,item.status==="error"?"error":"success");
+    }
+  }
+  async function recoverBatch(){
+    if(pollingBatch)return;pollingBatch=true;
+    try{const response=await batchPost({op:"status"});if(response&&"batch" in response)applyBatch(response.batch)}
+    catch(e){if(batch){clearTimeout(batchTimer);batchTimer=setTimeout(recoverBatch,3000);message(tr("暂时无法读取批量状态，后台队列未重投","Batch status temporarily unavailable; no jobs resubmitted."),true)}}
+    finally{pollingBatch=false}
   }
   async function loadText(text) {
     if(batch || checking) fail("请等待当前分镜结束","Wait for the active storyboard");
     const data=parse(text);
     if(rows.some(r=>r.prompt.trim()) && !confirm(tr("替换当前分镜列表？","Replace current shots?"))) return false;
     rows=data.rows; result=""; relay=false; vary=false;
-    warning=data.warnings.length?tr("未支持的指令 · ","Unsupported · ")+data.warnings.join(", "):"";
+    warning=[data.sharedContext?tr("公共说明已加入每个生成分镜，不另作为镜头排队。","Shared context is included in each generated shot, not queued separately."):"",data.warnings.length?tr("未支持的指令 · ","Unsupported · ")+data.warnings.join(", "):""].filter(Boolean).join(" ");
+    dismissedBatch=lastBatch?.id||dismissedBatch;
     await open("shots");
     return true;
   }
@@ -1115,7 +1155,7 @@ const stargateBoard = (() => {
       await loadText(await file.text());
     }catch(err){toast(err.message,"error")}
   },true);
-  return {assetRefs:()=>[rows,draft],reorder,previewShots,parse, shot, plan, loadText, configure, status, preview, splitPrompt,
+  return {recover:recoverBatch,liveSummary:()=>batch?{remaining:batch.shots.filter(s=>s.status!=="done").length,total:batch.count}:null,assetRefs:()=>[rows,draft],reorder,previewShots,parse, shot, plan, loadText, configure, status, preview, splitPrompt,
     exit(){if(batch||checking) fail("请等待当前分镜结束","Wait for the active storyboard");dialog.close()},
     review(){if(!dialog.open||tab!=="shots"||batch||checking)fail("请先打开分镜","Open the storyboard first");
       $("sbSubmit").click()}};
