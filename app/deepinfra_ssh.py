@@ -16,7 +16,17 @@ import ssh_node
 BLOCK=1<<20
 LIMIT=16<<30
 ERRORS={
-    "magi_setup":"MAGI-2 云端环境安装失败，请检查 Python、CUDA 12.8 和临时盘。",
+    "magi_setup":"MAGI-2 云端环境安装失败，请检查日志中最后一条安装阶段。",
+    "magi_setup_paths":"MAGI-2 运行或权重目录不可用，需为当前 SSH 用户的私有目录。",
+    "magi_setup_venv":"MAGI-2 独立 Python 环境不可用。请检查 venv、pip 和临时盘。",
+    "magi_setup_code":"MAGI-2 固定版本的 ComfyUI / EasyMAGI2 获取或校验失败。检查节点 GitHub 连通性或缓存目录，不覆盖已有代码。",
+    "magi_setup_torch":"MAGI-2 CUDA 12.8 PyTorch wheel 安装或版本检查失败。请检查节点网络、Python 及 NVIDIA 驱动。",
+    "magi_setup_requirements":"MAGI-2 headless Python 依赖安装或完整性检查失败。检查 PyPI 连通性和空间。",
+    "magi_setup_verify":"MAGI-2 环境最终校验失败。检查 PyTorch CUDA wheel、驱动、依赖及配置；不会标为已安装。",
+    "ephemeral_mount":"临时盘 /ephemeral 未挂载。请在 Hyperstack 核对指定临时卷并挂载；不会使用系统盘、自动挂载或格式化。",
+    "ephemeral_volume":"无法验证 /ephemeral 为独立安全块设备挂载，或挂载目录权限不安全。请在 Hyperstack 核对临时卷及挂载；不会自动改盘。",
+    "ephemeral_dir":"临时盘上的 /ephemeral/data 已存在，但不是当前 SSH 用户的私有可写普通目录。请核对所有权、权限、链接及挂载；不会更改已有文件。",
+    "ephemeral_setup":"临时盘已就绪，但缺少当前 SSH 用户的私有 /ephemeral/data，且不能无交互安全建立。请管理员先核对独立挂载，再仅创建缺失目录（当前 SSH 用户、0700）；不会修改已有数据。",
     "magi_disk":"MAGI-2 需挂载 /ephemeral，且当前用户能写入专用目录 /ephemeral/data。",
     "magi_space":"MAGI-2 云端临时盘空间不足，请查看日志中的下载量和剩余空间，另留至少 3 GiB。可换更大磁盘或选择较小的精度档。",
     "magi_fetch":"MAGI-2 权重下载或校验失败。请检查节点网络和临时盘空间，开启缓存可断点续传。",
@@ -52,7 +62,7 @@ class Error(Exception):
 
 
 def command(operation):
-    if operation not in ("probe","render"):raise Error("SSH 操作无效")
+    if operation not in ("probe","storage","render"):raise Error("SSH 操作无效")
     # All source is part of the signed app. Endpoint, prompt and job data
     # are never interpolated into the remote shell command.
     code=Path(__file__).with_name("ssh_runner.py").read_text()
@@ -148,6 +158,19 @@ class Connection:
                 info=json.loads(line[8:])
                 return ssh_node.normalize(dict(info,target=endpoint),self.provider)
 
+    def storage(self,endpoint):
+        with self.connect(endpoint) as challenge:
+            if challenge:raise Error("缺少已确认的服务器指纹")
+            self.channel.exec_command(command("storage"))
+            with self.channel.makefile("rb") as stream:
+                line=message(stream.readline(4096))
+                if not line.startswith(b"SG_STORAGE "):raise Error("无法验证节点临时盘")
+                info=json.loads(line[11:])
+                if (type(info) is not dict or set(info)!={"ready","free"} or type(info["ready"]) is not bool
+                        or type(info["free"]) is not int or info["free"]<0):
+                    raise Error("节点临时盘状态无效")
+                return info
+
     def transfer(self,cfg,stage,event,report):
         link=cfg["link"]
         if not link["target"]["fingerprint"]:raise Error("缺少已确认的服务器指纹")
@@ -155,7 +178,7 @@ class Connection:
         size=src.stat().st_size
         if not 0<size<=LIMIT:raise Error("SSH 传输包须在 16 GiB 以内")
         req=dict(size=size,digest=digest(src),cache=cfg["cache"],seconds=cfg["minutes"]*60,
-                 index=cfg["index"],uuid=link["uuid"],gpu=cfg["gpu"])
+                 index=cfg["index"],uuid=link["uuid"],gpu=cfg["gpu"],storage=cfg.get("storage",""))
         if cfg.get("tela"):
             req["tela"]=True
             if cfg["tela"].get("warm")=="90":req["warm"]=True
@@ -165,7 +188,13 @@ class Connection:
             self.channel.exec_command(command("render"))
             self.channel.sendall(json.dumps(req).encode()+b"\n")
             with self.channel.makefile("rb") as stream:
-                if message(stream.readline(256))!=b"SG_READY":raise Error("远端工作目录未就绪")
+                first=message(stream.readline(256))
+                if first==b"SG_CLEANED":
+                    self.cleaned=True
+                    report["remote_cleanup"]="confirmed"
+                    message(stream.readline(256))
+                    raise Error("远端临时盘未就绪")
+                if first!=b"SG_READY":raise Error("远端工作目录未就绪")
                 try:
                     self.exchange(stream,src,size,stage,event)
                 finally:
@@ -243,8 +272,9 @@ async def render(cfg,stage,event,report,failure):
 
 if __name__=="__main__":
     try:
-        if len(sys.argv) not in (2,3) or sys.argv[1]!="probe":raise Error("SSH 操作无效")
+        if len(sys.argv) not in (2,3) or sys.argv[1] not in ("probe","storage"):raise Error("SSH 操作无效")
         client=Connection(sys.argv[2] if len(sys.argv)==3 else "deepinfra_ssh")
-        print(json.dumps(client.probe(ssh_node.endpoint(json.load(sys.stdin)))))
+        target=ssh_node.endpoint(json.load(sys.stdin))
+        print(json.dumps(client.storage(target) if sys.argv[1]=="storage" else client.probe(target)))
     except Error as exc:print(json.dumps(dict(error=str(exc))))
     except Exception:print(json.dumps(dict(error="验证失败，请检查云端客户端和 SSH 节点配置")))

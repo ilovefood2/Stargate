@@ -65,11 +65,41 @@ class Magi(unittest.TestCase):
                     self.assertEqual(env["HF_HUB_OFFLINE"],"1")
                     actual=magi_worker.verified_variant(job["parts"][0],Path(env["SG_MAGI_MODELS"]))
                     self.assertEqual(actual,variant)
-            with patch.object(ssh,"magi_storage",return_value=store),patch.object(ssh,"launch",side_effect=launch),patch.object(ssh,"monitor"):
+            with patch.object(ssh,"magi_storage",return_value=store),patch.object(ssh,"launch",side_effect=launch),patch.object(ssh,"monitor"),patch.object(ssh,"magi_environment_ready",return_value=True):
                 ssh.render(dict(req,cache=cache),job,work,store,card)
             self.assertEqual(calls,["magi_fetch","inference"])
             self.assertEqual((store/"models/MAGI-2"/variant.marker).exists(),cache)
             self.assertFalse(list(store.glob("magi-job-*")))
+
+    def test_ephemeral_preflight_blocks_confirmation_and_describes_safe_initialization(self):
+        q=dict(body(),model="magi2_w4a8",cloud=CFG)
+        with patch.object(cloud.ssh_node,"storage_preflight",side_effect=ValueError("ephemeral mount missing")):
+            with self.assertRaisesRegex(ValueError,"ephemeral mount missing"):cloud.prepare(q,jobs.media)
+            self.assertEqual(cloud.PENDING,{})
+        with patch.object(cloud.ssh_node,"storage_preflight",return_value={"ready":False,"free":699<<30}):
+            summary=cloud.prepare(q,jobs.media)
+            self.assertTrue(any("确认后仅" in note and "699.0 GiB" in note for note in summary["notes"]))
+            cloud.consume(summary["ticket"])
+
+    def test_fresh_magi_cache_initializes_model_directory_before_environment_setup(self):
+        import ssh_runner as ssh,sys
+        from types import SimpleNamespace
+        store=self.tmp/"fresh";store.mkdir(mode=0o700)
+        work=self.tmp/"packet";work.mkdir(mode=0o700)
+        calls=[]
+        def setup(run,work,folder):
+            self.assertTrue((store/"models/MAGI-2").is_dir())
+            self.assertEqual((store/"models/MAGI-2").stat().st_mode&0o777,0o700)
+            calls.append("venv")
+        def launch(cmd,cwd,env,abort,phase):
+            self.assertTrue((store/"models/MAGI-2").is_dir())
+            calls.append(phase)
+        with patch.object(ssh,"magi_storage",return_value=store),patch.object(ssh,"launch",side_effect=launch), \
+             patch.object(ssh,"magi_environment_ready",return_value=False),patch.object(ssh,"create_environment",side_effect=setup), \
+             patch.object(ssh,"monitor"),patch.object(ssh.shutil,"disk_usage",return_value=SimpleNamespace(free=600<<30)):
+            ssh.render({"cache":True},{"magi2":True,"weights":{},"parts":[{"magi_model":"magi2_w4a8"}]},
+                       work,store,{"driver":570,"uuid":"synthetic"})
+        self.assertEqual(calls,["venv","magi_setup","magi_fetch","inference"])
 
     def test_precision_review_and_paths(self):
         specs={"magi2_int8":("INT8 8bit",506.21,41,"int8_convrot_sharded"),
@@ -127,6 +157,7 @@ class Magi(unittest.TestCase):
                        patch.object(g,"RUNTIME",self.tmp),patch.dict(mp.DEFAULTS,{k:self.tmp/k for k in mp.DEFAULTS if k!="image"}),
                        patch.object(mp,"read",return_value={}),patch.object(cloud,"PENDING",{}),
                        patch.object(cloud.ssh_node,"lookup",return_value={"target":{"address":"test.invalid","port":22}}),
+                       patch.object(cloud.ssh_node,"storage_preflight",return_value={"ready":True,"free":600<<30}),
                        patch.object(cloud.ssh_node,"options",return_value=CFG)):
             change.start()
             self.addCleanup(change.stop)

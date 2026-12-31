@@ -81,9 +81,9 @@ class Workbench(unittest.TestCase):
         folder=self.root/"fresh"
         folder.mkdir()
         item=dict(revision="rev",file="diffusion_models/base.safetensors",size=128)
-        with patch.object(ssh.os.path,"ismount",return_value=False):
-            with self.assertRaisesRegex(ssh.Stop,"bf16_disk"):ssh.bf16_storage({},True)
-        with patch.object(ssh.os.path,"ismount",return_value=True),patch.object(ssh,"private_dir",return_value=folder), \
+        with patch.object(ssh,"magi_storage",side_effect=ssh.Stop("ephemeral_mount")):
+            with self.assertRaisesRegex(ssh.Stop,"ephemeral_mount"):ssh.bf16_storage({},True)
+        with patch.object(ssh,"magi_storage",return_value=folder),patch.object(ssh,"private_dir",return_value=folder), \
                 patch.object(ssh.shutil,"disk_usage",return_value=SimpleNamespace(free=6<<30)):
             with self.assertRaisesRegex(ssh.Stop,"bf16_disk"):ssh.bf16_storage(dict(base=item),True)
             p=folder/item["revision"]/item["file"]

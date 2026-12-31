@@ -300,6 +300,9 @@ def prepare(body, media):
     timing = duration.apply(body["params"],media)
     spec = resolve(body,media)
     account=None
+    storage=None
+    if spec["cloud"]["provider"] in ssh_node.PROVIDERS and ssh_node.storage_kind(spec):
+        storage=ssh_node.storage_preflight(spec["cloud"])
     if spec["cloud"]["provider"]=="colab":
         config=spec["cloud"]
         if config.get("fallback") and config.get("keep") and "backups" not in config:
@@ -343,6 +346,11 @@ def prepare(body, media):
         if spec["cloud"]["provider"] in ssh_node.PROVIDERS:
             target=ssh_node.lookup(spec["cloud"])["target"]
             review["sshTarget"]=target["address"]+":"+str(target["port"])
+            if storage is not None:
+                review.setdefault("notes",[]).append(
+                    f"已检查独立临时盘 · 剩余 {storage['free']/2**30:.1f} GiB · "+
+                    ("私有目录就绪，运行前再次核验" if storage["ready"] else
+                     "确认后仅在正确挂载盘建立缺失的私有目录（0700）；不改已有数据，不挂载或格式化磁盘"))
         if spec.get("api_kind"):
             import deepinfra
             review=deepinfra.review(spec,review)

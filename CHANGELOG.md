@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.38.1 · Build 58 (development / 开发版)
+
+**English** — Hyperstack MAGI-2, H3 refinement and BF16 now check the separate mounted ephemeral block device before review and before uploading media. If a fresh mounted disk has no private `/ephemeral/data`, confirm to initialize only that missing directory with the current SSH user's ownership and 0700 permissions. Existing directories, wrong/missing mounts and unavailable admin privileges fail closed without changing disks. MAGI-2 initializes its model subdirectory before installing its isolated environment, reuses a verified working environment, resumes a safely initialized incomplete pinned Git checkout, and reports precise setup stages. Hibernation can still discard ephemeral models: missing dependencies and weights require a normal authorized download.
+
+**中文** — Hyperstack 的 MAGI-2、H3 精修、BF16 在确认前和上传前核对独立临时盘。如恢复后正确挂载的临时盘缺少私有 `/ephemeral/data`，确认后仅初始化缺失目录（当前 SSH 用户、0700）。不更改已有目录、不自动挂载或格式化；不正确的挂载、权限或缺少管理权限会提前报错。MAGI-2 在安装前建立确切模型子目录，复用通过校验的独立环境，安全恢复首次未完成的固定版本 Git 下载，并显示明确的安装阶段。休眠仍可能清空临时盘，丢失的环境及权重需要重新下载。
+
 ## [2.38](https://github.com/ilovefood2/Stargate/releases/tag/v2.38) · Build 57
 
 **English** — In Media, select one or more items and choose **Move to Trash** to review their project-owned copies. Works, presets, inspiration and draft references protect the entire deduplicated item; shared or linked files are kept. Confirm only unused copies; any incomplete removal is reported. Finder Trash can recover the files, and refreshing Media restores their catalog entries. Original source files and generated works are not deleted. Close other project windows and wait for tasks/assistant operations to finish first.

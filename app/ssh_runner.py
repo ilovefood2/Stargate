@@ -15,6 +15,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess as sp
 import sys
 import tarfile
@@ -77,7 +78,8 @@ def private_dir(path):
 def read_request():
     request=json.loads(sys.stdin.buffer.readline(2048))
     if not (0<request["size"]<=LIMIT and 300<=request["seconds"]<=7200 and
-            re.fullmatch("[a-f0-9]{64}",request["digest"]) and type(request["cache"]) is bool):
+            re.fullmatch("[a-f0-9]{64}",request["digest"]) and type(request["cache"]) is bool
+            and request.get("storage","") in ("","magi","bf16")):
         raise Stop("header")
     return request
 
@@ -160,6 +162,8 @@ def launch(args,work,env,abort,phase):
             for line in lines:
                 if phase=="inference":
                     failure=WEIGHT_FAILURES.get(line,failure)
+                if phase=="magi_setup":
+                    failure=SETUP_FAILURES.get(line,failure)
                 if re.fullmatch(rb"SG_STAGE [A-Za-z0-9 /_.-]{1,80}|SG_PREVIEW [A-Za-z0-9+/=]{40,65536}",line):
                     send(line.decode("ascii"))
         status=proc.wait(timeout=10)
@@ -225,17 +229,125 @@ def retire(root):
     raise Stop("busy")
 
 
+# A restored GPU can have a newly mounted, empty ephemeral disk. Never use
+# a directory on the boot disk, follow a symlink, format a disk, or take over
+# an existing data directory. All checks use the mounted block device.
+EPHEMERAL = Path("/ephemeral")
+STORAGE_FAILURES = ("ephemeral_mount","ephemeral_volume","ephemeral_dir","ephemeral_setup")
+
+def mounted_ephemeral():
+    fd=None
+    try:
+        if not os.path.ismount(EPHEMERAL) or EPHEMERAL.is_symlink():
+            raise Stop("ephemeral_mount")
+        row=sp.check_output(["/usr/bin/findmnt","-rn","-M",str(EPHEMERAL),
+                             "-o","SOURCE,TARGET,FSROOT"],text=True,stderr=sp.DEVNULL,timeout=5).split()
+        if len(row)!=3 or row[1:]!=[str(EPHEMERAL),"/"] or not row[0].startswith("/dev/"):
+            raise Stop("ephemeral_volume")
+        source=row[0]
+        device=os.stat(source)
+        fd=os.open(EPHEMERAL,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        parent=os.fstat(fd)
+        if (not stat.S_ISBLK(device.st_mode) or parent.st_dev!=device.st_rdev or
+                parent.st_dev==os.stat("/").st_dev or parent.st_uid not in (0,os.getuid()) or
+                parent.st_mode&0o022):
+            raise Stop("ephemeral_volume")
+        return fd,source,parent.st_dev
+    except Stop:
+        if fd is not None:os.close(fd)
+        raise
+    except (OSError,sp.SubprocessError):
+        if fd is not None:os.close(fd)
+        raise Stop("ephemeral_volume") from None
+
+# The only elevated operation is mkdir of the missing private data
+# directory. Recheck the exact mount and open it by fd again inside sudo.
+# SUDO_UID/GID are set by sudo; do not trust caller-supplied owner names.
+EPHEMERAL_SETUP = r"""
+import os,stat,sys,subprocess
+source=sys.argv[1];device=int(sys.argv[2])
+uid=int(os.environ["SUDO_UID"]);gid=int(os.environ["SUDO_GID"])
+p="/ephemeral"
+if os.geteuid()!=0 or uid<=0 or not os.path.ismount(p) or os.path.islink(p):
+    raise SystemExit(1)
+row=subprocess.check_output(["/usr/bin/findmnt","-rn","-M",p,"-o","SOURCE,TARGET,FSROOT"],
+                            text=True,stderr=subprocess.DEVNULL,timeout=5).split()
+if row!=[source,p,"/"] or not source.startswith("/dev/"):
+    raise SystemExit(1)
+block=os.stat(source)
+fd=os.open(p,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+try:
+    parent=os.fstat(fd)
+    if (not stat.S_ISBLK(block.st_mode) or parent.st_dev!=device or parent.st_dev!=block.st_rdev
+            or parent.st_dev==os.stat("/").st_dev or parent.st_uid!=0 or parent.st_mode&0o022):
+        raise SystemExit(1)
+    try:os.mkdir("data",0o700,dir_fd=fd)
+    except FileExistsError:raise SystemExit(0) # caller verifies; never change an existing directory
+    sub=os.open("data",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+    try:
+        st=os.fstat(sub)
+        if st.st_uid!=0 or st.st_dev!=device:raise SystemExit(1)
+        os.fchown(sub,uid,gid)
+        os.fchmod(sub,0o700)
+    finally:os.close(sub)
+finally:os.close(fd)
+"""
+
+def ephemeral_status(prepare=False):
+    fd,source,device=mounted_ephemeral()
+    path=EPHEMERAL/"data"
+    try:
+        def inspect():
+            try:st=os.stat("data",dir_fd=fd,follow_symlinks=False)
+            except FileNotFoundError:return False
+            if (not stat.S_ISDIR(st.st_mode) or st.st_dev!=device or st.st_uid!=os.getuid()
+                    or st.st_mode&0o077 or not os.access(path,os.R_OK|os.W_OK|os.X_OK)):
+                raise Stop("ephemeral_dir")
+            return True
+        if not inspect():
+            writable=os.fstat(fd).st_uid==os.getuid() and os.access(EPHEMERAL,os.W_OK|os.X_OK)
+            arguments=["/usr/bin/python3","-IB","-c",EPHEMERAL_SETUP,source,str(device)]
+            if prepare:
+                if writable:
+                    try:os.mkdir("data",0o700,dir_fd=fd)
+                    except FileExistsError:pass
+                else:
+                    result=sp.run(["/usr/bin/sudo","-n","--",*arguments],stdin=sp.DEVNULL,
+                                  stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=12)
+                    if result.returncode:raise Stop("ephemeral_setup")
+                if not inspect():raise Stop("ephemeral_setup")
+            elif not writable:
+                # Read-only sudo policy check, not a command execution. Missing
+                # interactive privilege is an actionable preflight failure.
+                result=sp.run(["/usr/bin/sudo","-n","-l","--",*arguments],stdin=sp.DEVNULL,
+                              stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=8)
+                if result.returncode:raise Stop("ephemeral_setup")
+        ready=inspect()
+        # A disappearing/replaced mount must not fall through to the root disk.
+        if not os.path.ismount(EPHEMERAL) or os.stat(EPHEMERAL).st_dev!=device:
+            raise Stop("ephemeral_mount")
+        free=os.fstatvfs(fd)
+        return dict(ready=ready,free=free.f_bavail*free.f_frsize)
+    except (OSError,sp.SubprocessError):
+        raise Stop("ephemeral_setup") from None
+    finally:os.close(fd)
+
 def magi_storage():
-    if not os.path.ismount("/ephemeral"):raise Stop("magi_disk")
-    try:return private_dir(Path("/ephemeral/data"))
-    except OSError:raise Stop("magi_disk") from None
+    if not ephemeral_status()["ready"]:raise Stop("ephemeral_setup")
+    return EPHEMERAL/"data"
+
+def packet_storage(job):
+    if job.get("magi2") or any(part.get("magi_input") for part in job.get("parts",[])):
+        return "magi"
+    if job.get("weights",{}).get("base",{}).get("file")=="diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors":
+        return "bf16"
+    return ""
 
 
 def bf16_storage(weights,cached):
     """Use a private large volume, allowing warm starts with limited remaining space."""
-    if not os.path.ismount("/ephemeral"):raise Stop("bf16_disk")
     try:
-        base=private_dir(Path("/ephemeral/data"))
+        base=magi_storage()
         models=private_dir(private_dir(base/"models")/"H3-BF16") if cached else base
         needed=0
         for item in weights.values():
@@ -252,6 +364,21 @@ def bf16_environment(models,scratch):
     # volume, separate from both the private job inputs and verified weights.
     return dict(SG_MODEL_DIR=str(models),HF_HUB_DISABLE_XET="0",
                 HF_XET_CACHE=str(Path(scratch)/"xet"),HF_XET_CHUNK_CACHE_SIZE_BYTES="0")
+
+
+def magi_has_pip(exe):
+    try:
+        return sp.run([str(exe),"-IB","-c","import sys,pip;assert sys.prefix!=sys.base_prefix"],
+                      stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=8).returncode==0
+    except (OSError,sp.SubprocessError):return False
+
+
+def magi_environment_ready(runtime,work,env):
+    if not (runtime/"requirements-installed.txt").is_file():return False
+    try:
+        return sp.run(["/bin/bash","magi_install.sh","--verify"],cwd=work,env=env,
+                      stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=30).returncode==0
+    except (OSError,sp.SubprocessError):return False
 
 
 def render(req,job,work,storage,card,*,bf16_cache=None,bf16_scratch=None):
@@ -278,9 +405,15 @@ def render(req,job,work,storage,card,*,bf16_cache=None,bf16_scratch=None):
         base=magi_storage()
         runtime=private_dir(base/"stargate-magi2")
         models=private_dir(base/"models")
+        # The installer validates this exact private directory even on a
+        # fresh disk or with cache disabled. Create it before installation.
+        private_dir(models/"MAGI-2")
+        for folder in ("env","tmp","pipcache"):private_dir(runtime/folder)
         exe=runtime/"env/bin/python"
-        if not exe.is_file() or not (runtime/"requirements-installed.txt").is_file():
-            if shutil.disk_usage(base).free<20<<30:raise Stop("magi_disk")
+        if not magi_environment_ready(runtime,work,env):
+            if shutil.disk_usage(base).free<20<<30:raise Stop("magi_space")
+            if not exe.is_file() or not magi_has_pip(exe):
+                create_environment(run,work,runtime/"env")
             run(["/bin/bash","magi_install.sh"],"magi_setup")
         with tempfile.TemporaryDirectory(prefix="magi-job-",dir=base) as scratch:
             root=private_dir((models if req["cache"] else Path(scratch))/"MAGI-2")
@@ -324,13 +457,23 @@ WEIGHT_FAILURES={
     b"SG_STAGE failed WeightVerificationError":"weight_verify",
 }
 
+SETUP_FAILURES={
+    b"SG_STAGE failed MAGI2_PATHS":"magi_setup_paths",
+    b"SG_STAGE failed MAGI2_VENV":"magi_setup_venv",
+    b"SG_STAGE failed MAGI2_CODE":"magi_setup_code",
+    b"SG_STAGE failed MAGI2_TORCH":"magi_setup_torch",
+    b"SG_STAGE failed MAGI2_REQUIREMENTS":"magi_setup_requirements",
+    b"SG_STAGE failed MAGI2_VERIFY":"magi_setup_verify",
+}
+
 
 def serve():
     try:_serve()
     except Stop as exc:
         # The process group and temporary directories have unwound. Keep the
         # acknowledgement distinct from both errors and a successful download.
-        if str(exc) in ("disconnect","inference","bf16_disk",*WEIGHT_FAILURES.values()):
+        if str(exc) in ("disconnect","inference","bf16_disk","magi_space","magi_fetch","magi_setup",
+                        *STORAGE_FAILURES,*SETUP_FAILURES.values(),*WEIGHT_FAILURES.values()):
             send("SG_CLEANED")
         raise
 
@@ -353,6 +496,9 @@ def _serve():
     with (root/"render.lock").open("a") as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise Stop("busy") from None
+        # Recheck immediately before upload; a new empty volume may be
+        # initialized only now, after the user confirmed this render.
+        if req.get("storage"):ephemeral_status(prepare=True)
         with tempfile.TemporaryDirectory(prefix="job-",dir=root) as tmp:
             work=Path(tmp)
             storage=root if req["cache"] else work
@@ -369,6 +515,7 @@ def _serve():
             if not req.get("warm"):retire(root)
             send("SG_READY")
             job=receive_job(req,work)
+            if packet_storage(job)!=req.get("storage",""):raise Stop("packet")
             warm=(job.get("tela") or {}).get("warm")=="90"
             if warm!=bool(req.get("warm")) or (warm and not (req.get("tela") and req["cache"] and
                     card["gpu"] in ("H100","H200") and job["tela"].get("sm90")=="build")):
@@ -398,6 +545,7 @@ def _serve():
 if __name__=="__main__":
     try:
         if sys.argv[1]=="probe":send("SG_INFO "+json.dumps(inventory(),separators=(",",":")))
+        elif sys.argv[1]=="storage":send("SG_STORAGE "+json.dumps(ephemeral_status(),separators=(",",":")))
         elif sys.argv[1]=="render":serve()
         else:raise Stop("header")
     except Stop as exc:

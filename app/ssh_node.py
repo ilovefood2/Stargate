@@ -151,6 +151,30 @@ def probe(body):
     return dict(node=node)
 
 
+def storage_preflight(cfg):
+    """Read-only check of the already verified node before creating a ticket."""
+    import cloud
+    target=lookup(cfg)["target"]
+    try:
+        p=subprocess.run([cloud.BIN/"python","-IB",Path(__file__).with_name("deepinfra_ssh.py"),
+                          "storage",cfg["provider"]],input=json.dumps(target),text=True,env=g.CLEAN,
+                         capture_output=True,timeout=45)
+        data=json.loads(p.stdout)
+    except (OSError,subprocess.TimeoutExpired,ValueError):
+        raise ValueError("无法核对节点临时盘，请检查 SSH 连接。未上传素材或执行生成。") from None
+    require(type(data) is dict,"节点临时盘状态无效")
+    if data.get("error"):raise ValueError(data["error"])
+    require(type(data.get("ready")) is bool and type(data.get("free")) is int and data["free"]>=0,
+            "节点临时盘状态无效")
+    return data
+
+def storage_kind(spec):
+    if spec.get("magi") or spec.get("magi_refine"):return "magi"
+    if spec.get("weights",{}).get("base",{}).get("file")=="diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors":
+        return "bf16"
+    return ""
+
+
 def lookup(cfg):
     node=saved(cfg["provider"])
     require(node and node["id"]==cfg.get("node_id"),"SSH 节点未验证或已更换，请重新验证连接")
