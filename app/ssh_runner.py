@@ -82,6 +82,9 @@ def read_request():
             and request.get("storage","") in ("","magi","bf16","workspace")):
         raise Stop("header")
     if request.get("storage")=="workspace":validate_capacity(request.get("capacity"))
+    if "licensed" in request:
+        if not request.get("tela") or request["cache"] is not True:raise Stop("packet")
+        validate_licensed(request["licensed"])
     return request
 
 
@@ -121,6 +124,8 @@ def receive_job(req,work):
             or len(job.get("parts",[]))!=1 or job["parts"][0].get("mode")!="diffusers_video"):
         raise Stop("packet")
     if "video_worker.py" in names and not job.get("video_diffusers"):raise Stop("packet")
+    rows=licensed_manifest(job.get("weights",{}))
+    if rows!=req.get("licensed",[]):raise Stop("packet")
     return job
 
 
@@ -447,6 +452,31 @@ def cache_stat(root,name):
         return st if stat.S_ISREG(st.st_mode) else None
     except (OSError,Stop):return None
 
+def licensed_manifest(weights):
+    # Exact relative cache paths for gated weights, never a URL, credential,
+    # local path or license acceptance claim.
+    rows=[dict(path="tela/"+item["revision"]+"/"+item["file"],size=item["size"])
+          for item in weights.values() if item.get("gated")]
+    rows.sort(key=lambda row:row["path"])
+    if rows:validate_licensed(rows)
+    return rows
+
+def validate_licensed(rows):
+    validate_capacity(rows)
+    if len(rows)!=3 or not all(set(row)=={"path","size"} and
+            re.fullmatch(r"tela/[a-f0-9]{40}/[A-Za-z0-9_./-]+[.]safetensors",row["path"]) for row in rows):
+        raise Stop("packet")
+
+def licensed_status(rows):
+    validate_licensed(rows)
+    root=Path.home()/".cache"/WORKSPACE_NAME/"models"
+    # Read only: no directories, downloads or permissions changes in a
+    # preflight. All exact hashes are subsequently checked in tela_worker.
+    for row in rows:
+        st=cache_stat(root,row["path"])
+        if st is None or st.st_size!=row["size"]:raise Stop("licensed_missing")
+    return dict(ready=True,free=shutil.disk_usage(root).free)
+
 def candidate_cached(root,row):
     if "members" not in row:
         st=cache_stat(root,row["path"])
@@ -676,6 +706,9 @@ def _serve():
     with (root/"render.lock").open("a") as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise Stop("busy") from None
+        # A removed/replaced licensed cache must be caught before the
+        # expensive media upload. Never fetch or change a gated weight.
+        if req.get("licensed"):licensed_status(req["licensed"])
         # Recheck immediately before upload; a new empty volume may be
         # initialized only now, after the user confirmed this render.
         workspace=None
@@ -747,6 +780,7 @@ if __name__=="__main__":
                 packet=plan.get("packet_bytes",0)
                 if type(plan.get("cache")) is not bool or type(packet) is not int or not 0<=packet<=LIMIT:raise Stop("packet")
                 info,_=workspace_status(plan.get("weights"),plan["cache"],packet)
+            elif plan.get("kind")=="licensed_tela":info=licensed_status(plan.get("weights"))
             else:info=ephemeral_status()
             send("SG_STORAGE "+json.dumps(info,separators=(",",":")))
         elif sys.argv[1]=="render":serve()

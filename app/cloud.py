@@ -206,6 +206,10 @@ def resolve(data, media):
     if p.get("character_sheet"):
         import character_sheet
         character_sheet.cloud_config(p,raw)
+    if mode=="image" and p.get("image_engine")=="ideogram":
+        require(isinstance(raw,dict) and raw.get("provider") in ssh_node.PROVIDERS
+                and isinstance(raw.get("tela"),dict) and raw["tela"].get("image")=="ideogram",
+                "云端 Ideogram 请选择 Hyperstack 或 DeepInfra SSH、原生 tela 和 Ideogram 权重")
     import jobs
     if data.get("model")==jobs.REF_BF16 or p.get("clip_name")==jobs.CLIP_BF16:
         require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,
@@ -316,6 +320,9 @@ def prepare(body, media):
         character_sheet.check_references(spec)
     account=None
     storage=None
+    if spec.get("tela") and spec["cloud"]["provider"] in ssh_node.PROVIDERS and any(
+            row.get("gated") for row in spec.get("weights",{}).values()):
+        ssh_node.licensed_preflight(spec["cloud"],spec)
     if spec["cloud"]["provider"] in ssh_node.PROVIDERS and ssh_node.storage_kind(spec):
         storage=(ssh_node.storage_preflight(spec["cloud"],spec) if ssh_node.storage_kind(spec)=="workspace"
                  else ssh_node.storage_preflight(spec["cloud"]))

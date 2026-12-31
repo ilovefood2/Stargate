@@ -80,8 +80,9 @@ window.stargateTela=(()=>{
     row(im,["image","云端图片模型","Cloud image model",[["h3","H3 Image","H3 Image"],["ideogram","Ideogram 4.6 dev","Ideogram 4.6 dev"]]],
       ["size","生成尺寸","Output size",[["canvas","跟随画布","Canvas"],"2048x2048","4096x4096","4096x2304","2304x4096"]]);
     row(im,["snapback","Ideogram 背景锁定","Ideogram snapback",[off,on]],["upscale","SeedVR2 ×2","SeedVR2 ×2",[["seed3","3B","3B"],["seed7","7B Sharp","7B Sharp"]]]);
-    row(im,["licensed","已在远端预置授权的 Ideogram 权重","Licensed Ideogram weights preloaded",[["no","否","No"],["yes","是","Yes"]]]);
-    note("启用后图片任务使用这里的模型和画布。Ideogram 需预置权重并开启模型缓存。MLX 专属设置仅在 Mac 生效。","This selection overrides the image model and canvas. Ideogram requires preloaded weights and persistent caching. MLX-only options apply on Mac.",im);
+    row(im,["licensed","已阅读许可并预置授权的 Ideogram 权重","License accepted; licensed Ideogram weights preloaded",[["no","否","No"],["yes","是","Yes"]]]);
+    note("图片工作台所选模型须与此处一致，不会替换模型。Ideogram 4.6 dev 原版许可为非商业用途（或另获授权），需本人阅读完整许可并在已验证节点预置三份对应版本权重，开启缓存。不会自动上传本机权重或绕过访问限制。","Match the image workspace model here; no substitution. Ideogram 4.6 dev uses a non-commercial license (or separate authorization); read the complete terms, preload the three exact licensed files on the verified node and enable caching. No automatic local-weight upload or access bypass.",im);
+    note("官方许可与权重：huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy","Official license and weights: huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy",im);
     const retention=get("tela-warm");
     if(retention){
       const update=()=>{

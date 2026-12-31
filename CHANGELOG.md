@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.8 · Build 73
+- Ideogram 4.6 dev is now an explicit native CUDA image model in the Image workspace, using its independent Hyperstack or DeepInfra SSH runtime and preloaded, legally authorized original weights. Local text-to-image is unchanged; cloud supports text or reference edits. The non-commercial model license or separate permission must be confirmed. Cache presence is checked read-only before the paid review and again before uploading inputs; the worker verifies exact SHA-256. No automatic gated download, local weight transfer or access bypass.
+- Prevent silent substitutions between selected Qwen/H3/Ideogram and a different native tela model. Label hosted DeepInfra Qwen Image 3.0 Pro as the actual hosted model and disable H3 access through that unrelated API. Keep custom MLX weights local unless their exact compatible cloud model is supported. A model/provider compatibility guide documents the real supported routes and constraints.
+- Ideogram 4.6 dev 支持独立的 Hyperstack / DeepInfra SSH 原生 CUDA 图片运行环境，允许文生图与参考编辑，须按原版非商业许可或另获授权预置远端三份权重。提交确认前及上传前只读核对，推理前校验文件哈希。不自动上传本机 gated 权重或绕过访问限制。明确不匹配的模型/平台，不偷偷换成 H3 或托管 Qwen；实际兼容矩阵见使用指南。
+- Offline synthetic and mock protocol verification; no actual paid generation or gated-model transfer.
+
 ## 2.39.7 · Build 72
 - MiniMax H3 Image joins the existing Hyperstack standard CUDA four-view sheet workflow: separate image runtime, six-step per-view image generation or reference edits, one scoped upload/time-cost review for up to twelve renders, the same raw/output pose checks and adaptive local assembly. No new GPU allocation or silent retries on transport failure. The model's distinct pinned license is available locally; confirm actual user and GPU-node locations and permitted use. No model files are bundled.
 - Distinguish a Hyperstack node with only a system disk and no independent scratch volume from an unmounted/ambiguous volume. Fail closed before uploading or downloading weights; do not mount, format, attach or silently fall back to the system disk.

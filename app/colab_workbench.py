@@ -299,6 +299,8 @@ def review(s):
             notes.append("专用节点 · 模型和任务数据可能在显存或内存保留至空闲 90 秒 / Dedicated node · weights and job data may stay in memory for 90s idle")
         if t.get("window"):notes.append(f'{t["window"]} f · {t["overlap"]} overlap · {t["blend"]} · {t["rope"]}')
         if s.get("composite"):uploads.append("手动蒙版 / Manual mask")
+        if s["mode"]=="image" and t.get("image")=="ideogram":
+            notes.append("Ideogram 4.6 dev · 原权重非商业许可或单独授权；远端预置权重，确认前核对，推理前再次验证 SHA-256。不会上传本机权重或绕过访问限制。 / Non-commercial model license or separate authorization; preloaded remote files checked before review, SHA-256 verified before inference. No automatic local-weight upload or access bypass.")
         if t["facefix"]=="on" or t["diffusion"]!="auto":
             notes.append("FaceFix "+t["facefix"]+" · Differential diffusion "+t["diffusion"])
         if t["checkpoint"]:
@@ -528,6 +530,9 @@ class Packet:
             if settings["storage"]=="workspace":
                 import ssh_runner
                 settings["capacity"]=ssh_runner.capacity_manifest(job["weights"])
+            if job.get("tela") and any(row.get("gated") for row in job["weights"].values()):
+                import ssh_runner
+                settings["licensed"]=ssh_runner.licensed_manifest(job["weights"])
             if (job["gpu"] in ("H100","H200") and self.s["mode"] in ("t2v","ref2v","i2v","flf2v","viggle")
                     and not self.s.get("state") and not self.s.get("finish_op")):
                 settings["comparison"]=comparison(job,self.assets.values(),self.tmp,self.s.get("quality"))

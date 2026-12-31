@@ -31,6 +31,8 @@ def plan(s,data):
             "dials","extra_loras","sigmas","prompt_only_images","audio_shift")) and not data.get("auto_relay"),
             "DeepInfra 托管模型不支持这个工作流，请选 Colab 或 Mac")
     if mode=="image":
+        require(s.get("image_engine") in ("generate","edit","auto"),
+                "DeepInfra API 使用托管 Qwen Image 3.0 Pro，不支持运行所选 H3 Image 或 Ideogram 权重")
         require(len(s.get("sources",s.get("images",[])))<=3 and not s.get("auto_mask"),
                 "DeepInfra 图片支持最多 3 张参考图，自动蒙版请用 Colab")
         require(512**2<=s["width"]*s["height"]<=2048**2,"DeepInfra 图片像素范围为 512²–2048²")

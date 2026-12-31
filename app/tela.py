@@ -81,6 +81,10 @@ def image_job(p,media,t):
     refs=[media(x) for x in paths]
     w,h=(p["width"],p["height"]) if t["size"]=="canvas" else map(int,t["size"].split("x"))
     ideo=t["image"]=="ideogram"
+    engine=p.get("image_engine")
+    if engine is not None:
+        require(engine==("ideogram" if ideo else "h3"),
+                "图片模型与原生 tela 配置不一致，请选择对应模型或关闭 tela；不会替换成其他模型")
     require(all(type(v) is int and 256<=v<=(2048 if ideo else 4096) and not v%32 for v in (w,h)),
             "tela 画布需为 32 的倍数，Ideogram 最大 2048")
     seed=p.get("seed",-1)
@@ -97,7 +101,7 @@ def image_job(p,media,t):
     negative=p.get("negative_prompt","")
     require(type(cfg) in (int,float) and 1<=cfg<=6 and isinstance(negative,str) and len(negative)<=4000 and
             (not ideo or (cfg==1 and not negative)),"Ideogram 请用 CFG 1，关闭负面提示词")
-    return dict(mode="image",backend="h3_image",image_engine="h3",seed=seed,width=w,height=h,frames=1,
+    return dict(mode="image",backend="ideogram" if ideo else "h3_image",image_engine="ideogram" if ideo else "h3",seed=seed,width=w,height=h,frames=1,
                 sources=refs,prompt=text,steps=steps,sampler="euler",cfg=cfg,negative_prompt=negative,
                 image_strength=strength,composite=im.manual_mask(p,refs,media))
 
@@ -143,6 +147,11 @@ def resolve(data,media):
             weights.update(base=EXTRA[t["upscale"]],video=cat["seed_vae"])
         s["seed"]=42
     elif ideo:
+        if p.get("image_engine")=="ideogram":
+            from ssh_node import PROVIDERS
+            require(cfg["provider"] in PROVIDERS and p.get("license_use_confirmed") is True
+                    and p.get("license_use")=="ideogram_permitted",
+                    "Ideogram 云端需要已验证 SSH 节点及已阅读非商业模型许可确认")
         require(t["licensed"]=="yes" and cfg["cache"],"Ideogram 需在远端持久缓存内预置已获授权的三份权重，并确认就绪")
         weights.update(base=EXTRA["ideo"],clip=EXTRA["ideo_clip"],video=EXTRA["flux"])
     else:

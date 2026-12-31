@@ -151,6 +151,24 @@ def probe(body):
     return dict(node=node)
 
 
+def licensed_preflight(cfg,spec):
+    import cloud,ssh_runner
+    target=lookup(cfg)["target"]
+    rows=ssh_runner.licensed_manifest(spec["weights"])
+    require(rows and cfg["cache"],"Ideogram 云端需要已授权预置权重及模型缓存")
+    payload=dict(target=target,plan=dict(kind="licensed_tela",weights=rows))
+    try:
+        p=subprocess.run([cloud.BIN/"python","-IB",Path(__file__).with_name("deepinfra_ssh.py"),
+                          "storage",cfg["provider"]],input=json.dumps(payload),text=True,env=g.CLEAN,
+                         capture_output=True,timeout=45)
+        data=json.loads(p.stdout)
+    except (OSError,subprocess.TimeoutExpired,ValueError):
+        raise ValueError("无法核对节点上授权的 Ideogram 权重；未提交任务") from None
+    require(isinstance(data,dict),"远端许可权重状态无效")
+    if data.get("error"):raise ValueError(data["error"])
+    require(data.get("ready") is True and type(data.get("free")) is int and data["free"]>=0,"远端许可权重状态无效")
+    return data
+
 def storage_preflight(cfg,spec=None):
     """Read-only check of the already verified node before creating a ticket."""
     import cloud

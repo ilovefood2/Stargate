@@ -31,21 +31,30 @@ const videoCloud = (() => {
   // Copy a verified video configuration only following explicit image selection.
   // Do not persist node IDs, cloud selections, or credentials across launches.
   const imageProviders=["local","hyperstack","colab","deepinfra_ssh","deepinfra"];
-  const imageConfigs=new Map(),sheetConfigs=new Map();
+  const imageConfigs=new Map(),sheetConfigs=new Map(),ideogramConfigs=new Map();
+  const imageMap=(sheet,model)=>model==="ideogram"?ideogramConfigs:sheet?sheetConfigs:imageConfigs;
+  const allowedImage=(provider,sheet,model)=>imageProviders.includes(provider)&&
+    (!sheet||["local","hyperstack"].includes(provider))&&
+    (model!=="ideogram"||["local","hyperstack","deepinfra_ssh"].includes(provider))&&
+    (model!=="h3"||provider!=="deepinfra");
   let editing=null,opening=false;
   const dialogConfig=()=>editing?.config||selected;
-  const imageConfig=(provider,sheet=false)=>{
-    const configs=sheet?sheetConfigs:imageConfigs;
+  const imageConfig=(provider,sheet=false,model=null)=>{
+    const configs=imageMap(sheet,model);
     return provider==="local"?defaults("local"):configs.has(provider)?clone(configs.get(provider)):null;
   };
-  function chooseImage(provider,sheet=false){
-    if(!imageProviders.includes(provider)||sheet&&!["local","hyperstack"].includes(provider))return null;
-    const configs=sheet?sheetConfigs:imageConfigs;
+  function chooseImage(provider,sheet=false,model=null){
+    if(!allowedImage(provider,sheet,model))return null;
+    const configs=imageMap(sheet,model);
     if(provider!=="local"&&!configs.has(provider)){
-      const source=sheet&&imageConfigs.get(provider)||selected.provider===provider&&selected;
-      if(source)configs.set(provider,clone(source));
+      const source=(sheet||model==="ideogram")&&imageConfigs.get(provider)||selected.provider===provider&&selected;
+      if(source){
+        const inherited=clone(source);
+        if(model==="ideogram"&&inherited.tela)inherited.tela.licensed="no";
+        configs.set(provider,inherited);
+      }
     }
-    return imageConfig(provider,sheet);
+    return imageConfig(provider,sheet,model);
   }
   let details,sshPanel,colabInfo=null,verification=0;
   let runtime=null,colabBusy=false,releasing=false,failedRelease=null;
@@ -494,15 +503,21 @@ const videoCloud = (() => {
     showAccount();
     if(web)scanWeb();
   }
-  async function openCompute(preferWeb=false,imageProvider=null,sheetScope=false){
+  async function openCompute(preferWeb=false,imageProvider=null,sheetScope=false,imageModel=null){
     if(dialog.open||opening)return;
     const imageScope=imageProvider!==null;
-    if(imageScope&&!imageProviders.includes(imageProvider))return;
+    if(imageScope&&!allowedImage(imageProvider,sheetScope,imageModel))return;
     opening=true;
     try{ details=await api("/api/cloud"); } catch(e){toast(e.message,"error");return}
     finally{opening=false}
-    const config=imageScope?imageConfig(imageProvider,sheetScope)||{...defaults(imageProvider),profile:"workbench",cache:sheetScope}:selected;
-    editing={imageScope,sheetScope,config};
+    let config=imageScope?imageConfig(imageProvider,sheetScope,imageModel)||{...defaults(imageProvider),profile:"workbench",cache:sheetScope}:selected;
+    if(imageScope&&imageModel==="ideogram"&&imageProvider!=="local"){
+      // This is a proposed dialog config, not a selected or paid task.
+      // Do not inherit native H3-only options or pre-approve the gated license.
+      config={...config,profile:"workbench",cache:true,tela:config.tela?.image==="ideogram"?
+        {...config.tela,licensed:"no",size:"canvas"}:{image:"ideogram",size:"canvas",licensed:"no"}};
+    }
+    editing={imageScope,sheetScope,imageModel,config};
     dialog.innerHTML='<header><h2 id="computeTitle">'+(imageScope?tr("图片运行环境","Image runtime"):tr("计算资源","Compute"))+'</h2>'+button("computeClose","取消","Cancel")+'</header>'+
       '<section id="colabSession" class="sgComputeBox" hidden><strong id="colabSessionName" translate="no"></strong><p id="colabSessionNote"></p>'+button("colabRelease","手动释放环境","Release runtime")+button("colabForget","仅清除本机记录…","Clear local record only…")+'</section>'+
       '<output role="status" id="colabReleaseInfo"></output>'+
@@ -543,7 +558,7 @@ const videoCloud = (() => {
     sshPanel=sshGPUControls($("sshPanel"),details,config,tr,post);
     if(imageScope){
       for(const opt of Array.from($("computeProvider").options)){
-        if(!imageProviders.includes(opt.value)||sheetScope&&!["local","hyperstack"].includes(opt.value))opt.remove();
+        if(!allowedImage(opt.value,sheetScope,imageModel))opt.remove();
       }
     }
     $("computeProvider").value=config.provider;
@@ -595,6 +610,18 @@ const videoCloud = (() => {
       if(publicApi&&!publicReady())return;
       if(web?.confirm_ram&&!window.confirm(tr("Colab 接口报告 STANDARD，无法独立验证 High-RAM。已在网页确认这台 A100 的 High-RAM 开关开启，并继续使用该环境？","The API reports STANDARD. Have you confirmed High-RAM is checked in Colab and want to use this A100?")))return;
       const native=!sheetScope&&details.tela_gpus?.[provider]&&window.stargateTela?.read();
+      if(imageScope&&provider!=="local"){
+        const expected=imageModel==="ideogram"?"ideogram":imageModel==="h3"?"h3":null;
+        const incompatible=imageModel==="ideogram"?(!native||native.image!=="ideogram"||native.licensed!=="yes"||!$("computeCache").checked):
+          !!native&&(!expected||native.image!==expected);
+        if(incompatible){
+          $("computeEligibility").hidden=false;
+          $("computeEligibility").textContent=imageModel==="ideogram"?
+            tr("Ideogram 需启用原生 tela、Ideogram 模型、缓存，并确认官方许可及远端预置权重。","Ideogram requires native tela, the Ideogram model, caching and confirmation of the official license and preloaded remote weights."):
+            tr("所选图片模型与 tela 不一致。请使用标准 CUDA 或选择对应的原生模型。","The selected image model does not match tela. Use standard CUDA or the matching native model.");
+          return;
+        }
+      }
       let sshChoice;
       try{sshChoice=isSSH(provider)?sshPanel.config():null;}
       catch(e){$("computeEligibility").hidden=false;$("computeEligibility").textContent=e.message;return}
@@ -642,8 +669,8 @@ const videoCloud = (() => {
       }
       if(native){ next.tela=native; next.profile="workbench"; delete next.fallback; }
       if(imageScope){
-        if(next.provider!=="local")(sheetScope?sheetConfigs:imageConfigs).set(next.provider,clone(next));
-        window.dispatchEvent(new CustomEvent("imagecomputechange",{detail:{provider:next.provider,sheet:sheetScope}}));
+        if(next.provider!=="local")imageMap(sheetScope,imageModel).set(next.provider,clone(next));
+        window.dispatchEvent(new CustomEvent("imagecomputechange",{detail:{provider:next.provider,sheet:sheetScope,model:imageModel}}));
       }else{
         selected=next;
         draw();
@@ -769,7 +796,13 @@ const videoCloud = (() => {
     if(!request)throw Error(tr("请先配置图片运行环境","Configure the image runtime first"));
     if(imageScope&&body.params.mode!=="image")throw Error(tr("图片运行环境只能生成图片","The image runtime only supports images"));
     if(imageScope&&request.provider!=="local"){
-      if(body.params.image_engine==="ideogram")throw Error(tr("此模式仅支持在本机生成","This mode is local only"));
+      const engine=body.params.image_engine;
+      if(engine==="ideogram"&&(!["hyperstack","deepinfra_ssh"].includes(request.provider)||request.tela?.image!=="ideogram"||
+          request.tela?.licensed!=="yes"||!request.cache))
+        throw Error(tr("云端 Ideogram 需要已验证 SSH 节点、原生 tela、缓存和授权权重","Cloud Ideogram requires a verified SSH node, native tela, caching and licensed weights"));
+      if(engine==="h3"&&request.provider==="deepinfra")throw Error(tr("DeepInfra API 不提供 H3 Image","DeepInfra API does not run H3 Image"));
+      if(request.tela&&request.tela.image!==(engine==="ideogram"?"ideogram":engine==="h3"?"h3":null))
+        throw Error(tr("图片模型与 tela 设置不一致；不会替换成其他模型。","Selected image model does not match tela; no other model will be substituted."));
       if(body.params.character_sheet&&(request.provider!=="hyperstack"||request.tela||!request.cache||request.minutes<10||
           !["auto","generate","edit","h3"].includes(body.params.image_engine)))
         throw Error(tr("云端设定图需要原版 Qwen-Image 2.1 或 MiniMax H3 Image、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限",
@@ -780,7 +813,7 @@ const videoCloud = (() => {
     reviewing=true;
     try{
       if(needsRecovery(request)){
-        await openCompute(true,imageScope?request.provider:null);
+        await openCompute(true,imageScope?request.provider:null,!!body.params.character_sheet,imageScope?(body.params.image_engine==="ideogram"?"ideogram":body.params.image_engine==="h3"?"h3":"qwen"):null);
         throw Error(tr("上次申请失败。请选择网页连接或公共 API，应用设置后重新生成。","Previous allocation failed. Choose Web or the public API, apply settings and submit again."));
       }
       if(request.public_project&&runtime)throw Error(tr("请先处理 Stargate 保留的 Colab 环境。","Resolve the retained Colab runtime first."));
@@ -792,7 +825,7 @@ const videoCloud = (() => {
         const cards=live?.runtimes?.filter(c=>c.compatible)||[];
         if(cards.length&&window.confirm(tr("已发现网页 GPU ","Found active web GPU ")+cards.map(c=>c.gpu).join(" / ")+
           tr("。要先选择已有环境，避免重复申请吗？取消则继续查看新建申请确认单。"," · Choose an existing runtime? Cancel to review a new allocation."))){
-          await openCompute(true,imageScope?request.provider:null);
+          await openCompute(true,imageScope?request.provider:null,!!body.params.character_sheet,imageScope?(body.params.image_engine==="ideogram"?"ideogram":body.params.image_engine==="h3"?"h3":"qwen"):null);
           throw Error(tr("选择网页环境并应用后，请重新点击生成。未申请 GPU。","Apply the web runtime and submit again. No GPU was requested."));
         }
       }
@@ -823,7 +856,7 @@ const videoCloud = (() => {
     return api("/api/storyboard-batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,cloud:request.provider==="local"?{provider:"local"}:request})});
   }
   return {submit,prepareStoryboard,usesWorkbench,engine,tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
-    selectionKey:()=>[selected.provider,selected.gpu,selected.node_id,selected.node,selected.index,selected.tela].join("|"),imageConfig,chooseImage,configureImage:(provider,sheet=false)=>openCompute(false,provider,sheet)};
+    selectionKey:()=>[selected.provider,selected.gpu,selected.node_id,selected.node,selected.index,selected.tela].join("|"),imageConfig,chooseImage,configureImage:(provider,sheet=false,model=null)=>openCompute(false,provider,sheet,model)};
 })();
 
 window.stargateCompute=videoCloud;

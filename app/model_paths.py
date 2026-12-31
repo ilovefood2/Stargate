@@ -374,7 +374,8 @@ def describe(cfg):
     try:items["h3image"]["bytes"]=h3_folder(path(cfg,"h3image"))
     except (OSError,ValueError):pass
     image=path(cfg,"image")
-    items["image"].update(images.info(image),label=images.label(image),folder=True)
+    items["image"].update(images.info(image),label=images.label(image),folder=True,
+                          cuda_stock=image.resolve()==images.STOCK.resolve())
     for key,alternate in (("image",images.HERETIC),("clip",images.H3_HERETIC)):
         if alternate.exists():items[key]["heretic"]=str(alternate)
     return items

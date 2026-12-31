@@ -62,6 +62,19 @@ let check="""
       runtime.value="local";runtime.dispatchEvent(new Event("change",{bubbles:true}));
       backend.value="qwen";backend.dispatchEvent(new Event("change",{bubbles:true}));
       if(!el("imH3SheetLicense").hidden)throw Error("H3 license should not appear for Qwen local");
+      backend.value="ideogram";backend.dispatchEvent(new Event("change",{bubbles:true}));
+      if(runtime.querySelector('[value="hyperstack"]').disabled||runtime.querySelector('[value="deepinfra_ssh"]').disabled)
+        throw Error("Ideogram exact cloud runtime options missing");
+      if(["colab","deepinfra"].some(p=>!runtime.querySelector('[value="'+p+'"]').disabled))throw Error("Unsupported Ideogram provider enabled");
+      runtime.value="hyperstack";runtime.dispatchEvent(new Event("change",{bubbles:true}));await tick();
+      if(runtime.value!=="hyperstack"||el("imComputeConfigure").hidden||!el("imRun").disabled)
+        throw Error("Ideogram cloud not awaiting runtime and gated-cache confirmation");
+      runtime.scrollIntoView({block:"nearest"});await tick();
+      const rr=runtime.getBoundingClientRect(),dialogRect=el("imageStudio").getBoundingClientRect();
+      if(rr.width<=0||rr.right>dialogRect.right+1)throw Error("Ideogram runtime selector clipped");
+      if(imReadOptions().image_engine!=="ideogram")throw Error("Ideogram silently substituted");
+      runtime.value="local";runtime.dispatchEvent(new Event("change",{bubbles:true}));
+      backend.value="qwen";backend.dispatchEvent(new Event("change",{bubbles:true}));el("imSheet").click();
       for(const height of [864,640]){
         const last=imSheetBounds(2048,height,4);
         if(last.join()!==[1536,0,512,height].join())throw Error("Actual wide panel crop is wrong");

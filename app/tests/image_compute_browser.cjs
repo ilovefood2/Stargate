@@ -21,7 +21,7 @@ const sheet={job_id:"20261231-001122-aabbccdd",character_sheet:true,image_engine
 const cloudState={installed:{hyperstack:true,deepinfra_ssh:true,deepinfra:true,colab:true,runpod:true,modal:true},
   hyperstack:{key:true,rates:{},node:{id:"fixture-node",target:{address:"ubuntu@fixture.invalid",port:22,fingerprint:"SHA256:fixture"},
     python:"3.12.1",venv:true,disk:100*1024**3,cards:[{gpu:"A100",index:0,total:81920,free:81000}]}},
-  ssh:{key:true,rates:{},node:null},tela_gpus:{},gpus:{colab:["A100"],hyperstack:["A100"]},colab_high_ram:["A100"]};
+  ssh:{key:true,rates:{},node:null},tela_gpus:{hyperstack:["A100"],deepinfra_ssh:["H200"]},gpus:{colab:["A100"],hyperstack:["A100"]},colab_high_ram:["A100"]};
 let modelReady=true,unfinished={...sheet,reason:"Old unrelated fixture failure"},items=[{...sheet,name:"20261231-001111-aabbccdd.png"}];
 w.fetch=async(url,r)=>{
   const route=new URL(url).pathname.replace("/mock",""),body=JSON.parse(r?.body||"{}");calls.push({route,body});
@@ -157,6 +157,44 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   im.h3.bytes=1;
   change("imBackend","qwen");assert.equal($("imCompute").value,"hyperstack");
   assert.equal($("imH3SheetLicense").hidden,true);
+  // Actual named Ideogram cloud is a separate configuration, not a
+  // silent H3 route. The local model remains text-only.
+  ex.restoreImageSettings({...sheet,character_sheet:false,image_engine:"ideogram",sources:[],compute_provider:"local",steps:16});
+  assert.equal($("imCompute").value,"local");
+  assert.equal($("imCompute").querySelector('[value="hyperstack"]').disabled,false);
+  assert.equal($("imCompute").querySelector('[value="deepinfra_ssh"]').disabled,false);
+  assert.equal($("imCompute").querySelector('[value="colab"]').disabled,true);
+  assert.equal($("imCompute").querySelector('[value="deepinfra"]').disabled,true);
+  assert.equal($("imChoose").disabled,true);
+  change("imCompute","hyperstack");assert.equal($("imRun").disabled,true);
+  const nIdeogram=count("/api/cloud/confirm");
+  $("imComputeConfigure").click();await tick();
+  assert.equal($("nativeTela").checked,true);
+  assert.equal($("tela-image").value,"ideogram");
+  assert.equal($("tela-licensed").value,"no");
+  $("computeApply").click();assert.equal($("computeDialog").open,true);
+  change("tela-licensed","yes");change("tela-sm80","build");
+  $("computeApply").click();await tick();
+  assert.equal($("computeDialog").open,false);
+  assert.equal($("imCompute").value,"hyperstack");
+  assert.equal($("imRun").disabled,false);assert.equal($("imChoose").disabled,false);
+  assert.match($("imCommand").textContent,/Ideogram 4.6 dev · CUDA/);
+  ex.imReferences([{path:ref,url:"fixture"}]);ex.imControls();
+  assert.match($("imRun").textContent,/按指令编辑/);
+  const ideogramReview=$("imRun").onclick();await tick();
+  const ideogramBody=calls.filter(c=>c.route==="/api/cloud/prepare").at(-1).body;
+  assert.equal(ideogramBody.params.image_engine,"ideogram");
+  assert.equal(ideogramBody.params.license_use_confirmed,true);
+  assert.equal(ideogramBody.params.sources[0],ref);
+  assert.equal(ideogramBody.cloud.tela.image,"ideogram");
+  assert.equal(ideogramBody.cloud.cache,true);
+  assert.equal(count("/api/cloud/confirm"),nIdeogram);
+  $("reviewCancel").click();await ideogramReview;
+  assert.equal(count("/api/cloud/confirm"),nIdeogram);
+  ex.restoreImageSettings({...sheet,character_sheet:false,image_engine:"ideogram",compute_provider:"hyperstack"});
+  assert.equal($("imCompute").value,"hyperstack");
+  change("imCompute","local");assert.equal($("imRun").disabled,true,"do not silently convert cloud edits into text-only local");
+  assert.equal(ex.videoCloud.provider(),"local");
   // Restore a normal cloud record without changing video settings; an old
   // unconfigured cloud provider needs explicit setup, not a stale target.
   ex.restoreImageSettings({...sheet,character_sheet:false,compute_provider:"hyperstack"});

@@ -80,6 +80,12 @@ Object.assign(studioEnglish,{
   "Ideogram 本机文生图，不上传图片和提示词。普通图片的环境选择保持不变。":"Local Ideogram text-to-image does not upload images or prompts. Your regular image runtime choice is preserved.",
   "请先配置所选图片云端环境。不会切换视频环境，也不会启动任务。":"Configure the selected image cloud runtime first. This does not switch the video runtime or start a job.",
   "本机图片模型不可用，请配置模型路径。":"Local image model unavailable. Set its model path.",
+  "Ideogram 本机文生图或已验证 SSH 节点的原生 CUDA；云端支持参考编辑，需先预置已授权权重，确认非商业许可或另获授权。":"Ideogram runs text-to-image locally or via native CUDA on verified SSH nodes. Cloud reference editing requires preloaded licensed weights and non-commercial permitted use or separate authorization.",
+  "云端 Ideogram 需要 Hyperstack 或 DeepInfra SSH、原生 tela、缓存及授权权重。请配置图片运行环境。":"Cloud Ideogram needs Hyperstack or DeepInfra SSH, native tela, caching and licensed weights. Configure the image runtime.",
+  "图片模型与原生 tela 不一致，请使用标准 CUDA 或配置对应的原生模型。":"The selected image model does not match native tela. Use standard CUDA or configure the matching native model.",
+  "选中的自定义 MLX 图片权重没有对应的 CUDA 权重。请在模型路径选择原版 Qwen-Image 2.1 或使用本机；不会自动替换。":"The selected custom MLX image weights have no corresponding CUDA checkpoint. Choose stock Qwen-Image 2.1 in Model Paths or use Local Mac; no automatic substitution.",
+  "DeepInfra API 使用托管 Qwen Image 3.0 Pro，不运行本机 Qwen 2.1 权重。":"DeepInfra API uses hosted Qwen Image 3.0 Pro, not local Qwen 2.1 weights.",
+  "已授权的 Ideogram 三份固定版本权重尚未在该 SSH 节点私有缓存中完整预置。请按官方许可自行取得并放入 ~/.cache/stargate-ssh-v1/models/tela/ 对应版本及文件路径；不会自动上传本机权重或下载受限文件。未提交任务。":"The three pinned, licensed Ideogram weights are not completely preloaded in this SSH node's private cache. Obtain them under the official license and place them at the corresponding revision and file paths under ~/.cache/stargate-ssh-v1/models/tela/. No local weights will be uploaded or restricted files downloaded. No job was submitted.",
   "已恢复上次的本机设定图参数 · 不会自动启动":"Restored local character-sheet settings · Not submitted",
   "已恢复上次的图片环境和参数 · 尚未提交":"Restored image runtime and settings · Not submitted",
   "上次云端环境不支持当前图片工作台，请选择运行环境后再提交。已保留提示词和参数。":"The previous cloud runtime is unsupported here. Choose a runtime before submitting. Prompt and settings are preserved.",
@@ -330,7 +336,7 @@ imageStudio.innerHTML = `
   </div>
   </div>`;
 document.body.appendChild(imageStudio);
-const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local", sheetCompute:"local", refPick:null };
+const imState = { batch: null, job: null, lastJob: null, unfinished: null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local", sheetCompute:"local", ideogramCompute:"local", refPick:null };
 function imNote(text, bad = false) {
   $("imStatus").textContent = text;
   $("imStatus").classList.toggle("im-error", bad);
@@ -376,12 +382,23 @@ function imStrengthControls(h3,redraw){
 const imProviders=["local","hyperstack","colab","deepinfra_ssh","deepinfra"];
 const imProviderNames={hyperstack:"Hyperstack · CUDA",colab:"Colab · CUDA",deepinfra_ssh:"DeepInfra SSH · CUDA",deepinfra:"DeepInfra · API"};
 function imSheetCloud(){return $("imSheet").checked&&["qwen","h3"].includes($("imBackend").value)}
-function imLocalOnly(){return $("imBackend").value==="ideogram"||$("imSheet").checked&&!imSheetCloud()}
-function imAllowedProvider(provider){return provider==="local"||!imLocalOnly()&&(!imSheetCloud()||provider==="hyperstack")}
-function imProvider(){return imLocalOnly()?"local":imSheetCloud()?imState.sheetCompute:imState.preferredCompute}
+function imModelChoice(){return $("imBackend").value}
+function imLocalOnly(){return $("imSheet").checked&&!imSheetCloud()}
+function imAllowedProvider(provider){
+  if(provider==="local")return true;
+  if(imLocalOnly())return false;
+  if(imSheetCloud())return provider==="hyperstack";
+  if(imModelChoice()==="ideogram")return ["hyperstack","deepinfra_ssh"].includes(provider);
+  return imModelChoice()!=="h3"||provider!=="deepinfra";
+}
+function imProvider(){
+  if(imLocalOnly())return "local";
+  const selected=imSheetCloud()?imState.sheetCompute:imModelChoice()==="ideogram"?imState.ideogramCompute:imState.preferredCompute;
+  return imAllowedProvider(selected)?selected:"local";
+}
 function imComputeConfig(){
   const provider=imProvider();
-  return provider==="local"?{provider:"local"}:window.stargateCompute?.imageConfig?.(provider,imSheetCloud())||null;
+  return provider==="local"?{provider:"local"}:window.stargateCompute?.imageConfig?.(provider,imSheetCloud(),imModelChoice())||null;
 }
 function imRemote(){return imProvider()!=="local"}
 function imH3LicenseNeeded(){return $("imSheet").checked&&$("imBackend").value==="h3"&&imProvider()==="hyperstack"}
@@ -417,13 +434,22 @@ function imBlockReason(submission=true){
   if($("imSheet").checked&&!["1152x864","1440x1088","1728x1280","2048x864","2048x640"].includes($("imSheetSize").value))return "请选择有效的设定图尺寸。";
   if(imState.refs.some(r=>r.missing))return "参考图已不可用，请移除后重新添加。";
   if(!$("imSheet").checked&&imState.mask?.missing)return "手动蒙版已不可用，请移除后重新添加。";
-  if($("imBackend").value==="ideogram"&&imState.refs.length)return "请先移除 Ideogram 的参考图（仅支持文生图）。";
+  if(imModelChoice()==="ideogram"&&!imRemote()&&imState.refs.length)return "请先移除 Ideogram 的参考图（仅支持文生图）。";
   if($("imSheet").checked&&imState.refs.length>8)return "人物设定图最多 8 张参考图";
   if($("imSheet").checked){
     const roles=imState.refs.map(imSheetRole);
     if(imSheetRoles.some(r=>r!=="wardrobe"&&roles.filter(x=>x===r).length>1))return "脸部、正面、左侧和背面各只能指定一张参考图";
   }
   if(submission&&imRemote()&&!imComputeConfig())return "请先配置所选图片云端环境。不会切换视频环境，也不会启动任务。";
+  if(submission&&imRemote()){
+    const c=imComputeConfig(),model=imModelChoice();
+    if(model==="ideogram"&&(!c.tela||c.tela.image!=="ideogram"||c.tela.licensed!=="yes"||!c.cache))
+      return "云端 Ideogram 需要 Hyperstack 或 DeepInfra SSH、原生 tela、缓存及授权权重。请配置图片运行环境。";
+    if(model==="qwen"&&c.provider!=="deepinfra"&&imState.model?.cuda_stock===false)
+      return "选中的自定义 MLX 图片权重没有对应的 CUDA 权重。请在模型路径选择原版 Qwen-Image 2.1 或使用本机；不会自动替换。";
+    if(c.tela&&c.tela.image!==(model==="qwen"?null:model))
+      return "图片模型与原生 tela 不一致，请使用标准 CUDA 或配置对应的原生模型。";
+  }
   if(submission&&imSheetCloud()&&imRemote()){
     const c=imComputeConfig();
     if(c.provider!=="hyperstack"||c.tela||!c.cache||c.minutes<10)return "云端设定图需要 Hyperstack 标准 CUDA、启用模型缓存，建议设置较长总时限（最少 10 分钟）。";
@@ -449,6 +475,11 @@ function imControls() {
   $("imDevice").textContent = remote?(compute?videoCloud.engine(compute):imProviderNames[provider]):ideo?"Apple Silicon · MPS":h3 ? "Apple Silicon · Metal" : "Apple Silicon · MLX";
   for(const option of $("imCompute").options)option.disabled=!imAllowedProvider(option.value);
   $("imCompute").value=provider;
+  $("imBackend").querySelector('[value="qwen"]').textContent=provider==="deepinfra"?"Qwen Image 3.0 Pro · Hosted API":"Qwen-Image 2.1";
+  if(provider==="deepinfra"){
+    $("imLabel").textContent="Qwen Image 3.0 Pro · Hosted API";
+    $("imPath").textContent=$("imPath").title="DeepInfra · Qwen/Qwen-Image-3.0-Pro";
+  }
   $("imComputeConfigure").hidden=!remote;
   $("imCompute").title="查看当前图片运行环境。不会更改视频计算资源。";
   $("imSteps").disabled = h3;
@@ -483,7 +514,8 @@ function imControls() {
   $("imComputeStatus").textContent=sheet?
     imSheetCloud()?(remote?"Hyperstack：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。" :"Qwen 与 H3 Image 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。"):
     "此模型的设定图仅支持本机，不上传图片和提示词。" : ideo?
-    "Ideogram 本机文生图，不上传图片和提示词。普通图片的环境选择保持不变。" :
+    "Ideogram 本机文生图或已验证 SSH 节点的原生 CUDA；云端支持参考编辑，需先预置已授权权重，确认非商业许可或另获授权。" :
+    provider==="deepinfra"?"DeepInfra API 使用托管 Qwen Image 3.0 Pro，不运行本机 Qwen 2.1 权重。":
     "图片与视频的运行环境独立。云端任务提交前确认上传和费用。";
   $("imBlockedReason").textContent=blocked;
   $("imBlockedReason").hidden=!blocked;
@@ -493,7 +525,7 @@ function imControls() {
   $("imageStudioButton").classList.toggle("running", busy);
   $("imCommand").textContent = remote?(provider==="deepinfra"?"Qwen Image 3.0 Pro":h3?"MiniMax H3 Image · CUDA":"Qwen Image 2.1 · CUDA"):h3 ? "MiniMax H3 Image · Metal" : "mflux-generate-qwen-2.1" + (edit ? "-edit" : "");
   const native=remote?compute?.tela:null;
-  if(native){
+  if(native&&native.image===imModelChoice()){
     const label=native.image==="ideogram"?"Ideogram 4.6 dev":"H3 Image · "+(["int4","nvfp4"].includes(native.model)?native.model:"INT8");
     $("imLabel").textContent=label;
     $("imPath").textContent=$("imPath").title="tela · "+videoCloud.engine(compute);
@@ -540,19 +572,20 @@ function imControls() {
   if (!enough || !kv) $("imStepCache").checked = false;
   if (!enough) $("imRatio").value = "0";
   $("imAuto").closest(".im-modes").hidden=ideo&&!sheet;
-  $("imMedia").disabled=ideo;
+  $("imMedia").disabled=ideo&&!remote;
   $("imSettings").disabled=busy||imState.loading;
   $("imSettings").textContent=ideo?"模型下载…":"切换模型…";
   if(ideo){
-    $("imDevice").textContent="Apple Silicon · MPS";
-    $("imCommand").textContent="Ideogram 4.6 dev · INT8 · Euler";
-    $("imKind").textContent="文生图";
-    $("imRun").disabled=!!(blocked||count||!imState.ready||imState.loading);
-    $("imRun").textContent=sheet?"生成设定图":"生成图片";
-    $("imChoose").disabled=true;
-    $("imRefHint").textContent=count?"请清空参考图":!imState.ready?"模型尚未安装完整":"仅文生图 · CFG 1";
+    if(!remote)$("imDevice").textContent="Apple Silicon · MPS";
+    $("imCommand").textContent=remote?"Ideogram 4.6 dev · CUDA · tela":"Ideogram 4.6 dev · INT8 · Euler";
+    $("imKind").textContent=remote&&count?"参考图编辑":"文生图";
+    $("imRun").disabled=!!(blocked||!remote&&count||!imState.ready||imState.loading);
+    $("imRun").textContent=sheet?"生成设定图":remote?(count?"按指令编辑（云端）":"生成图片（云端）"):"生成图片";
+    $("imChoose").disabled=!remote||count>=10;
+    if(!remote)$("imRefHint").textContent=count?"请清空参考图":!imState.ready?"模型尚未安装完整":"仅文生图 · CFG 1";
     $("imQuantize").closest(".im-pair").hidden=$("imAdvanced").hidden=$("imQuantHint").hidden=true;
-    $("imEditControls").hidden=$("imBaseControls").hidden=$("imManual").hidden=true;
+    $("imEditControls").hidden=$("imBaseControls").hidden=true;
+    $("imManual").hidden=!remote||!count||sheet;
   }
   $("imSummary").textContent = "CFG " + $("imGuidance").value +
     ($("imLowRam").checked ? (cuda?" · CPU offload":" · 低内存") : "");
@@ -869,7 +902,8 @@ function imReadOptions() {
     throw new Error("请先输入提示词");
   }
   if ($("imBackend").value==="ideogram"){
-    if(count || sheet || imRemote()) throw Error("本机 Ideogram 仅支持文生图");
+    if(sheet||count&&!imRemote())throw Error("本机 Ideogram 仅支持文生图");
+    if(count>10)throw Error("最多 10 张参考图");
     return {mode:"image",image_engine:"ideogram",prompt:params.prompt,width,height,steps:params.steps,seed:params.seed};
   }
   if (!edit && count > 1) throw new Error("标准生成只支持一张底图。请移除多余图片或切到指令编辑。");
@@ -1151,16 +1185,18 @@ $("imCompute").onchange=()=>{
   const choice=$("imCompute").value;
   if(!imProviders.includes(choice)||!imAllowedProvider(choice)){imControls();return}
   if(imSheetCloud())imState.sheetCompute=choice;
+  else if(imModelChoice()==="ideogram")imState.ideogramCompute=choice;
   else imState.preferredCompute=choice;
-  window.stargateCompute?.chooseImage?.(choice,imSheetCloud());
+  window.stargateCompute?.chooseImage?.(choice,imSheetCloud(),imModelChoice());
   imNote(imComputeMessage());imControls();
 };
 $("imComputeConfigure").onclick=()=>{
-  if(imRemote()&&!imState.job&&!imState.batch&&!imState.loading)window.stargateCompute?.configureImage?.(imProvider(),imSheetCloud());
+  if(imRemote()&&!imState.job&&!imState.batch&&!imState.loading)window.stargateCompute?.configureImage?.(imProvider(),imSheetCloud(),imModelChoice());
 };
 window.addEventListener("imagecomputechange",e=>{
-  if(!imLocalOnly()&&!!e.detail?.sheet===imSheetCloud()&&imProviders.includes(e.detail?.provider)&&imAllowedProvider(e.detail.provider)){
+  if(!imLocalOnly()&&!!e.detail?.sheet===imSheetCloud()&&(!e.detail?.model||e.detail.model===imModelChoice())&&imProviders.includes(e.detail?.provider)&&imAllowedProvider(e.detail.provider)){
     if(imSheetCloud())imState.sheetCompute=e.detail.provider;
+    else if(imModelChoice()==="ideogram")imState.ideogramCompute=e.detail.provider;
     else imState.preferredCompute=e.detail.provider;
     if(!imState.job&&!imState.batch)imNote(imComputeMessage());
     imControls();
@@ -1280,6 +1316,10 @@ $("imRun").onclick = async () => {
   if (imState.batch || imState.job || imState.loading || !imState.ready || imBlockReason()) return;
   try {
     const params = {...imReadOptions(),...imH3LicenseFields()};
+    if(imRemote()&&imModelChoice()==="ideogram"){
+      params.license_use_confirmed=imComputeConfig()?.tela?.licensed==="yes";
+      params.license_use="ideogram_permitted";
+    }
     const seeds=imBatchPlan(params.seed,$("imBatchCount").valueAsNumber,$("imBatchSeeds").value);
     const refs = [...imState.refs];
     const mask = !params.character_sheet && refs.length && imState.mask;
@@ -1338,6 +1378,8 @@ function restoreImageSettings(p, recovery = false) {
   // job does not re-activate an old node or copy a stale target/credential.
   if(imSheetCloud()){
     imState.sheetCompute=p.compute_provider==="hyperstack"?"hyperstack":"local";
+  } else if(imModelChoice()==="ideogram"){
+    imState.ideogramCompute=imAllowedProvider(p.compute_provider)&&imProviders.includes(p.compute_provider)?p.compute_provider:"local";
   } else if(!imLocalOnly()&&imProviders.includes(p.compute_provider))imState.preferredCompute=p.compute_provider;
   if(!$("imSheet").checked&&!imLocalOnly()&&p.compute_provider==="unsupported")imState.preferredCompute="local";
   imSetManual(p.manual_mask && imState.refs.length ?

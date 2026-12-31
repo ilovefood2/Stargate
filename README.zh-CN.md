@@ -2,7 +2,7 @@
 
 **Built on a Mac. For Mac users.**  为 Mac 用户打造的本地优先 AI 视频与图片创作工作台。
 
-[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.39.7（Build 72）](https://github.com/ilovefood2/Stargate/releases/tag/v2.39.7) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
+[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.39.8（Build 73）](https://github.com/ilovefood2/Stargate/releases/tag/v2.39.8) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
 
 ![Stargate 2.37 Mac 工作台：示例画面、资源监控、生成参数与作品库](docs/workbench-v2.37.jpg)
 
@@ -141,7 +141,7 @@ SSH 选中的显卡不在当前原生 tela 支持列表时，工作台禁用该�
 
 ## 2.25 Metal 选项与 A100
 
-在「偏好设置」打开本机跨任务模型复用或保存断点。展开「Metal 实验选项」可单独启用 Spark、DnA、Spectral、Plato Keys 和长视频衔接。实验选项可能改变画质或增加耗时，默认使用原有采样流程。在「模型路径 → 模型下载」单独安装可选编码器或 Ideogram 4.6 dev，图片生成窗口可以使用本机 MPS 文生图。A100 需在「计算资源」的原生 tela 选项里显式开启编译和自检。[配置、限制和测试范围](TELA.md)
+在「偏好设置」打开本机跨任务模型复用或保存断点。展开「Metal 实验选项」可单独启用 Spark、DnA、Spectral、Plato Keys 和长视频衔接。实验选项可能改变画质或增加耗时，默认使用原有采样流程。在「模型路径 → 模型下载」单独安装可选编码器或 Ideogram 4.6 dev，图片生成窗口可以使用本机 MPS 文生图；2.39.8 起 Ideogram 也可使用已验证 Hyperstack 或 DeepInfra SSH 的原生 tela CUDA 文生图与参考编辑，需本人按官方非商业许可（或另获授权）提前预置三份固定版本权重。A100 需在「计算资源」的原生 tela 选项里显式开启编译和自检。[配置、限制和测试范围](TELA.md)
 
 ## 2.24 AI 助手
 
@@ -515,7 +515,7 @@ python3 app/import_weights.py --packages "/path/to/folder-containing-models.zip.
 
 2.38.2 中的「运行环境」独立于视频计算资源，可在图片窗口选择本机 Mac 或 Hyperstack、Colab、DeepInfra SSH/API 等支持的云端平台，并单独配置。恢复参数不自动生成，不恢复失效的旧云端节点；新云端任务仍需核对配置、上传素材和费用。每次应用启动默认本机。
 
-2.38.4为原版 Qwen-Image 2.1 人物设定图增加 Hyperstack 标准 CUDA 选项。选择「人物设定图 → 运行环境 → Hyperstack」，配置已验证节点、启用跨任务模型缓存，并设置足够的总时限（至少 10 分钟）。一次确认涵盖所选参考图、通过检查的生成分栏及最多 12 次生成（每个视角最多重试两次）；Mac 进行视角检查与合成。不会自动申请节点或因网络失败重发，不合成不完整成品；停止或完成后租用的节点仍可能计费。2.39.7 起 MiniMax H3 Image 设定图也可使用该云端四视角流程（每栏 6 步）；独立模型许可排除欧盟、英国、韩国及美国，实际使用地与节点所在地均需核实，年收入超过 100 万美元或向第三方提供托管服务需另获书面许可。其他云端平台和本机 Ideogram 设定图保持原支持范围。普通图片与设定图的运行环境配置互相独立，并且不改变视频环境。
+2.38.4为原版 Qwen-Image 2.1 人物设定图增加 Hyperstack 标准 CUDA 选项。选择「人物设定图 → 运行环境 → Hyperstack」，配置已验证节点、启用跨任务模型缓存，并设置足够的总时限（至少 10 分钟）。一次确认涵盖所选参考图、通过检查的生成分栏及最多 12 次生成（每个视角最多重试两次）；Mac 进行视角检查与合成。不会自动申请节点或因网络失败重发，不合成不完整成品；停止或完成后租用的节点仍可能计费。2.39.7 起 MiniMax H3 Image 设定图也可使用该云端四视角流程（每栏 6 步）；独立模型许可排除欧盟、英国、韩国及美国，实际使用地与节点所在地均需核实，年收入超过 100 万美元或向第三方提供托管服务需另获书面许可。其他云端平台与 Ideogram 自动四视角设定图仍不支持；Ideogram 的普通文生图和云端参考编辑单独可用。普通图片与设定图的运行环境配置互相独立，并且不改变视频环境。
 
 「查看日志」位于图片生成按钮上方，也可以按 ⌘L。排队时显示前方任务数、当前任务阶段和已等待时间。开始后显示运行用时和实际采样进度，约每 5 秒更新图片进程占用、系统可回收内存、macOS 内存压力和最近 8 秒的交换写入量。采样时间估算不含解码和保存。选中历史图片后可查看该图日志。最近一次图片任务未完成时，重新打开面板可以查看原因，用「恢复上次任务参数」找回提示词、参考图和设置。恢复后不会自动重试。
 
@@ -558,3 +558,27 @@ StargateRender 使用 H3 引擎加载模型、应用 LoRA 并在 Metal 上生成
 
 ### 分镜批量设置与后台队列
 顶部常驻「导入分镜…」。已完成或失败的批次不再默认占据编辑窗口，重新打开分镜即进入编辑，点击「查看上次批次」可检查记录；运行中入口保留但禁用并解释锁定原因。其他窗口执行的共享批次仅显示实际批次状态，不将对方的任务当成本窗口任务，也不会显示虚假的生成失败。图片工作台初次打开不自动选中历史成品，旧任务参数与日志仍可手动恢复/查看。MAGI-2 和新增独立模型仍可导入、编辑分镜，但仅支持单镜核对及提交，批量请选兼容 H3。勾选分镜后选择「批量设置」，逐项选择时长、统一/递增/随机种子及自动末帧或固定尾段衔接。默认保留已有设置，只有勾选覆盖才替换。自动末帧读取成功的上一镜最后解码的可用画面，首个已选镜头无需衔接；文生转首帧生视频，参考生成追加构图参考（不保证完全一致）。本地与已验证固定 Hyperstack / DeepInfra SSH 标准 CUDA 节点可一次提交所有选中分镜，云端审核一次范围、素材及费用；任务按顺序执行，失败或取消停止剩余。关闭分镜窗口继续执行，退出/服务中断保留状态而不自动重投可能计费任务。
+
+
+### 模型与云端计算兼容性
+
+- **MiniMax H3 FL2VA / Ref2VA、Remix、Singularity、HyperFlow：** 对应固定权重的标准 CUDA。自定义模型须有兼容且 SHA-256 固定的云端数据来源，不会冒用其他模型。Ref2VA BF16 为 80GB 级 Hyperstack 高清路线。
+- **Sulphur-3：** 本机 Q4，云端 Hyperstack BF16，遵守模型许可及地域限制。
+- **Wan 2.1 / LTX-Video 2B：** Hyperstack 标准 CUDA（最低 24GB 级显存）；LTX v0.9 仅限学术/研究。
+- **HunyuanVideo / MAGI-2：** 受支持的 80GB 级 Hyperstack GPU，另有模型许可/临时盘容量及任务限制。
+- **Qwen-Image 2.1 / H3 Image：** 标准 CUDA；Hyperstack 支持自动四视角设定图（模型缓存必选，H3 Image 有独立许可）。
+- **Ideogram 4.6 dev：** Hyperstack 或 DeepInfra SSH，原生 tela CUDA；文生图与参考编辑。仅授权非商业用途或另获授权，不自动下载 gated 权重，不偷偷传输 Mac 上的权重。自动四视角设定图目前仍由 Qwen/H3 实现。
+- **DeepInfra API：** 托管 Wan 3.0 / Qwen Image 3.0 Pro / LTX Upscale，与本机模型权重不是同一个引擎。
+
+Hyperstack 标准 CUDA 必须在节点内挂载真实独立设备到 `/ephemeral`。控制台 Attach 并不等于 Linux mount；未初始化的新卷需由管理员明确核实设备、创建文件系统并按 UUID 持久挂载。已有数据卷只挂载，不格式化、不自动猜盘。本应用不会运行这些磁盘操作，也不会回退写系统盘，提交前核对挂载、私有目录及容量。
+
+Ideogram：请本人阅读 [官方固定版本模型卡及许可](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/tree/d93b2476272e07ca999f8931ed950b7d8691c2ac)，合法获得权重，在同一已验证 SSH 用户的私有原生 tela 缓存下保持完整版本/子目录：
+
+```text
+~/.cache/stargate-ssh-v1/models/tela/d93b2476272e07ca999f8931ed950b7d8691c2ac/
+├── diffusion_models/ideogram_4.6_int8_convrot.safetensors
+├── text_encoders/qwen3vl_8b_int8_convrot.safetensors
+└── vae/flux2-vae.safetensors
+```
+
+选择图片模型 Ideogram → 运行环境 Hyperstack 或 DeepInfra SSH → 配置，打开原生 tela 与缓存并确认许可、远端预置权重。应用在审批前和实际上传前只读核对文件，推理前再校验 SHA256。原生 tela 使用既有 SSH 私有缓存，不是标准 CUDA 临时盘布局。此版本通过离线 UI、合成素材与模拟云端包验证，未逐一进行实际付费 GPU 推理。

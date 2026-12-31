@@ -298,6 +298,8 @@ def picture_settings(data):
     # approval or previous cloud target. Local-only modes override it in UI.
     cloud=data.get("cloud_render")
     provider=cloud.get("provider") if isinstance(cloud,dict) else None
+    if isinstance(cloud,dict) and isinstance(cloud.get("tela"),dict) and cloud["tela"].get("image")=="ideogram":
+        photo["image_engine"]="ideogram"
     if isinstance(data.get("backend"),str) and data["backend"]!="cloud":
         photo["compute_provider"]="local"
     elif photo.get("character_sheet"):

@@ -8,7 +8,7 @@
 
 <p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.39.7">v2.39.7 · Build 72</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.39.8">v2.39.8 · Build 73</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 
 <p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
 
@@ -20,7 +20,7 @@
 
 | Direct video | Design images and characters |
 | --- | --- |
-| Guide MiniMax H3 with text, first and last frames, reference images or video. Continue a take, refine a shot or replace a character. | Generate and edit images with supported local models such as Qwen-Image 2.1 and H3 Image. Build a linked four-view character sheet on this Mac or a verified Hyperstack CUDA node with stock Qwen-Image 2.1 or MiniMax H3 Image (subject to its separate model license). Full-body views are checked before and after framing. Use **Auto-fit wider panels** (default), or select wide/extra-wide panels for wings and broad costumes. Approved broad views retain the whole original frame with aspect-preserving scaling and neutral margins if needed; adaptive layout does not rerender approved views. Describe the character and outfit, not a multi-view layout. |
+| Guide MiniMax H3 with text, first and last frames, reference images or video. Continue a take, refine a shot or replace a character. | Generate and edit images with supported local models such as Qwen-Image 2.1 and H3 Image. Licensed Ideogram 4.6 dev supports local text-to-image and native CUDA on a preloaded verified SSH node. Build a linked four-view character sheet on this Mac or a verified Hyperstack CUDA node with stock Qwen-Image 2.1 or MiniMax H3 Image (subject to its separate model license). Full-body views are checked before and after framing. Use **Auto-fit wider panels** (default), or select wide/extra-wide panels for wings and broad costumes. Approved broad views retain the whole original frame with aspect-preserving scaling and neutral margins if needed; adaptive layout does not rerender approved views. Describe the character and outfit, not a multi-view layout. |
 | **Build a short film** | **Keep control of the workflow** |
 | Plan shots and presets, bulk-fill selected shots, confirm the frozen batch once on fixed SSH compute, continue from the actual previous frame and join/export clips. | Configure model paths, watch the queue, track actual sampling progress and inspect memory, disk and task logs. |
 
@@ -74,6 +74,34 @@ MyProject/
 To build from source, run `./build.sh` at the repository root. Open the signed `Stargate.app` and select your existing writable project folder when prompted.
 
 For cloud rendering, install `uv` and run [setup_cloud.sh](app/setup_cloud.sh) from your project folder. The script creates `StargateRuntime/cloud-env` there. Choose a provider under **Compute**. Rented SSH instances can keep billing after a job stops.
+
+</details>
+
+<details>
+<summary>Model and compute compatibility</summary>
+
+| Generation family | Cloud route | Notes |
+| --- | --- | --- |
+| MiniMax H3 FL2VA / Ref2VA, INT8, GGUF, Remix, Singularity, HyperFlow | Standard CUDA on supported cloud GPU nodes | Fixed downloadable sources must match; an arbitrary local checkpoint needs its own compatible, checksum-pinned public source. BF16 Ref2VA requires supported 80 GB-class Hyperstack. |
+| Sulphur-3 | Hyperstack CUDA, BF16 | Local Q4 and cloud BF16 are distinct formats; model license and location restrictions apply. |
+| Wan 2.1 1.3B, LTX-Video 2B v0.9 | Hyperstack standard CUDA | Minimum 24 GB-class GPU; LTX checkpoint is academic/research only. |
+| HunyuanVideo, MAGI-2 | Hyperstack standard CUDA | Supported 80 GB-class GPU; model license, mode and storage limits still apply. |
+| Qwen-Image 2.1 / MiniMax H3 Image | Standard CUDA, including Hyperstack | Four-view character sheets: standard Hyperstack CUDA, cached models; H3 Image has separate use/location conditions. Custom MLX weights are not silently replaced. |
+| Ideogram 4.6 dev | Native tela CUDA on verified Hyperstack or DeepInfra SSH | Text and reference editing; requires permitted non-commercial use or separate authorization and the three preloaded original licensed files. No automatic gated-weight upload/download. Local path is text-to-image. Automatic four-view character sheets remain Qwen/H3. |
+| DeepInfra hosted API | Hosted Wan 3.0 Video / Qwen Image 3.0 Pro / LTX Upscale | Distinct hosted models, not execution of local checkpoints. |
+
+For supported Hyperstack standard CUDA, attach an independently provisioned data volume to the VM and have its administrator prepare and mount it at **/ephemeral** by UUID. Merely attaching a blank volume in the browser does not mount it inside Linux. The app checks the mount, private data directory and capacity before upload; it never formats, mounts or guesses a disk. On a verified independent volume a missing private data subdirectory can be safely initialized after approval.
+
+For Ideogram, read the [official pinned model card and gated license](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/tree/d93b2476272e07ca999f8931ed950b7d8691c2ac). Obtain the exact permitted files yourself and preload them, in the **same remote SSH user's private cache**, preserving the layout below; the app never transfers local gated weights automatically. The native tela SSH route uses its existing private cache, not the standard CUDA scratch layout. Select Ideogram → Runtime → Hyperstack or DeepInfra SSH → Configure. Enable native tela and caching, confirm the actual license and preloaded weights. The app checks cache file sizes before reviewing/submitting and again before reference upload; the worker verifies SHA-256 before rendering.
+
+```text
+~/.cache/stargate-ssh-v1/models/tela/d93b2476272e07ca999f8931ed950b7d8691c2ac/
+├── diffusion_models/ideogram_4.6_int8_convrot.safetensors
+├── text_encoders/qwen3vl_8b_int8_convrot.safetensors
+└── vae/flux2-vae.safetensors
+```
+
+No model weights are bundled; availability is not permission to use a model. The cloud routes are implemented and tested with synthetic packets and offline UI, not live paid generation for every model.
 
 </details>
 

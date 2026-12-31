@@ -47,6 +47,7 @@ ERRORS={
     "workspace_space":"独立临时盘剩余空间不足，未开始生成。查看日志中的实际需要和剩余 GiB；请选择更大临时盘或较小模型。",
     "weight_storage":"模型缓存剩余空间不足。查看日志中的实际需要和剩余 GiB；保留已下载文件。",
     "weight_access":"模型来源拒绝匿名访问或需要许可。请核对官方模型许可与公开访问状态；不会绕过访问限制。",
+    "licensed_missing":"已授权的 Ideogram 三份固定版本权重尚未在该 SSH 节点私有缓存中完整预置。请按官方许可自行取得并放入 ~/.cache/stargate-ssh-v1/models/tela/ 对应版本及文件路径；不会自动上传本机权重或下载受限文件。未提交任务。",
     "weight_source":"固定版本模型文件不存在或来源已变更。请核对公开来源，不会自动改用其他模型。",
     "weight_network":"模型来源连接失败、超时或网络中断；已下载的缓存保留，可在网络恢复后重试。",
     "bf16_disk":"BF16 高清需要可写的 /ephemeral/data 目录，首次请预留至少 105 GB，另需运行环境空间。",
@@ -188,6 +189,7 @@ class Connection:
         req=dict(size=size,digest=digest(src),cache=cfg["cache"],seconds=cfg["minutes"]*60,
                  index=cfg["index"],uuid=link["uuid"],gpu=cfg["gpu"],storage=cfg.get("storage",""))
         if cfg.get("storage")=="workspace":req["capacity"]=cfg["capacity"]
+        if cfg.get("licensed"):req["licensed"]=cfg["licensed"]
         if cfg.get("tela"):
             req["tela"]=True
             if cfg["tela"].get("warm")=="90":req["warm"]=True
