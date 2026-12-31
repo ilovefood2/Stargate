@@ -8,7 +8,7 @@
 
 <p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.37">v2.37 · Build 56</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">What's new</a></p>
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.37">v2.37 · Build 56</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 
 <p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
 
@@ -25,15 +25,6 @@
 | Plan shots and presets, organize references, reuse prompts, continue takes and join or export clips. | Configure model paths, watch the queue, track actual sampling progress and inspect memory, disk and task logs. |
 
 **Local first.** Local rendering uses your Mac rather than a cloud generation subscription. Model weights and compatible hardware are separate. Optional cloud GPUs and remote services require setup and can incur provider charges.
-
-## What's new in 2.37
-
-- **Clearer workbench:** dedicated video and image workspaces, grouped tools, contextual model checks, one MAGI-2 model entry and a visible resource/status bar.
-- **Better character sheets:** four views generated together; click the finished portrait, front, profile or back to inspect it without rerendering.
-- **Safer project and queue handling:** open your existing project from a relocated app, preserve shared local model locks, and retain the resource lock while a resident renderer is loaded.
-- **Reliability fixes:** native sampling fallback, offline adapters, retained model settings, media numbering and task/log status.
-
-Read the [complete bilingual changelog](CHANGELOG.md).
 
 ## Get started
 

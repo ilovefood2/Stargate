@@ -29,7 +29,7 @@
 - 感谢 **小肥猴（FX-FeiHou）** 开发的 [H3-tela Studio](https://github.com/FX-FeiHou/H3-tela-Studio)。Stargate 的 Mac 界面设计借鉴了其中的人物替换与分镜工作流。
 - 感谢 **Sfumato AI** 开发的 [tela](https://github.com/sfumato-ai/tela)。Stargate 的可选原生 tela 后端使用这套 C++20/CUDA 引擎运行 MiniMax H3 推理。
 
-## 2.37（构建 56）工作台与可靠性
+## 工作台与项目管理
 
 顶部独立状态栏显示服务、GPU、统一内存、Swap、磁盘余量、任务管理和任务日志。生成按钮上方提供实际模型、画布、时长、步数及导出规格摘要，点击摘要可调整参数。仅提示当前模式必须的缺项，不将其他模式的可选权重误报为阻断。
 
