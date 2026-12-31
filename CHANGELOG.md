@@ -2,6 +2,13 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.5 · Build 70
+- The assistant's attachment tray is an editable session draft even when the current model is text-only. DeepSeek V4 Pro explicitly identifies its limitation; a visible switch to DeepSeek Flash (vision) keeps the prompt, names, referenced workbench slots and checked items. No implicit upload or clearing of selections when switching.
+- Prevent sending selected media or unresolved media references to a text-only model. Explicitly check referenced attachments; distinguish image/video slot numbers, including original workbench aliases, and retain useful missing-reference warnings. Pro rejects image requests before credential access or network transport.
+- Remote requests containing media now review destination, selected item names/counts, video frame budget, and upload/billing implications before any send. Decline without uploading. The same existing limits apply: up to 12 attachments, 4 videos, 6 frames per video and 16 total images/frames; original video/audio/path metadata not transmitted. The session attachment tray is not auto-persisted on close.
+- AI 助手附件可在文字模型中暂存、勾选。V4 Pro 明确不支持图像；一键切换支持视觉的 Flash，保留提示词、名称、引用和勾选。文本模型不会静默省略附件，未勾选/失效引用有明确提示；支持原工作台编号。远程含媒体的请求先核对上传目标、附件及费用，无需上传原视频或音频，关闭窗口不自动留存附件。
+- Tested with synthetic media and offline/mock requests; no actual paid API request.
+
 ## 2.39.4 · Build 69
 - Character sheets isolate recognized multi-view layout directions from each single-view render, preserve the original prompt and appearance/wardrobe details, and avoid passing both an original front reference and its derived portrait unnecessarily. Duplicate-person retries switch the accepted subject reference strategy, without dropping designated wardrobe inputs or relaxing person-count, pose or cropping checks.
 - Optional 2048×864 wide character sheet (four 512×864 columns) for broad wings, costumes and props, with correct orientation geometry, preview/crop mapping and cloud packet sizes. Existing layouts remain the default; no automatic layout change.

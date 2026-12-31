@@ -40,6 +40,31 @@ class AssistantMediaTests(unittest.TestCase):
         self.assertEqual([p["image_url"]["url"] for p in parts[1::2]], [jpeg(n) for n in (1, 2, 3)])
         self.assertIn("Describe", g.messages(dict(self.request, text=""))[1]["content"][-1]["text"])
 
+    def test_original_workbench_slot_label_has_no_private_path(self):
+        self.request["attachments"][0].update(slot=1,path="fixture-local-path")
+        self.request["attachments"][1].update(slot=1)
+        system,user=g.messages(self.request)
+        self.assertIn("explicit workbench slot",system["content"])
+        self.assertEqual(user["content"][0]["text"],"@主角 | image | workbench <Picture 1>")
+        self.assertEqual(user["content"][2]["text"],"@动作 | video frame 1/2 at 0.250s | workbench <Video 1>")
+        self.assertNotIn("fixture-local-path",json.dumps(user))
+        for slot in (True,0,-1,13,"1"):
+            with self.assertRaisesRegex(ValueError,"编号"):
+                g.messages(dict(self.request,attachments=[dict(still("x"),slot=slot)]))
+        with self.assertRaisesRegex(ValueError,"编号"):
+            g.messages(dict(self.request,attachments=[dict(still("x"),slot=1),dict(still("y"),slot=1)]))
+
+    def test_pro_rejects_media_at_both_boundaries_without_key_or_network(self):
+        config=dict(provider="deepseek",deepModel="deepseek-v4-pro",endpoint="",model="")
+        req=dict(self.request,provider="deepseek",mode="ask",**{"deepModel":"deepseek-v4-pro"})
+        # No API credentials or exchange needed to disallow a text-only model.
+        with patch.object(remote,"settings",return_value=config),patch.object(remote,"credential") as credential,patch.object(remote,"exchange") as exchange:
+            with self.assertRaisesRegex(ValueError,"Pro"):
+                g.Assistant().handle(req,False)
+            with self.assertRaisesRegex(ValueError,"Pro"):
+                remote.run(config,g.messages(req))
+            credential.assert_not_called();exchange.assert_not_called()
+
     def test_validation_and_limits(self):
         for bad in (None, {}, [None], [still("x"), still("Ｘ")], [still("bad name")],
                     [still("x"*33)], [dict(still("a"), kind="audio")], [video("x")],

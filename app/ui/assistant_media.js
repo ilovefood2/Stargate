@@ -1,9 +1,12 @@
 // Session-only attachment tray. Only the selected, resized JPEGs go to /api/glimmer.
-function assistantMedia(panel,text,tr,note){
+function assistantMedia(panel,text,tr,note,onChange=()=>{}){
   const list=$("glItems"),suggestions=$("glMentions"),file=$("glFile");
   const items=[],removed=new Set(),maxItems=12,maxVideos=4,maxFrames=16;
+  const sequence={image:0,video:0};
   let locked=true,vision=false,serial=0,session=0,choice=0,options=[],mentionStart=-1;
   let covers=Promise.resolve();
+  // Checked means selected in this *draft*. Selection is retained across
+  // provider changes; nothing is uploaded until the send/review boundary.
   const active=()=>items.filter(item=>item.checked);
   const normalized=s=>s.normalize("NFKC").toLowerCase();
   const valid=/^[\p{L}\p{N}_-]{1,32}$/u;
@@ -28,7 +31,36 @@ function assistantMedia(panel,text,tr,note){
     preview.append(title,close,el);preview.showModal();
     el.src=item.url;
   }
-  const named=(name)=>new RegExp("@"+name+"(?![\\p{L}\\p{N}_-])","gu");
+  const named=(name)=>new RegExp("(?<![A-Za-z0-9_.+-])@"+name+(/^(?:图片|图像|Image|Picture|视频|Video)\d+$/iu.test(name)?"(?![0-9A-Za-z_-])":"(?![\\p{L}\\p{N}_-])"),"gu");
+  // Numbered workbench slots and aliases retain the original meaning even
+  // when the tray uses the other UI language or a custom attachment name.
+  const tagPattern=/(?<![A-Za-z0-9_.+-])@(?:图片|图像|image|picture|视频|video)\s*\d+(?![0-9A-Za-z_-])|<(?:图片|图像|image|picture|视频|video)\s*\d+>/giu;
+  function refs(){
+    const found=new Map();
+    for(const item of items)if(named(item.name).test(text.value))found.set("@"+item.name,item);
+    for(const match of text.value.matchAll(tagPattern)){
+      const token=match[0],num=Number(token.match(/\d+/)[0]),kind=/视频|video/i.test(token)?"video":"image";
+      const direct=items.find(i=>normalized(i.name)===normalized(token.slice(1).replace(/>$/,"").replace(/\s+/g,"")));
+      const item=(token.startsWith("<")?null:direct)||items.find(i=>i.kind===kind&&i.slot===num)||
+        (token.startsWith("<")?null:items.find(i=>i.kind===kind&&i.defaultNumber===num&&i.name===i.defaultName));
+      // Unbound placeholders in an otherwise text-only draft are valid.
+      // Existing/removed media makes a numbered reference actionable.
+      if(item||items.length||removed.size)found.set(token,item||null);
+    }
+    for(const name of removed)if(named(name).test(text.value)&&!found.has("@"+name))found.set("@"+name,null);
+    return found;
+  }
+  function blocked(){
+    const references=refs(),tokens=[...references.keys()],missing=[...references].filter(([,item])=>!item||!item.checked).map(([name])=>name);
+    if(!vision&&(tokens.length||active().length)){
+      return tr("当前模型不支持图片或视频采样帧；请选择视觉模型，或取消所有附件选择并明确移除媒体引用。","This model cannot read images or video frames. Switch to a vision model, or deselect all media and explicitly remove media references.")+
+        (tokens.length?" "+tokens.join(", "):"");
+    }
+    if(missing.length)return tr("请勾选对应附件或移除引用 ","Select the attachment or remove ")+missing.join(", ");
+    return "";
+  }
+  function change(){controls(locked,vision);onChange()}
+
   function hideMenu(){
     suggestions.hidden=true;
     suggestions.replaceChildren();
@@ -38,30 +70,39 @@ function assistantMedia(panel,text,tr,note){
   function controls(busy,canSee){
     locked=busy;vision=canSee;
     const count=active().length;
-    for(const id of buttons)$(id).disabled=locked||!vision;
+    for(const id of buttons)$(id).disabled=locked;
     $("glAll").hidden=$("glClear").hidden=!items.length;
     $("glClear").disabled=locked;
     $("glAll").textContent=count===items.length?tr("全不选","Select none"):tr("全选","Select all");
-    $("glCount").textContent=tr("已附上 ","Included ")+count+" / "+maxItems;
+    $("glCount").textContent=(vision?tr("本次已选 ","Selected for this request "):tr("草稿已选 ","Draft selected "))+count+" / "+items.length+tr(" 项（上限 12）"," items (limit 12)")+
+      (vision?"":tr(" · 当前模型不发送附件"," · This model does not receive media"));
+    $("glHint").textContent=vision?
+      tr("勾选附件，改名后用 @ 引用。最多 4 段视频，每段最多抽取 6 帧，全部最多 16 帧，带时间、不含声音。","Select attachments, rename and reference with @. Up to 4 videos, 6 frames per video, 16 images/frames total; timestamps, no audio."):
+      tr("可选择、添加或引用草稿附件，但此模型只发送文字。切换视觉模型后才可分析已选素材。","You may select, add or reference draft attachments, but this model sends text only. Switch to a vision model to analyze selected media.");
+    const warning=$("glRefWarning"),reason=blocked();
+    warning.textContent=reason;warning.hidden=!reason;
+    const selectRefs=$("glSelectRefs");
+    selectRefs.hidden=![...refs().values()].some(i=>i&&!i.checked);
+    selectRefs.disabled=locked;
     for(const item of items){
       item.box.checked=item.checked;item.row.classList.toggle("included",item.checked);
-      item.box.disabled=item.insert.disabled=locked||!vision;
+      item.box.disabled=item.insert.disabled=locked;
       item.field.disabled=item.remove.disabled=locked;
     }
-    if(!canSee||busy)hideMenu();
+    if(busy)hideMenu();
   }
   function insert(item,fromMenu=false){
-    if(!vision||locked)return;
+    if(locked)return;
     const start=fromMenu?mentionStart:text.selectionStart,end=text.selectionEnd;
     const prefix=start>0&&!/\s/.test(text.value[start-1])?" ":"";
     const token=prefix+"@"+item.name+" ";
     if(text.value.length-end+start+token.length>text.maxLength)return note(tr("文字过长，请缩短后再试","Text too long. Shorten it and retry."),true);
     text.setRangeText(token,start,end,"end");
     item.checked=true;
-    hideMenu();controls(locked,vision);text.focus();
+    hideMenu();change();text.focus();
   }
   function suggest(){
-    if(locked||!vision||text.selectionStart!==text.selectionEnd)return hideMenu();
+    if(locked||text.selectionStart!==text.selectionEnd)return hideMenu();
     const match=text.value.slice(0,text.selectionStart).match(/@([\p{L}\p{N}_-]*)$/u);
     if(!match)return hideMenu();
     options=items.filter(i=>normalized(i.name).includes(normalized(match[1])));
@@ -78,7 +119,8 @@ function assistantMedia(panel,text,tr,note){
     text.setAttribute("aria-expanded","true");
     suggestions.firstChild.classList.add("active");
   }
-  text.oninput=text.onclick=text.oncompositionend=suggest;
+  text.oninput=text.oncompositionend=()=>{suggest();onChange();controls(locked,vision)};
+  text.onclick=suggest;
   text.onkeyup=e=>{if(["ArrowLeft","ArrowRight","Home","End"].includes(e.key))suggest()};
   text.onkeydown=e=>{
     if(!options.length||e.isComposing)return;
@@ -114,7 +156,7 @@ function assistantMedia(panel,text,tr,note){
     item.box.setAttribute("aria-label",tr("附上 ","Include ")+next);
     item.insert.title=tr("在文字中引用 ","Insert " )+"@"+next;
     item.remove.setAttribute("aria-label",tr("移除 ","Remove ")+next);
-    hideMenu();
+    hideMenu();change();
   }
   function discard(item){
     item.cover?.abort();
@@ -137,8 +179,8 @@ function assistantMedia(panel,text,tr,note){
     item.field.setAttribute("aria-label",tr("附件名称","Attachment name"));
     item.field.onchange=()=>rename(item);
     item.field.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();item.field.blur()}};
-    item.box.onchange=()=>{item.checked=item.box.checked;controls(locked,vision)};
-    item.remove.onclick=()=>{discard(item);hideMenu();controls(locked,vision)};
+    item.box.onchange=()=>{item.checked=item.box.checked;change()};
+    item.remove.onclick=()=>{discard(item);hideMenu();change()};
     item.insert.onclick=()=>insert(item);
     const video=item.kind==="video";
     thumb.title=item.title||tr("预览","Preview");
@@ -167,31 +209,35 @@ function assistantMedia(panel,text,tr,note){
     list.append(row);rename(item);
   }
   function add(rows,include){
-    if(include&&(locked||!vision))return false;
+    if(include&&locked)return false;
     const batch=[],existing=[];
     for(const row of rows){
       if(!["image","video"].includes(row.kind))throw Error(tr("只支持图片和视频","Choose images or videos only."));
-      const dupe=items.find(i=>row.path&&i.path===row.path);
+      const same=i=>row.path&&i.path===row.path&&(!row.slot||i.kind===row.kind&&i.slot===row.slot);
+      const dupe=items.find(same);
       if(dupe)existing.push(dupe);
-      else if(!row.path||!batch.some(x=>x.path===row.path))batch.push(row);
+      else if(!batch.some(same))batch.push(row);
     }
     if(items.length+batch.length>maxItems||[...items,...batch].filter(i=>i.kind==="video").length>maxVideos)
       throw Error(tr("最多 12 项附件，其中视频最多 4 段。请先移除多余附件。","Up to 12 attachments, including up to 4 videos. Remove extra items first."));
     if(include)for(const item of existing)item.checked=true;
     for(const row of batch){
       const base=row.kind==="image"?tr("图片","Image"):tr("视频","Video");
-      let name;
-      do{name=base+(++serial)}while(removed.has(name)||items.some(i=>i.name===name));
+      let name,n=row.slot||sequence[row.kind]+1;
+      while(removed.has(base+n)||items.some(i=>i.kind===row.kind&&i.defaultNumber===n||i.name===base+n))n++;
+      sequence[row.kind]=Math.max(sequence[row.kind],n);
+      name=base+n;
       const url=row.path?asset(row.path):row.file?URL.createObjectURL(row.file):row.url;
-      const item={kind:row.kind,path:row.path,url,owned:!!row.file&&!row.path,title:row.title,name,checked:include};
+      const item={kind:row.kind,path:row.path,url,owned:!!row.file&&!row.path,title:row.title,name,
+        slot:row.slot,defaultName:name,defaultNumber:n,uid:++serial,checked:include};
       items.push(item);render(item);
     }
-    controls(locked,vision);
+    change();
     mediaViews.watch(list);
     return true;
   }
   function chooseFiles(files){
-    if(!files.length||locked||!vision)return;
+    if(!files.length||locked)return;
     try{
       add([...files].map(file=>{
         const kind=file.type.split("/")[0]||(/\.(mp4|mov|m4v|webm)$/i.test(file.name)?"video":
@@ -210,34 +256,37 @@ function assistantMedia(panel,text,tr,note){
     e.preventDefault();e.stopPropagation();chooseFiles(e.dataTransfer.files);
   });
   function mark(checked){
-    items.forEach(i=>i.checked=checked);controls(locked,vision);
+    items.forEach(i=>i.checked=checked);change();
   }
   $("glAll").onclick=()=>mark(items.some(i=>!i.checked));
-  $("glClear").onclick=()=>{for(const item of [...items])discard(item);hideMenu();controls(locked,vision)};
+  $("glClear").onclick=()=>{for(const item of [...items])discard(item);hideMenu();change()};
+  $("glSelectRefs").onclick=()=>{if(!locked){for(const item of refs().values())if(item)item.checked=true;change()}};
   function clear(){
     session++;closePreview();hideMenu();
     covers=Promise.resolve();
     for(const item of [...items])discard(item);
-    serial=0;removed.clear();file.value="";
+    serial=0;sequence.image=sequence.video=0;removed.clear();file.value="";
     controls(true,false);
   }
   function open(image){
     clear();
     const rows=[];
-    const push=(kind,path,url)=>{if(path||url)rows.push({kind,path,url})};
-    if(image)for(const i of imState.refs)push("image",i.path,i.url);
+    const push=(kind,path,url,slot)=>{if(path||url)rows.push({kind,path,url,slot})};
+    if(image)imState.refs.forEach((i,n)=>push("image",i.path,i.url,n+1));
     else if(state.mode==="ref2v"){
-      for(const i of state.refAssets.images)push("image",i.path);
-      for(const i of state.refAssets.videos)push("video",i.path);
+      state.refAssets.images.forEach((i,n)=>push("image",i.path,null,n+1));
+      state.refAssets.videos.forEach((i,n)=>push("video",i.path,null,n+1));
     }else if(state.mode==="viggle"){
-      for(const i of state.viggle.refs)if(i)push("image",i.path);
-      push("video",state.viggle.source?.path);
+      state.viggle.refs.forEach((i,n)=>{if(i)push("image",i.path,null,n+1)});
+      push("video",state.viggle.source?.path,null,1);
     }else if(state.mode!=="t2v"){
-      push("image",uploaded.first);
-      if(state.mode==="flf2v")push("image",uploaded.last);
+      push("image",uploaded.first,null,1);
+      if(state.mode==="flf2v")push("image",uploaded.last,null,2);
     }
-    add(rows.slice(0,maxItems),false);
-    return rows.length>maxItems;
+    let videos=0;
+    const selected=rows.filter(i=>i.kind!=="video"||++videos<=maxVideos).slice(0,maxItems);
+    add(selected,false);
+    return rows.length>selected.length;
   }
   function jpeg(el,width,height,edge){
     if(!width||!height)throw Error(tr("画面不可用","Unable to read image"));
@@ -283,10 +332,11 @@ function assistantMedia(panel,text,tr,note){
       return frames;
     }finally{video.pause();video.removeAttribute("src");video.load()}
   }
-  function validate(){
-    for(const name of [...removed,...items.filter(i=>!i.checked).map(i=>i.name)]){
-      if(named(name).test(text.value))throw Error(tr("请勾选对应附件或移除引用 ","Select the attachment or remove " )+"@"+name);
-    }
+  function validate(){const reason=blocked();if(reason)throw Error(reason)}
+  function summary(){
+    const selected=active(),videos=selected.filter(i=>i.kind==="video").length,images=selected.length-videos;
+    const max=images+(videos?Math.min(6,Math.floor((maxFrames-images)/videos))*videos:0);
+    return {images,videos,max,names:selected.map(i=>"@"+i.name)};
   }
   async function prepare(signal){
     validate();
@@ -306,7 +356,7 @@ function assistantMedia(panel,text,tr,note){
           await img.decode();
           frames=[{jpeg:jpeg(img,img.naturalWidth,img.naturalHeight,edge)}];
         }
-        result.push({name:item.name,kind:item.kind,frames});
+        result.push({name:item.name,kind:item.kind,frames,...(item.slot?{slot:item.slot}:{})});
       }catch(e){
         if(signal.aborted)throw Error("已停止");
         throw Error("@"+item.name+" · "+(item.kind==="image"?tr("参考图格式无效","Invalid reference image."):e.message));
@@ -315,5 +365,5 @@ function assistantMedia(panel,text,tr,note){
     if(JSON.stringify(result).length>11*1024*1024)throw Error(tr("附件过大，请减少附件数量","Attachments too large. Include fewer items."));
     return result;
   }
-  return {open,clear,controls,prepare,validate,uncheck:()=>mark(false),count:()=>active().length};
+  return {open,clear,controls,prepare,validate,blocked,summary,signature:()=>JSON.stringify(active().map(i=>[i.uid,i.name,i.slot||0])),count:()=>active().length};
 }

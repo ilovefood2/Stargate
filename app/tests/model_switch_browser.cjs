@@ -166,7 +166,7 @@ async function modelTo(m){$("glDeepModel").value=m;$("glDeepModel").oninput();aw
   await switchTo("deepseek");
   assert.ok($("glTest").disabled);assert.equal($("glSecret").value,"");
   $("glSecret").value="mock-deep";$("glSecret").oninput();await $("glSave").onclick();
-  await modelTo("deepseek-v4-pro");assert.ok($("glChoose").disabled);
+  await modelTo("deepseek-v4-pro");assert.ok(!$("glChoose").disabled);assert.ok(!$("glCapability").hidden);assert.match($("glCapabilityText").textContent,/纯文字/);
   await switchTo("local");await switchTo("lan");assert.ok(!$("glTest").disabled);
   $("glEndpoint").value="https://10.0.0.128:8082/v1";$("glEndpoint").oninput();
   assert.ok($("glTest").disabled);assert.ok($("glForget").hidden);

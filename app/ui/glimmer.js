@@ -55,7 +55,7 @@
     "请输入问题、提示词或选择附件":"Enter a prompt, a question or select media.",
     "请连接 Data 磁盘并检查 Qwen4 模型和 llama-server":"Connect the Data drive and check Qwen4 and llama-server.",
     "正在加载 Qwen4…":"Loading Qwen4…",
-    "附件名称不能重复":"Attachment names must be unique.",
+    "附件名称不能重复":"Attachment names must be unique.", "勾选引用附件":"Select referenced media",
     "附件过大，请减少附件数量":"Attachments too large. Select fewer items.",
     "选择图片":"Choose image", "编辑回复":"Edit response", "填入提示词":"Use as prompt",
     "检查本机模型…":"Checking local model…", "正在加载 Glimmer…":"Loading Glimmer…",
@@ -132,9 +132,11 @@
     <textarea id="glInput" maxlength="8000" rows="5" aria-label="输入想法、提示词或问题" aria-controls="glMentions" placeholder="输入想法或问题，键入 @ 引用附件"></textarea>
     <div id="glMentions" hidden></div>
     <section id="glMedia">
-      <div class="glRow"><span id="glCount"></span><button id="glAll" hidden>全选</button><button id="glClear" hidden>清空附件</button></div>
+      <div id="glCapability" class="glCapability" role="status" hidden><span id="glCapabilityText"></span><button type="button" id="glUseVision" class="glPrimary" hidden></button></div>
+      <div class="glRow"><span id="glCount"></span><button id="glAll" hidden>全选</button><button id="glSelectRefs" hidden>勾选引用附件</button><button id="glClear" hidden>清空附件</button></div>
       <div id="glItems"></div>
       <p id="glHint">勾选附件，改名后用 @ 引用。最多 4 段视频，每段最多抽取 6 帧，带时间、不含声音。</p>
+      <p id="glRefWarning" role="status" hidden></p>
     </section>
     <div class="glRow">
       <input type="file" id="glFile" accept="image/*,video/*" multiple hidden>
@@ -150,7 +152,7 @@
       <div class="glRow"><button id="glCopy">复制</button><button id="glApply" class="glPrimary">填入提示词</button></div>
     </div>`;
   document.body.append(panel);
-  const text=$("glInput"), result=$("glResult"),media=assistantMedia(panel,text,tr,note);
+  const text=$("glInput"), result=$("glResult"),media=assistantMedia(panel,text,tr,note,attachmentChanged);
   const send=(action,params={})=>api("/api/glimmer",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({action,...params})});
   let field,original,mode,limit,ready,vision,busy=false,job="",preparing=null,session=0;
@@ -163,7 +165,9 @@
   }
   function sameRequest(){
     return !!lastRequest&&provider.value===lastRequest.provider&&$("glDeepModel").value===lastRequest.deepModel&&
-      text.value===lastRequest.text&&$("glMode").value===lastRequest.uiMode;
+      text.value===lastRequest.text&&$("glMode").value===lastRequest.uiMode&&
+      endpoint.value.trim()===lastRequest.endpoint&&$("glModel").value.trim()===lastRequest.model&&
+      media.signature()===lastRequest.selection;
   }
   function followup(){
     const eligible=sameRequest()&&provider.value==="deepseek"&&!!lastResponse?.retryable;
@@ -172,7 +176,7 @@
     $("glContinue").hidden=!canContinue;
     $("glRetry").hidden=!eligible;
     $("glFollowup").hidden=!eligible;
-    $("glContinue").disabled=$("glRetry").disabled=busy||configuring||!ready;
+    $("glContinue").disabled=$("glRetry").disabled=busy||configuring||!ready||!!media.blocked();
   }
   function showUsage(usage){
     const p=$("glUsage"),valid=usage&&Number.isInteger(usage.prompt_tokens)&&Number.isInteger(usage.completion_tokens);
@@ -208,14 +212,13 @@
     const qwen=provider.value==="qwen",machine=qwen?local.qwen:local;
     ready=here?!!machine?.ready:!changed&&key!==null&&(!deep||!!key);
     vision=here?!!machine?.vision:!pro;
-    if(!vision)media.uncheck();
     $("glRemote").hidden=here;$("glLan").hidden=!lan;$("glDeep").hidden=!deep;
     $("glAddress").textContent=deep?"api.deepseek.com · "+$("glDeepModel").value:lan?endpoint.value:"";
     $("glPlain").hidden=!lan||!endpoint.value||/^https:\/\//i.test(endpoint.value);
     secret.placeholder=key?tr("已保存，留空沿用","Saved. Leave blank to reuse"):key===null?tr("钥匙串不可用","Keychain unavailable"):lan?tr("可选","Optional"):tr("必填","Required");
     $("glLocal").textContent=here?(qwen?tr("Qwen4 35B A3B Uncensored · Q4_K_M · 本机 High","Qwen4 35B A3B Uncensored · Q4_K_M · Local High"):"本机运行 · 回复后释放内存"):
-      lan?tr("勾选的图片、视频采样帧和文字会发送至局域网服务","Selected media frames and text go to the LAN server"):
-      pro?tr("DeepSeek 官方 API · 仅发送文字，按用量计费","DeepSeek API · Text only, usage charges apply"):
+      lan?tr("勾选的图片、视频采样帧和文字会发送至局域网服务；所选模型必须支持视觉","Selected media and text go to the LAN server; the configured model must support vision"):
+      pro?tr("DeepSeek V4 Pro · 仅文字，按用量计费","DeepSeek V4 Pro · Text only, usage charges apply"):
       tr("文字、勾选的图片和视频采样帧将发送到 DeepSeek，按用量计费。","Text and selected media frames go to DeepSeek. Usage charges apply.");
     $("glSend").textContent=here?"发送":deep?tr("发送到 DeepSeek","Send to DeepSeek"):tr("发送到局域网","Send to LAN");
     $("glSettings").open=!here;
@@ -225,20 +228,57 @@
   }
   provider.onchange=()=>{
     secret.value="";endpoint.value=saved.endpoint||"";$("glModel").value=saved.model||"";
-    $("glDeepModel").value=saved.deepModel||"deepseek-flash";media.uncheck();
+    $("glDeepModel").value=saved.deepModel||"deepseek-flash";
     display();
     if(provider.value!==saved.provider && (provider.value==="local" || provider.value==="qwen" ||
         (provider.value==="lan" ? saved.endpoint && savedKey()!==null : savedKey())))
       return configure("save");
   };
-  endpoint.oninput=()=>{secret.value="";media.uncheck();display()};
-  for(const el of [secret,$("glModel"),$("glDeepModel")])el.oninput=()=>{media.uncheck();display()};
-  $("glMode").onchange=()=>{updateInputLimit();followup()};
-  text.addEventListener("input",followup);
+  endpoint.oninput=()=>{secret.value="";display()};
+  for(const el of [secret,$("glModel"),$("glDeepModel")])el.oninput=display;
+  $("glMode").onchange=()=>{updateInputLimit();attachmentChanged()};
+  text.addEventListener("input",attachmentChanged);
   $("glDeepModel").onchange=()=>{
     display();
     if(provider.value==="deepseek"&&savedKey()&&!secret.value&&dirty())return configure("save");
   };
+  function proposedVision(){
+    if(provider.value==="deepseek")return {provider:"deepseek",model:"deepseek-flash",label:tr("切换 Flash · Vision","Switch to Flash · Vision")};
+    if(provider.value!=="qwen"&&local.qwen?.ready&&local.qwen.vision)
+      return {provider:"qwen",label:tr("切换本机 Qwen4 视觉","Switch to local Qwen4 vision")};
+    if(provider.value!=="local"&&local.ready&&local.vision)
+      return {provider:"local",label:tr("切换本机 Glimmer 视觉","Switch to local Glimmer vision")};
+    return {provider:"deepseek",model:"deepseek-flash",label:tr("切换 DeepSeek Flash（云端）","Switch to DeepSeek Flash (cloud)")};
+  }
+  function updateCapability(){
+    const box=$("glCapability"),button=$("glUseVision"),label=$("glCapabilityText"),deep=provider.value==="deepseek",pro=deep&&$("glDeepModel").value==="deepseek-v4-pro";
+    const waiting=configuring&&!Object.keys(local).length;
+    box.hidden=!!vision||waiting;
+    if(!box.hidden){
+      label.textContent=pro?
+        tr("V4 Pro 是纯文字模型。附件仅保留在草稿中，不会发送；要看图或分析视频抽帧，请切换 Flash。","V4 Pro is text-only. Attachments stay in this draft and will not be sent. Use Flash to analyze pictures or sampled video frames."):
+        tr("当前本机视觉模型不可用。可保留和选择草稿附件，切换支持视觉的模型后再发送。","Vision is unavailable for this local model. You can keep/select draft attachments and switch to a vision model before sending.");
+      button.textContent=proposedVision().label;
+    }
+    button.hidden=box.hidden;button.disabled=busy||configuring;
+  }
+  $("glUseVision").onclick=async()=>{
+    if(busy||configuring||vision)return;
+    const next=proposedVision();
+    if(provider.value!==next.provider){
+      provider.value=next.provider;secret.value="";endpoint.value=saved.endpoint||"";$("glModel").value=saved.model||"";
+    }
+    if(next.model)$("glDeepModel").value=next.model;
+    display();
+    if((next.provider==="local"||next.provider==="qwen"||next.provider==="deepseek"&&savedKey()&&!secret.value)&&dirty())
+      await configure("save");
+    // Selection and text are unchanged; switching never sends a request.
+  };
+  function attachmentChanged(){
+    $("glSend").disabled=busy||configuring||!ready||!!media.blocked();
+    $("glSend").title=media.blocked()||(!ready?tr("请先保存或检查连接设置","Save or check connection settings first"):"");
+    followup();
+  }
   async function configure(action){
     if(busy||configuring)return;
     const now=session;
@@ -270,14 +310,14 @@
     $("glTest").disabled=locked||dirty()||!ready;
     $("glForget").hidden=dirty()||!savedKey();
     $("glForget").disabled=locked;
-    $("glSend").disabled=locked||!ready;
     $("glSend").hidden=busy;
     $("glStop").hidden=!busy;
     $("glStop").disabled=!job&&!preparing;
     media.controls(locked,vision);
+    updateCapability();
     $("glMode").disabled=$("glApply").disabled=$("glClose").disabled=locked;
     text.readOnly=busy;
-    followup();
+    attachmentChanged();
   }
   async function show(image){
     const current=++session;
@@ -312,12 +352,20 @@
     if(text.value.length>inputLimit())return note("文字超过当前助手输入上限，请缩短或分段提问",true);
     const continuing=intent==="continue";
     if(intent!=="send"&&(!sameRequest()||!lastResponse?.retryable))return;
+    try{media.validate()}catch(e){return note(e.message,true)}
+    if(!text.value.trim()&&!media.count())return note("请输入问题、提示词或选择附件",true);
     if(continuing){
       if($("glContinue").hidden||!result.value.trim()||media.count())return note("仅 DeepSeek 文字自由提问支持手动继续回复",true);
       if(!confirm(tr("继续会把原问题及当前可见回复再次发送给 DeepSeek，是一次新请求，按用量另外计费。继续吗？","Continuing sends the original question and visible reply to DeepSeek in a new, separately billed request. Continue?")))return;
-    }else if(intent==="retry"&&!confirm(tr("重新请求会再次发送当前文字及勾选的附件，DeepSeek 按用量另外计费。重试吗？","Retrying sends the current text and selected attachments again and incurs DeepSeek usage charges. Retry?")))return;
-    try{media.validate()}catch(e){return note(e.message,true)}
-    if(!text.value.trim()&&!media.count())return note("请输入问题、提示词或选择附件",true);
+    }else if(media.count()&&(provider.value==="deepseek"||provider.value==="lan")){
+      const info=media.summary(),deep=provider.value==="deepseek";
+      const message=tr("本次将发送至 ","This request sends to ")+(deep?"DeepSeek Flash":tr("已配置的局域网服务","the configured LAN service"))+"："+text.value.length+tr(" 字文字，"," text characters, ")+
+        info.images+tr(" 张图、"," images, ")+info.videos+tr(" 段视频（总计最多 "," videos (up to ")+info.max+tr(" 个图片/采样帧）。"," images/frames total).")+"\n"+
+        info.names.join(", ")+"\n"+tr("只发送缩放图片和采样帧，不发送原视频、音频或本机路径。","Only resized images and sampled frames are sent, not original videos, audio or local paths.")+
+        (deep?"\n"+tr("文字和图片将离开本机；本次请求按用量计费。","Text and images leave this Mac; this request is billed by usage."):"")+
+        (intent==="retry"?"\n"+tr("这是一次新的重试请求。","This is a new retry request."):"")+"\n"+tr("确认发送？","Send these selected items?");
+      if(!confirm(message))return;
+    }else if(intent==="retry"&&!confirm(tr("重新请求会再次发送当前文字，DeepSeek 按用量另外计费。重试吗？","Retrying sends the current text again and incurs DeepSeek usage charges. Retry?")))return;
     const prior=continuing?result.value:"";
     const visible=reply=>{
       if(typeof reply!=="string"||!reply.trim())return false;
@@ -333,8 +381,7 @@
       preparing=null;controls(true);
       const originalRequest={...values(),text:text.value,mode:$("glMode").value==="ask"?"ask":mode,
         en:document.documentElement.lang==="en",attachments,...outputOptions()};
-      lastRequest={provider:provider.value,deepModel:$("glDeepModel").value,text:text.value,
-        uiMode:$("glMode").value,attached:attachments.length>0};
+      lastRequest={...values(),text:text.value,uiMode:$("glMode").value,attached:attachments.length>0,selection:media.signature()};
       lastResponse=null;showUsage(null);
       note(provider.value==="local"?"正在加载 Glimmer…":provider.value==="qwen"?"正在加载 Qwen4…":tr("正在连接…","Connecting…"));
       let response=await send("start",{...originalRequest,...(continuing?{continuation:prior}:{})});

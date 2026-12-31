@@ -340,9 +340,14 @@ def run(config,chat=None,owner=None,options=None,details=False):
     require(config["provider"] in ("lan","deepseek"),"助手设置无效")
     deep=config["provider"]=="deepseek"
     endpoint=DEEPSEEK if deep else lan_url(config["endpoint"])
+    model=config["deepModel"] if deep else config["model"]
+    # Defense in depth: never read a credential or contact the API for
+    # a vision request that the exact selected Pro model cannot process.
+    if deep and model=="deepseek-v4-pro" and chat is not None:
+        require(not any(p.get("type")=="image_url" for p in chat[1]["content"]),
+                "DeepSeek Pro 仅支持文字，请改用 Flash")
     key=credential("read",config)
     require(key or not deep,"请先保存 DeepSeek API Key")
-    model=config["deepModel"] if deep else config["model"]
     if chat is None or not model:
         data=exchange(endpoint,key,None,owner)
         require(isinstance(data,dict) and isinstance(data.get("data"),list),"远程助手返回格式无效")

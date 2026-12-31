@@ -2732,6 +2732,10 @@ html:lang(en) .vg-skel { flex-wrap: wrap; }
 #glMedia {padding:10px 12px;margin:0 0 12px;background:var(--inset);border:1px solid var(--border);border-radius:10px}
 #glCount {margin-right:auto;font-variant-numeric:tabular-nums}
 #glHint {font-size:11px;color:var(--hint);line-height:1.55;margin:6px 0 0}
+#glimmerPanel .glCapability{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;padding:10px;margin-bottom:9px;border:1px solid var(--border-light);border-radius:8px;background:var(--panel-2)}
+#glimmerPanel .glCapability span{flex:1;min-width:180px;overflow-wrap:anywhere;color:var(--text);line-height:1.55}
+#glimmerPanel #glRefWarning{margin:7px 0;color:var(--red);font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+#glimmerPanel #glUseVision{white-space:normal;max-width:100%}
 #glimmerPanel #glMedia button {padding:4px 8px;font-size:12px}
 #glItems {display:grid;gap:6px;max-height:218px;overflow:auto}
 #glItems:not(:empty) {margin:8px 0}

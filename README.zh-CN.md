@@ -2,7 +2,7 @@
 
 **Built on a Mac. For Mac users.**  为 Mac 用户打造的本地优先 AI 视频与图片创作工作台。
 
-[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.39.4（Build 69）](https://github.com/ilovefood2/Stargate/releases/tag/v2.39.4) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
+[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.39.5（Build 70）](https://github.com/ilovefood2/Stargate/releases/tag/v2.39.5) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
 
 ![Stargate 2.37 Mac 工作台：示例画面、资源监控、生成参数与作品库](docs/workbench-v2.37.jpg)
 
@@ -150,6 +150,8 @@ SSH 选中的显卡不在当前原生 tela 支持列表时，工作台禁用该�
 - **本机 Glimmer** 沿用原本的本地模型和私有连接，推理结束后释放内存。
 - **局域网 Glimmer** 使用兼容 OpenAI 的服务。填写局域网 IPv4 地址、端口和可选的 `/v1`，例如 `https://192.168.1.50:8082/v1`。只部署一个模型时可留空模型名称，否则填写服务返回的 ID。使用自建 CA 时，核对来源和指纹，将公用 PEM 证书放入运行目录，命名为 `glimmer-192.168.1.50-8082.crt`，按实际地址和端口替换。不要复制服务器私钥。HTTP 不加密，建议使用 HTTPS。
 - **DeepSeek** 使用[官方 API](https://api-docs.deepseek.com/)。Flash 支持文字和图片，V4 Pro 仅支持文字。点击发送后，输入文字和选择附上的图片会提交给所选服务，[DeepSeek 会按用量计费](https://api-docs.deepseek.com/quick_start/pricing/)。 2.38.4支持流式回复，默认输出上限 8192 token（可选 4096–32768），可选思考模式与正文共用预算。自由提问最多 64,000 字符；部分回复会保留正文，并区分达到输出限制、超时、断线等情况。「继续回答」（仅文字自由提问）或「重新请求」须确认一次新的按量计费请求，不会自动重试。
+
+DeepSeek V4 Pro 仅支持文字；[DeepSeek Flash](https://api-docs.deepseek.com/guides/vision/) 支持图片。纯文字模型也可在本次对话草稿勾选/添加素材，但选择的附件或媒体引用未清除前不会发送纯文字请求；可一键切换视觉模型，保留提示词、附件、勾选及原素材编号。远程发送含附件时单独核对目标、附件及最多采样帧数，再决定是否上传；图片缩放、视频每段最多六帧且总计最多十六张/帧，不传原视频、音频或本机路径。关闭助手后不自动保留草稿附件。
 
 远程模式可在本机渲染期间使用。服务选择、地址和模型名保存在运行目录的 `assistant-settings.json`。API Key 单独保存在登录钥匙串，按服务和地址区分。留空沿用已有密钥，点「忘记密钥」可删除当前服务的密钥。停止远程请求会断开客户端连接，服务端可能仍会完成处理或计费。
 
