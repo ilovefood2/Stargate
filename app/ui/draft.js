@@ -41,7 +41,7 @@ async function installVideoDraft() {
   } catch { failure(); return }
   function assets(p){
     const refs=p.refs||{};
-    return [...(refs.images||[]),...(refs.audios||[]),...(refs.videos||[]).flatMap(v=>[v.video,v.audio]),
+    return [...(refs.images||[]),...(refs.audios||[]),...(refs.videos||[]).flatMap(v=>p.mode==="magi2"?[v]:[v.video,v.audio]),
       p.image_path,p.last_image_path,p.soundtrack,p.source_video,p.mask_file,...(p.ref_images||[]),
       ...(p.swap_videos||[]),...(p.swap_sounds||[]),...(p.guides||[]).map(x=>x.path),
       p.control?.source,p.control?.mask,p.control?.hint].filter(Boolean);
@@ -51,6 +51,13 @@ async function installVideoDraft() {
         !Number.isInteger(p.seed)||p.seed< -1||p.seed>=2147483648||
         !Number.isInteger(p.steps)||p.steps<1||p.steps>40||
         !assets(p).every(id=>/^[0-9a-f]{32}\.[a-z0-9]{2,6}$/.test(id))) return false;
+    if (p.mode==="magi2") {
+      const r=p.refs;
+      return p.model===window.magiStudio?.id&&r&&[r.images,r.videos,r.audios].every(Array.isArray)&&
+        r.images.length<=9&&r.videos.length<=3&&r.audios.length<=3&&
+        (p.magi_mode==="t2v"?assets(p).length===0:p.magi_mode==="i2v"?r.images.length===1&&assets(p).length===1:
+          p.magi_mode==="ref2v"&&assets(p).length>0);
+    }
     if (p.mode==="viggle") return !!(p.source_video&&p.ref_images?.length);
     if (p.mode==="i2v"&&!p.image_path || p.mode==="flf2v"&&!p.last_image_path) return false;
     if (p.mode==="ref2v"&&!(p.refs.images.length+p.refs.videos.length+p.refs.audios.length)) return false;
@@ -64,10 +71,10 @@ async function installVideoDraft() {
     let raw;
     try {
       const {model,params}=videoDraft();
-      if (!valid({...params,model})||params.mode!=="viggle"&&
+      if (!valid({...params,model})||!["magi2","viggle"].includes(params.mode)&&
         ["width","height","seed"].some(k=>!$(k).value||!$(k).checkValidity())) throw Error();
       delete params.live_preview;
-      raw=JSON.stringify({...params,model,frameMode:$("duration").value==="frames"&&!params.longform});
+      raw=JSON.stringify({...params,model,frameMode:params.mode!=="magi2"&&$("duration").value==="frames"&&!params.longform});
     } catch {
       status.textContent="请补全视频参数，原草稿已保留";
       return;
@@ -99,7 +106,7 @@ async function installVideoDraft() {
     restoring=true;sync();
     try {
       const p=JSON.parse(saved);
-      if (!valid(p)||!state.models.some(m=>m.name===p.model)||
+      if (!valid(p)||p.mode!=="magi2"&&!state.models.some(m=>m.name===p.model)||
           p.lora_name&&!state.loras.some(l=>l.name===p.lora_name)) throw Error();
       for(const id of new Set(assets(p))){
         if (!(await fetch(API+"/api/asset/"+encodeURIComponent(id),{method:"HEAD"})).ok) throw Error();

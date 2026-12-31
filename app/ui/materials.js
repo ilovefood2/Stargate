@@ -300,6 +300,8 @@
     }
     const refs=state.refAssets;
     const bound=refs.videos.filter(v=>v.audioPath).length;
+    const magi=window.magiStudio?.active?.();
+    if(magi&&target.startsWith("audio-"))fail("MAGI-2 不支持绑定音轨，请解绑并添加为独立音频。");
     if(target.startsWith("audio-")){
       const slot=refs.videos[Number(target.slice(6))];
       if(!slot||items.length!==1||items[0].kind!=="audio")fail("请选择一条要绑定的音频");
@@ -310,9 +312,9 @@
       for(const [key,limit] of Object.entries(REF_LIMITS)){
         const count=items.filter(i=>i.kind+"s"===key).length;
         if(refs[key].length+count+(key==="audios"?bound:0)>limit)
-          fail("参考生成最多 9 张图片、4 条视频、3 条音频（含绑定音轨）");
+          fail(magi?"多素材参考 · 最多 9 张图片、3 段视频、3 段独立音频。":"参考生成最多 9 张图片、4 条视频、3 条音频（含绑定音轨）");
       }
-      if(Object.values(refs).flat().length+items.length+bound>12)
+      if(!magi&&Object.values(refs).flat().length+items.length+bound>12)
         fail("Metal 参考素材总量最多 12 份，请减少所选素材");
       for(const i of items){
         const entry={path:i.path,file:{name:i.name}};

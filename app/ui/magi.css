@@ -1,33 +1,56 @@
-#magiButton,#magiStudio button,#magiStudio input,#magiStudio select,#magiStudio textarea {
+#magiButton,:is(#magiStudio,#mgInline) button,:is(#magiStudio,#mgInline) input,:is(#magiStudio,#mgInline) select,:is(#magiStudio,#mgInline) textarea {
   box-sizing:border-box; min-width:0; border:1px solid var(--border-light); border-radius:8px;
   padding:8px 10px; font:inherit; color:var(--text); background:var(--panel-2);
 }
-#magiButton,#magiStudio button,#magiStudio select {cursor:pointer}
+#magiButton,:is(#magiStudio,#mgInline) button,:is(#magiStudio,#mgInline) select {cursor:pointer}
 #magiButton {display:inline-flex; white-space:nowrap; font-size:12px; padding:6px 9px; background:var(--accent-glow); color:var(--accent-text)}
 #magiStudio {margin:auto; padding:0; color:var(--text); background:var(--panel,#141827); border:1px solid var(--border-light); border-radius:20px;
   font-size:13px; max-height:90vh; width:min(680px,92vw); box-shadow:0 28px 96px #0007;}
 #magiStudio::backdrop {background:#050610a8;backdrop-filter:blur(5px)}
-#magiStudio [hidden]{display:none!important}
-#mgForm {display:grid; gap:15px; padding:24px}
-#mgForm header,#mgForm nav,#mgForm footer,#mgForm .mgLine {display:flex; align-items:center; gap:12px;flex-wrap:wrap}
-#mgForm header div,#mgForm footer small {margin-right:auto}
+:is(#magiStudio,#mgInline) [hidden]{display:none!important}
+.mgForm {display:grid; gap:15px; padding:24px}
+.mgForm header,.mgForm nav,.mgForm footer,.mgForm .mgLine {display:flex; align-items:center; gap:12px;flex-wrap:wrap}
+.mgForm header div,.mgForm footer small {margin-right:auto}
 #mgTitle{font-size:23px;margin:3px 0 0}
-#mgTitle span,#mgForm small,#mgForm p,#mgDims{color:var(--muted,#9ca5bd); font-size:12px; line-height:1.6; font-weight:400}
-#mgForm p {margin:0}
-#mgForm nav{padding:4px;border-radius:12px;background:#8088b013;gap:4px}
-#mgForm nav button {flex:1;background:transparent;border-color:transparent;color:var(--muted,#9ca5bd)}
-#mgForm nav button[aria-pressed=true]{background:var(--accent-glow);color:var(--accent-text);border-color:var(--border-light)}
-#mgForm section,#mgForm .mgGrid,#mgForm label {display:grid;gap:12px;min-width:0}
-#mgForm label {font-size:12px;gap:6px}
-#mgForm .mgLine label{display:flex;align-items:center}
-#mgForm .mgGrid {grid-template-columns:repeat(3,minmax(0,1fr))}
-#mgForm .mgGrid :is(select,input){width:100%;height:36px}
-#mgForm .mgLine input[type=number]{width:92px}
-#mgForm textarea {font-size:14px;line-height:1.55;resize:vertical;max-height:25vh}
-#mgForm #mgSubmit {background:#7151d5;color:white;padding:10px 20px;font-weight:600}
-#mgForm #mgSubmit:disabled {opacity:.45;cursor:default}
-#mgForm #mgError {color:#ef9c75;font-size:12px;line-height:1.5}
-#mgError:empty{display:none}
-#mgForm button:hover:not(:disabled),#magiButton:hover{border-color:var(--accent-text)}
-#mgDims{margin-left:auto;font-variant-numeric:tabular-nums}
-@media(max-width:580px){#mgForm .mgGrid{grid-template-columns:1fr 1fr}#mgForm{padding:16px}}
+#mgTitle span,.mgForm small,.mgForm p,.mgDims{color:var(--muted,#9ca5bd); font-size:12px; line-height:1.6; font-weight:400}
+.mgForm p {margin:0}
+.mgForm nav{padding:4px;border-radius:12px;background:#8088b013;gap:4px}
+.mgForm nav button {flex:1;background:transparent;border-color:transparent;color:var(--muted,#9ca5bd)}
+.mgForm nav button[aria-pressed=true]{background:var(--accent-glow);color:var(--accent-text);border-color:var(--border-light)}
+.mgForm section,.mgForm .mgGrid,.mgForm label {display:grid;gap:12px;min-width:0}
+.mgForm label {font-size:12px;gap:6px}
+.mgForm .mgLine label{display:flex;align-items:center}
+.mgForm .mgGrid {grid-template-columns:repeat(3,minmax(0,1fr))}
+.mgForm .mgGrid :is(select,input){width:100%;height:36px}
+.mgForm .mgLine input[type=number]{width:92px}
+.mgForm textarea {font-size:14px;line-height:1.55;resize:vertical;max-height:25vh}
+.mgForm #mgSubmit {background:#7151d5;color:white;padding:10px 20px;font-weight:600}
+.mgForm #mgSubmit:disabled {opacity:.45;cursor:default}
+.mgForm .mgError {color:#ef9c75;font-size:12px;line-height:1.5}
+.mgError:empty{display:none}
+.mgForm button:hover:not(:disabled),#magiButton:hover{border-color:var(--accent-text)}
+.mgDims{margin-left:auto;font-variant-numeric:tabular-nums}
+@media(max-width:580px){.mgForm .mgGrid{grid-template-columns:1fr 1fr}.mgForm{padding:16px}}
+
+/* Keep the H3 controls mounted so a visit to MAGI never changes their inputs. */
+body.magi-active :is(#secParams,#activeModelPath,#modelMeta,#advBody,#btnAdvToggle,#remixPreset,
+ #h3Precision,#checkupBanner,#macExport,#rmBox,#woFaceRow,#woRefHelp,#sgBoardOpen,#refVideos + div,
+ .ref-group-sub,.ref-audio-slot:not(.has-audio)){display:none!important}
+body.magi-active #refImages + div:not(:has(input:checked)){display:none!important}
+#mgInline[hidden],#miSummary[hidden],#miStatus[hidden]{display:none!important}
+#miSummary{
+ display:block;width:100%;margin-top:9px;cursor:pointer;border:none;border-radius:8px;
+ font:inherit;font-size:12px;line-height:1.5;color:var(--accent-text);background:var(--accent-glow);
+ text-align:left;padding:8px 10px;overflow-wrap:anywhere;
+}
+#miSummary.warning{color:var(--text)}
+#miStatus{margin:7px 0 0;line-height:1.55;font-size:12px;color:var(--red)}
+#mgInline .mgForm .mgError{overflow-wrap:anywhere}
+#mgInline .mgForm{padding:0;gap:10px;min-width:0}
+#mgInline .mgGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#mgInline .mgLine{gap:10px 14px}
+#mgInline #miChange{margin-left:auto;color:var(--accent-text);background:transparent}
+#mgInline .mgError{color:var(--red)}
+#mgInline label{color:var(--text)}
+#mgInline input[type=checkbox]{padding:0;accent-color:var(--accent)}
+#mgInline p,#mgInline .mgDims{color:var(--muted);overflow-wrap:anywhere}

@@ -76,6 +76,11 @@ function syncGenerateButton() {
       : "本地服务尚未就绪，请稍候…"),
     ($("btnStop").textContent = t > 1 ? "全部停止 · " + t : "停止生成"),
     ($("btnStop").style.display = t ? "block" : "none"));
+  if(window.magiStudio?.active?.()){
+    e.disabled ||= window.magiStudio.blocked();
+    if(!mediaImports.size)$("genLabel").textContent=window.stargateCompute.provider()==="local"?"生成 MAGI-2 视频":"核对 MAGI-2 云端任务";
+    if($("miError").textContent)e.title=$("miError").textContent;
+  }
 }
 async function checkService() {
   if(state.checkingService)return state.checkingService;
@@ -168,6 +173,7 @@ function syncModelToMode() {
   selectModelForMode();
 }
 function updateModelMeta() {
+  if(window.magiStudio?.sync?.())return;
   const e = state.models.find((e) => e.name === $("modelSelect").value);
   if (((state.currentModel = e || null), updatePathLabel(e), !e))
     return void ($("modelMeta").textContent = "");
@@ -211,8 +217,10 @@ function updateModelMeta() {
   window.precisionStudio?.modelChanged(e);
   $("stepsVal").textContent = $("steps").value;
   updateAdapters(true);
+  window.magiStudio?.resumeH3?.(e);
 }
 function updateAdapters(reset = false) {
+  if(window.magiStudio?.active?.())return;
   if (window.precisionStudio?.active())queueMicrotask(window.precisionStudio.display);
   studioTools.sync();
   const model = state.currentModel;
@@ -553,6 +561,7 @@ const localMediaURL=id=>API+"/api/asset/"+encodeURIComponent(id);
 function setFrame(slot,id){
   invalidateMediaImport(slot);
   uploaded[slot]=id;
+  window.magiStudio?.refresh?.();
   const target=$(slot==="first"?"thumbFirst":"thumbLast");
   if(!id){target.textContent="+";return}
   const img=new Image();
@@ -751,7 +760,7 @@ function bindVigglePanel() {
       }),
     ));
 }
-const REF_LIMITS = { images: 9, videos: 4, audios: 3 };
+const REF_LIMITS = { images: 9, get videos(){return window.magiStudio?.active?.()?3:4}, audios: 3 };
 function refTag(e, t) {
   if ("images" === e) return `<Picture ${t + 1}>`;
   if ("videos" === e) return `<Video ${t + 1}>`;
@@ -855,7 +864,7 @@ function isFileDrag(e) {
 async function handleRefFiles(kind, input, slot=-1) {
   const list=state.refAssets[kind],old=list[slot];
   const replace=old && input.length===1;
-  const files=Array.from(input).filter(f=>isKindFile(f,kind)).slice(0,replace?1:REF_LIMITS[kind]-list.length);
+  const files=Array.from(input).filter(f=>isKindFile(f,kind)).slice(0,replace?1:Math.max(0,REF_LIMITS[kind]-list.length));
   if(!files.length)return toast(list.length>=REF_LIMITS[kind]?"素材数量已达上限":"请检查素材类型","error");
   const ticket=beginMediaImport("refs-"+kind+"-"+slot);
   try{
@@ -898,7 +907,7 @@ function renderRefs() {
   scheduleTiming();
   const e = state.refAssets;
   (($("refImgCount").textContent = `${e.images.length} / 9`),
-    ($("refVidCount").textContent = `${e.videos.length} / 4`),
+    ($("refVidCount").textContent = `${e.videos.length} / ${REF_LIMITS.videos}`),
     ($("refAudCount").textContent = `${e.audios.length} / 3`));
   $("refImages").innerHTML =
     e.images.map((e, t) => refCardHTML("images", t, e)).join("") + addCardHTML("images");
@@ -922,6 +931,7 @@ function renderRefs() {
       })
       .join("") + addCardHTML("audios");
   workspaceTools.references();
+  window.magiStudio?.refresh?.();
 }
 function refCardHTML(e, t, a) {
   const s = refTag(e, t);
@@ -953,6 +963,10 @@ async function clearVram() {
 function videoDraft(forBoard=false) {
   requireMediaReady();
   if(state.catalogLoading)throw Error("正在同步模型，请稍候");
+  if(window.magiStudio?.active?.()){
+    if(forBoard)throw Error("分镜功能需要 H3 模型");
+    return window.magiStudio.draft();
+  }
   if(window.precisionStudio?.active() && !window.precisionStudio.available())
     throw Error("BF16 高清需要 Hyperstack 标准 CUDA，请复核计算资源");
   currentModeModel();
@@ -1006,6 +1020,7 @@ function videoDraft(forBoard=false) {
 async function generate() {
   if(state.submitting||state.catalogLoading)return;
   if (!state.serviceReady) return void toast("服务尚未就绪，请稍候…", "error");
+  if(window.magiStudio?.active?.())return window.magiStudio.submit();
   const e = currentModeModel();
   if ((!e || e.available===false) && !videoCloud.active())
     return void toast(variantForMode(state.mode)==="ref2va"?"请在模型路径中配置 Ref2VA":"请在模型路径中配置 FL2VA","error");
@@ -1271,7 +1286,8 @@ async function cancelVideoJobs(ids) {
 function stop() { return cancelVideoJobs([...state.activeJobs]); }
 function reuseSettings(e) {
   if (e) {
-    if(e.mode==="magi2" || e.magi_refine_source)return window.magiStudio.open(e);
+    if(e.mode==="magi2")return window.magiStudio.restore(e);
+    if(e.magi_refine_source)return window.magiStudio.open(e);
     if(e.model && e.model===window.precisionStudio?.model &&
        (window.stargateCompute?.provider?.()!=="hyperstack" || window.stargateCompute.tela?.()))
       return toast("复用 BF16 前请先选择 Hyperstack 标准 CUDA","error");
@@ -1286,7 +1302,7 @@ function reuseSettings(e) {
           .querySelectorAll(".seg")
           .forEach((t) => t.classList.toggle("active", t.dataset.mode === e.mode)),
         updateModeUI()),
-      selectModelForMode(true,e.model||""),
+      selectModelForMode(!window.magiStudio?.active?.(),e.model||""),
       void 0 !== e.prompt &&
         (($("prompt").value = e.prompt), ($("charCount").textContent = e.prompt.length + " 字")),
       e.width && e.height)

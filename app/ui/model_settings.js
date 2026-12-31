@@ -25,6 +25,7 @@ async function loadModels() {
       if (group.childElementCount) select.appendChild(group);
     }
     if (!state.models.length) select.appendChild(new Option("未找到模型", ""));
+    window.magiStudio?.addOption?.(select);
     selectModelForMode(false);
   } catch (e) {
     toast("加载模型失败 · " + e.message, "error");
@@ -53,6 +54,17 @@ function selectModelForMode(keepCurrent = true, requested = "") {
     const model = state.models.find(m => m.name === opt.value);
     if (model) opt.disabled = !acceptsModel(model);
   }
+  const magi=window.magiStudio;
+  const entry=magi?.id && [...$("modelSelect").options].find(o=>o.value===magi.id);
+  if(entry){
+    entry.disabled=!magi.supports(state.mode);
+    if(!entry.disabled && state.expertMode && (requested===magi.id || (!requested && keepCurrent && magi.active()))){
+      $("modelSelect").value=magi.id;
+      updateModelMeta();
+      return;
+    }
+    if(entry.disabled && magi.active())toast("此模式不支持 MAGI-2，已切回 H3");
+  }
   const options = state.models.filter(acceptsModel);
   const current = keepCurrent && state.expertMode && options.find((m) => m.name === state.currentModel?.name);
   const choice =
@@ -66,6 +78,7 @@ function selectModelForMode(keepCurrent = true, requested = "") {
   if (state.currentModel !== choice || !choice || requested) updateModelMeta();
 }
 function currentModeModel() {
+  if(window.magiStudio?.active?.())return null;
   const picked=state.models.find(m=>m.name===$("modelSelect").value);
   if(!acceptsModel(picked) || picked!==state.currentModel) {
     selectModelForMode(true, acceptsModel(picked)?picked.name:"");
@@ -110,13 +123,14 @@ function showConfiguredNames() {
 }
 async function refreshConfiguredModels() {
   const previous = state.currentModel;
+  const magi=window.magiStudio?.active?.();
   const old = {};
   for (const k of ["sampler", "steps", "loraSelect", "clipSelect"]) old[k] = $(k).value;
   await loadModels();
   await loadLoras();
   await loadSelects();
   showConfiguredNames();
-  selectModelForMode(false);
+  selectModelForMode(false,magi?window.magiStudio.id:"");
   updateModelMeta();
   if (
     state.expertMode &&

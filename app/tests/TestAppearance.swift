@@ -23,14 +23,22 @@ let setup = """
 window.errors = [];
 window.onerror=(msg,url,n)=>{errors.push(msg+" line "+n)};
 window.studioPreferences={theme:"light",language:"zh-Hans",expert:"1"};
+let mockAccounts={};
 window.fetch=async (url,req)=>({ok:true,json:async()=>{
+  if(url.endsWith("/models"))return {models:[{name:"mock",family:"minimax-h3",variant:"fl2va",available:true,label:"H3",format:"gguf",path:"mock"}],paths:{}};
+  if(url.endsWith("/magi2-status"))return {ready:false,message:"No local weights"};
   if(url.endsWith("/glimmer")){
     const body=JSON.parse(req.body);
     if(body.action==="check")return {ready:true,vision:true};
     if(body.action==="test")return {model:"mock-glimmer",connected:true};
-    if(body.action==="save")return {provider:body.provider,endpoint:body.endpoint,model:body.model,deepModel:body.deepModel,hasKey:true};
+    if(body.action==="save"){
+      if(body.key)mockAccounts[body.provider]=true;
+      return {provider:body.provider,endpoint:body.endpoint,model:body.model,deepModel:body.deepModel,
+        hasKey:!!mockAccounts[body.provider],keys:{...mockAccounts}};
+    }
     if(body.action==="start")return {state:"done",text:"Mock answer"};
-    return {provider:"local",endpoint:"",model:"",deepModel:"deepseek-flash",hasKey:false};
+    mockAccounts={};
+    return {provider:"local",endpoint:"",model:"",deepModel:"deepseek-flash",hasKey:false,keys:{}};
   }
   if(url.endsWith("/images"))return {items:[],model:{label:"Qwen-Image 2.1",path:"test",bytes:1}};
   if(url.endsWith("/materials"))return {groups:[],items:Array.from({length:110},(_,i)=>({
@@ -56,7 +64,7 @@ let checks = """
    ensure(ratio>=4.5,q+" contrast "+ratio);
  }
  const tick=()=>new Promise(resolve=>setTimeout(resolve,30));
- bindEvents();bindInspiration();await loadPromptLibrary();
+ bindEvents();bindInspiration();await loadPromptLibrary();await loadModels();applyExpertMode();
  for(const language of ["zh-Hans","en"]){
   setInterfaceLanguage(language);
   for(const theme of ["light","dark","light"]){
@@ -72,6 +80,15 @@ let checks = """
      ensure(css(q).colorScheme===theme,q+" color scheme "+css(q).colorScheme);
    }
    ensure($("woTheme").value===theme,"preference");
+   $("modelSelect").value="magi2_qtip_2bit";$("modelSelect").dispatchEvent(new Event("change"));await tick();
+   ensure(css("#secParams").display==="none"&&$("miPlan").offsetHeight>50,"MAGI switch");
+   ensure($("btnGenerate").disabled&&$("miStatus").offsetHeight>0,"Mac status");
+   ensure($("mgInline").scrollWidth<=$("mgInline").clientWidth+1,"MAGI panel overflow");
+   readable("#miSeed");readable("#miStatus","aside.controls");readable("#miSummary","aside.controls");
+   $("miSteps").value="16";$("miSteps").dispatchEvent(new Event("change",{bubbles:true}));
+   ensure($("miPowerLabel").offsetHeight===0&&$("miPower").disabled,"MAGI power");
+   $("modelSelect").value="mock";$("modelSelect").dispatchEvent(new Event("change"));
+   ensure(css("#mgInline").display==="none"&&$("secParams").offsetHeight>0,"H3 switch");
    for(const q of ["body",".topbar","#sgOptions","#pathDialog","#sgBoard","#sgMcpPanel","#sgSkills","#sgFilm","#rfDialog"])surface(q);
    readable("#sgMcpPanel p","#sgMcpPanel");readable("#pathSave");
    $("btnInspiration").click();
@@ -115,8 +132,12 @@ let checks = """
      ensure($("glChoose").disabled&&!$("glSend").disabled,"DeepSeek Pro text only");
      $("glInput").value="Ask";await $("glSend").onclick();
      ensure($("glResult").value==="Mock answer","reply review");
-     $("glDeepModel").value="deepseek-flash";$("glDeepModel").onchange();
-     await $("glSave").onclick();
+     $("glDeepModel").value="deepseek-flash";await $("glDeepModel").onchange();
+     ensure(!$("glTest").disabled&&!$("glSend").disabled,"saved key follows DeepSeek model");
+     for(const target of ["local","lan","deepseek"]){
+       provider.value=target;await provider.onchange();
+       if(target!=="local")ensure(!$("glSecret").value&&!$("glTest").disabled&&!$("glSend").disabled,"restore "+target);
+     }
      ensure(!$("glChoose").disabled&&$("glimmerPanel").scrollWidth<=$("glimmerPanel").clientWidth+1,"Flash image and width");
      $("glClose").click();await tick();
      $(nested?"imMedia":"mediaBrowse").click();await tick();

@@ -152,14 +152,24 @@ class Assistant:
         if action=="save":
             config=remote.save(body)
         elif action=="forget":
-            require(config["provider"]!="local","助手设置无效")
+            require(config["provider"]!="local" and remote.parse(body)==config,"请先保存连接设置")
             remote.credential("forget",config)
         elif action=="test":
             require(config["provider"]!="local" and remote.parse(body)==config,"请先保存连接设置")
             return dict(connected=True,model=remote.run(config))
         else:
             require(action=="settings","助手设置无效")
-        return dict(config,hasKey=config["provider"]!="local" and remote.credential("has",config))
+        # Availability belongs to an account, independent of the selected model.
+        # A locked or inaccessible inactive account must not disable the others.
+        keys = {}
+        for provider in ("deepseek", "lan"):
+            if provider == "lan" and not config["endpoint"]:
+                continue
+            try:
+                keys[provider] = remote.credential("has", dict(config, provider=provider))
+            except ValueError:
+                keys[provider] = None
+        return dict(config,hasKey=bool(keys.get(config["provider"])),keys=keys)
 
     def handle(self, body, occupied):
         with self.lock:

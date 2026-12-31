@@ -112,6 +112,11 @@
   function dirty(){
     return !!secret.value||Object.entries(values()).some(([k,v])=>v!==saved[k]);
   }
+  function savedKey(){
+    const p=provider.value;
+    if(p==="local"||p==="lan"&&endpoint.value.trim()!==saved.endpoint)return false;
+    return saved.keys ? saved.keys[p] : p===saved.provider&&saved.hasKey;
+  }
   function load(data){
     saved=data;
     provider.value=data.provider||"local";
@@ -124,30 +129,36 @@
   function display(){
     const lan=provider.value==="lan",deep=provider.value==="deepseek",here=!lan&&!deep;
     const changed=dirty(),pro=deep&&$("glDeepModel").value==="deepseek-v4-pro";
-    ready=here?!!local.ready:!changed&&(!deep||saved.hasKey);
+    const key=savedKey();
+    ready=here?!!local.ready:!changed&&key!==null&&(!deep||!!key);
     vision=here?!!local.vision:!pro;
     if(!vision)$("glUse").checked=false;
     $("glRemote").hidden=here;$("glLan").hidden=!lan;$("glDeep").hidden=!deep;
     $("glAddress").textContent=deep?"api.deepseek.com · "+$("glDeepModel").value:lan?endpoint.value:"";
     $("glPlain").hidden=!lan||!endpoint.value||/^https:\/\//i.test(endpoint.value);
-    secret.placeholder=!changed&&saved.hasKey?tr("已保存，留空沿用","Saved. Leave blank to reuse"):lan?tr("可选","Optional"):tr("必填","Required");
+    secret.placeholder=key?tr("已保存，留空沿用","Saved. Leave blank to reuse"):key===null?tr("钥匙串不可用","Keychain unavailable"):lan?tr("可选","Optional"):tr("必填","Required");
     $("glLocal").textContent=here?"本机运行 · 回复后释放内存":lan?"通过局域网发送文字和勾选的图片":
       pro?tr("DeepSeek 官方 API · 仅发送文字，按用量计费","DeepSeek API · Text only, usage charges apply"):"DeepSeek 官方 API，按用量计费。发送的文字和勾选的图片会离开本机。";
     $("glSend").textContent=here?"发送":deep?tr("发送到 DeepSeek","Send to DeepSeek"):tr("发送到局域网","Send to LAN");
     $("glSettings").open=!here;
     note(here?(!ready?"请连接 Data 磁盘并检查 Glimmer 模型":!vision?"未找到视觉模型，仍可输入文字":""):
-        changed?"切换或修改后请先保存设置":!ready?"请先保存 DeepSeek API Key":"",!ready&&!changed);
+        key===null?"请检查 macOS 钥匙串访问权限":changed?"切换或修改后请先保存设置":!ready?"请先保存 DeepSeek API Key":"",!ready&&!changed);
     controls(false);
   }
   provider.onchange=()=>{
     secret.value="";endpoint.value=saved.endpoint||"";$("glModel").value=saved.model||"";
     $("glDeepModel").value=saved.deepModel||"deepseek-flash";$("glUse").checked=false;
     display();
-    if(provider.value==="local"&&saved.provider!=="local")configure("save");
+    if(provider.value!==saved.provider && (provider.value==="local" ||
+        (provider.value==="lan" ? saved.endpoint && savedKey()!==null : savedKey())))
+      return configure("save");
   };
   endpoint.oninput=()=>{secret.value="";display()};
   for(const el of [secret,$("glModel"),$("glDeepModel")])el.oninput=display;
-  $("glDeepModel").onchange=display;
+  $("glDeepModel").onchange=()=>{
+    display();
+    if(provider.value==="deepseek"&&savedKey()&&!secret.value&&dirty())return configure("save");
+  };
   async function configure(action){
     if(busy||configuring)return;
     const now=session;
@@ -177,7 +188,7 @@
     const locked=busy||configuring;
     for(const id of ["glProvider","glEndpoint","glModel","glDeepModel","glSecret","glSave"])$(id).disabled=locked;
     $("glTest").disabled=locked||dirty()||!ready;
-    $("glForget").hidden=dirty()||!saved.hasKey;
+    $("glForget").hidden=dirty()||!savedKey();
     $("glForget").disabled=locked;
     $("glSend").disabled=locked||!ready;
     $("glSend").hidden=busy;

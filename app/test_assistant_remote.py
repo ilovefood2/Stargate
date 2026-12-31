@@ -54,6 +54,34 @@ class RemoteAssistant(unittest.TestCase):
         self.assertFalse(r.credential("has",self.deep))
         self.assertTrue(r.credential("has",self.lan))
 
+    def test_saved_accounts_across_switches(self):
+        for profile,key in [(self.lan,"lan-secret"),(self.deep,"deep-secret")]:
+            self.a.settings(dict(profile,action="save",key=key))
+        for profile in [dict(self.deep,provider="local"), self.lan,
+                        dict(self.deep,deepModel="deepseek-v4-pro"), self.deep]:
+            result=self.a.settings(dict(profile,action="save",key=""))
+            self.assertEqual(result["keys"],{"lan":True,"deepseek":True})
+            self.assertEqual(result["hasKey"],profile["provider"]!="local")
+            self.assertNotIn("secret",json.dumps(result)+r.CONFIG.read_text())
+        with self.assertRaises(ValueError):
+            self.a.settings(dict(self.lan,action="forget"))
+        self.assertEqual(r.credential("read",self.deep),"deep-secret")
+        result=self.a.settings(dict(self.lan,action="save",endpoint="10.0.0.128"))
+        self.assertEqual(result["keys"],{"lan":False,"deepseek":True})
+        self.assertEqual(r.credential("read",self.lan),"lan-secret")
+
+    def test_unavailable_keychain_is_not_a_missing_key(self):
+        def unavailable(action, config):
+            self.assertEqual(action, "has")
+            if config["provider"]=="deepseek":
+                raise ValueError("unavailable")
+            return True
+        r.save(self.lan)
+        with patch.object(r,"credential",side_effect=unavailable):
+            result=self.a.settings({"action":"settings"})
+            self.assertEqual(result["keys"],{"lan":True,"deepseek":None})
+            self.assertTrue(result["hasKey"])
+
     def test_remote_while_rendering_and_endpoint_isolation(self):
         for profile,destination in ((self.lan,self.lan["endpoint"]),(self.deep,r.DEEPSEEK)):
             self.a.settings(dict(profile,action="save",key="fixture"))

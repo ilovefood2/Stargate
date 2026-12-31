@@ -7,7 +7,8 @@
     lora_strength:"swWeight",swap_window:"swWindow",swap_start:"swStart",swap_end:"swEnd",swap_expand:"swExpand"};
   const normal={model:"modelSelect",lora_name:"loraSelect",lora_strength:"loraStrength",prompt:"prompt",seed:"seed",width:"width",height:"height",steps:"steps",sampler_name:"sampler"};
   const still={prompt:"imPrompt",steps:"imSteps",seed:"imSeed",sheet_size:"imSheetSize"};
-  const controls=()=>imageStudio.open?still:state.mode==="viggle"?swap:normal;
+  const magi={model:"modelSelect",prompt:"prompt",seed:"miSeed",steps:"miSteps",seconds:"miSec"};
+  const controls=()=>imageStudio.open?still:state.mode==="viggle"?swap:window.magiStudio?.active?.()?magi:normal;
   const read=map=>Object.fromEntries(Object.entries(map).map(([k,id])=>{
     const el=$(id);
     return [k,el.type==="checkbox"?el.checked:["number","range"].includes(el.type)?el.valueAsNumber:el.value];
@@ -35,6 +36,9 @@
     if(imageStudio.open)return {tab:"image",...read(still),character_sheet:$("imSheet").checked,images:imState.refs.map(x=>x.path),engine:imEngine()};
     const refs=Object.fromEntries(Object.entries(state.refAssets).map(([k,a])=>[k,a.map(x=>x.path)]));
     const result={tab:state.mode,...read(controls()),board:stargateBoard.status()};
+    if(window.magiStudio?.active?.())return {...result,aspect:$("miAspect").value,resolution:+$("miRes").value,
+      fps:+$("miFps").value,steps:+$("miSteps").value,magi_lora:$("miPower").disabled?0:+$("miPower").value,
+      magi_second:$("miSecond").checked,assets:state.mode==="ref2v"?refs:state.mode==="i2v"?{first:uploaded.first}:{}};
     if(state.mode==="viggle")return {...result,source:state.viggle.source?.path,portraits:state.viggle.refs.map(x=>x?.path),short_edge:+$("vgQuality").querySelector(".active")?.dataset.se};
     return {...result,seconds:$("duration").value,assets:state.mode==="ref2v"?refs:{...uploaded}};
   }
@@ -92,9 +96,15 @@
         require(imageStudio.open,"Open Image Studio first");
         $(character_sheet?"imSheet":"imAuto").checked=true;imControls();
       }
+      if(!imageStudio.open && state.mode!=="viggle" && window.magiStudio?.id &&
+          (fields.model||$("modelSelect").value)===window.magiStudio.id){
+        require(state.expertMode&&short_edge==null,"Select Expert mode and a MAGI-2 generation mode first");
+        patch(magi,seconds==null?fields:{...fields,seconds});
+        return form();
+      }
       if(seconds!=null)require(!imageStudio.open&&state.mode!=="viggle"&&!$("lvOn").checked&&seconds>=.21&&seconds<=15,"Set duration in regular video mode");
       if(short_edge!=null)require(!imageStudio.open&&state.mode==="viggle"&&[480,576,736].includes(short_edge),"Invalid swap short edge");
-      patch(controls(),fields);
+      patch(controls()===magi?normal:controls(),fields);
       if(seconds!=null)restoreTiming({seconds});
       if(short_edge!=null)$("vgQuality").querySelector('[data-se="'+short_edge+'"]').click();
       return form();
