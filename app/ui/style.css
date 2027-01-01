@@ -2886,3 +2886,7 @@ html:lang(en) .vg-skel { flex-wrap: wrap; }
 #imManualRearReview label{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.5}
 #imManualRearReview label input{flex:none;margin-top:3px}
 #imManualRearFinish{margin-top:8px}
+
+#imageStudio .im-preset-actions,#imageStudio #imPresetReview .im-row{flex-wrap:wrap}
+#imageStudio #imPresetSummary{overflow-wrap:anywhere;max-height:104px;overflow:auto}
+#scmPresetSummary{overflow-wrap:anywhere;max-height:104px;overflow:auto}

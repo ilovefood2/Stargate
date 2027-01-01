@@ -95,8 +95,9 @@
       if(before?.id!==pending.id)hideConfig();
       const s=pending.settings,r=s.refs;
       const ids=r?[...r.images,...r.videos.map(v=>v.video),...r.audios]:[s.image_path,s.last_image_path].filter(Boolean);
-      set("Contents",[s.model,s.mode+" · "+s.width+" × "+s.height+" · "+s.seconds+" s · "+
-          (s.lora_name?"Pika · ":"")+"Euler "+s.steps+" · Seed "+s.seed,...ids,"",s.prompt].join("\n"));
+      set("Contents",[s.model,s.requested_runtime?("Hyperstack · "+s.requested_gpu+" · "+tr("需先选同一节点","Select the matching node first")):"",
+          s.mode+" · "+s.width+" × "+s.height+" · "+s.seconds+" s · "+
+          (s.lora_name?"Pika · ":"")+(s.mode==="diffusers_video"?"UniPC ":"Euler ")+s.steps+" · Seed "+s.seed,...ids,"",s.prompt].filter(Boolean).join("\n"));
     }else set("Contents","");
   }
   async function request(action,id){
@@ -114,6 +115,7 @@
         $("sgMcpSetup").hidden=false;
       }
       if(result.accepted){
+        if(!draftMatches(result.accepted))throw Error(tr("计算环境或模型已变化；未载入草稿。请重新发起。","Compute or model changed; draft was not loaded. Stage again."));
         reuseSettings(result.accepted);
         if(result.accepted.mode==="ref2v")renderRefs();
         sheet.close();
@@ -132,7 +134,7 @@
     set("Close",tr("关闭","Close"));
     set("Explain",tr("启用后，持有配置的本机 MCP 客户端可查看队列进度、模型名称、作品参数及可见素材的编号、类型和大小，也可提交一份视频草稿。默认不提供原提示词、媒体内容或文件路径。仅连接可信客户端，外部助手可能将收到的信息传到其服务。",
       "Local clients with this configuration can read queue progress, model names, video settings, visible media IDs, types and sizes, and stage one video draft. By default, existing prompts, media contents and file paths stay private. Use trusted clients only. They may forward metadata to their provider."));
-    set("ControlLabel",tr("允许本次会话控制工作台、读取提示词和日志、提交及取消本机任务","Allow workspace control, prompts, logs and local job submission or cancellation for this session"));
+    set("ControlLabel",tr("允许本次会话控制工作台、读取提示词和日志、提交及取消本机任务，并请求云端核对","Allow workspace control, prompts, logs, local jobs and cloud review requests for this session"));
     set("Guide",tr("选择与本机客户端匹配的格式，只合并或替换 stargate 条目后重新连接。包含临时密钥，请勿分享。关闭此窗口仍保持启用。停用或退出应用后密钥失效。",
       "Choose the matching format, merge only the stargate entry and reconnect. Keep the temporary key private. Closing this panel leaves the session active. Disabling MCP or quitting Stargate revokes the key."));
     set("Copy",tr("复制配置","Copy configuration"));
@@ -147,7 +149,7 @@
   };
   $("sgControl").onchange=()=>{
     if(busy){$("sgControl").checked=!$("sgControl").checked;return}
-    if($("sgControl").checked&&!confirm(tr("仅授权可信客户端。它可以读取提示词、参数和日志，修改工作台与偏好、操作素材与缓存、提交和取消本机任务。云端不会自动提交。","Trust this client? It can read prompts, settings and logs, edit the workspace and library, clear caches and submit or cancel local jobs. Cloud submissions stay manual."))){
+    if($("sgControl").checked&&!confirm(tr("仅授权可信客户端。它可以读取提示词、参数和日志，修改工作台与偏好、操作素材与缓存、提交和取消本机任务。云端仅打开需你亲自确认的上传和费用核对，不会自动提交。","Trust this client? It can read prompts, settings and logs, edit the workspace and library, clear caches and submit or cancel local jobs. Cloud requests only open a review; you approve uploads and costs manually."))){
       $("sgControl").checked=false;return;
     }
     request("control");
@@ -161,9 +163,19 @@
   $("sgMcpToggle").onclick=()=>request(enabled?"disable":"enable");
   $("sgMcpConfig").onclick=()=>request("config");
   $("sgMcpDismiss").onclick=()=>pending && request("reject",pending.id);
+  function draftMatches(s){
+    if(!s.requested_runtime)return state.models.some(m=>m.available&&m.name===s.model);
+    const target=videoCloud.publicTarget();
+    return !state.catalogLoading&&!state.submitting&&target.provider===s.requested_runtime&&target.standard&&
+      target.gpu===s.requested_gpu&&state.models.some(m=>m.available&&m.name===s.model&&m.family==="video-diffusers");
+  }
   $("sgMcpApply").onclick=()=>{
     if(!pending)return;
     const s=pending.settings;
+    if(s.requested_runtime&&!draftMatches(s)){
+      set("Warning",tr("请先在计算资源中选择草稿指定的 Hyperstack 标准 CUDA 显卡，核对节点并应用。不自动切换或租用。","Select, verify and apply the exact Hyperstack standard CUDA GPU named in this draft. No automatic switching or rental."));
+      return;
+    }
     if(!state.models.some(m=>m.available && m.name===s.model) ||
        (s.lora_name && !state.loras.some(l=>l.name===s.lora_name && l.available))){
       set("Warning",tr("草稿需要的模型已不可用，请检查模型路径。","Draft model unavailable. Check Model Paths."));

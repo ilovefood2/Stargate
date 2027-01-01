@@ -9,7 +9,7 @@ window.videoModelStudio=(()=>{
     <label>时长（秒）<input id="vmSec" class="input sm" type="number" min="0" step="any" required value="3"></label>
     <label>采样步数<input id="vmSteps" class="input sm" type="number" min="4" max="60" step="1" value="30"></label>
     <label>随机种子<input id="vmSeed" class="input sm" type="number" min="-1" max="2147483647" value="-1"></label>
-    <label>导出规格<select class="select sm" id="vmQuality"><option value="native">原始尺寸</option><option value="1080">1080p · 裁剪</option></select></label>
+    <label>导出规格<select class="select sm" id="vmQuality"><option value="native">原始尺寸</option><option value="720" hidden disabled>720p · 无缩放裁剪</option><option value="1080">1080p · 裁剪</option></select></label>
     </div>
     <div id="vmVace" hidden>
       <div class="vm-grid">
@@ -30,10 +30,11 @@ window.videoModelStudio=(()=>{
   setup.onclick=()=>videoCloud.configureSulphur();
   license.prepend(variantNote,setup);
   $("activeModelPath").after(license);
-  Object.assign(studioEnglish,{"横屏":"Landscape","竖屏":"Portrait","原始尺寸":"Native size","1080p · 裁剪":"1080p · cropped","其他视频模型":"Other video models","固定版本 Diffusers 目录，需要完整 SHA256 校验。":"Pinned Diffusers snapshot; complete checksum verification required.","H3 FL2VA · 固定版本 GGUF。":"H3 FL2VA · pinned GGUF.","分镜功能需要 H3 模型":"Storyboard currently requires H3.","当前分镜使用 H3 模型":"Storyboard currently requires H3."});
+  Object.assign(studioEnglish,{"720p · 无缩放裁剪":"720p · crop only","横屏":"Landscape","竖屏":"Portrait","原始尺寸":"Native size","1080p · 裁剪":"1080p · cropped","其他视频模型":"Other video models","固定版本 Diffusers 目录，需要完整 SHA256 校验。":"Pinned Diffusers snapshot; complete checksum verification required.","H3 FL2VA · 固定版本 GGUF。":"H3 FL2VA · pinned GGUF.","分镜功能需要 H3 模型":"Storyboard currently requires H3.","当前分镜使用 H3 模型":"Storyboard currently requires H3."});
   const model=()=>state.models.find(m=>m.name===pick.value);
   const active=()=>model()?.family==="video-diffusers";
   const vace=()=>model()?.name==="wan_vace_14b";
+  const wan22=()=>model()?.name==="wan22_ti2v_5b";
   const refNote=document.createElement("p");
   refNote.id="vmRefHint";refNote.className="info-note";refNote.hidden=true;
   $("refPanel").prepend(refNote);
@@ -44,7 +45,7 @@ window.videoModelStudio=(()=>{
     document.body.classList.toggle("vace-references",ref);
     document.body.classList.toggle("vace-no-audio",ref&&!state.refAssets.audios.length);
     const hd=$("vmRes").querySelector('[value="720"]');
-    hd.textContent=on?"720p · 1280 × 720":"720 class · 1280 × 704";
+    hd.textContent=on?"720p · 1280 × 720":wan22()?"HD native · 1280 × 736":"720 class · 1280 × 704";
     if(!on)return;
     $("vmCfgLabel").textContent=tr("提示词引导 CFG","Prompt guidance (CFG)");
     $("vmControlLabel").textContent=tr("VACE 控制强度","VACE conditioning");
@@ -103,7 +104,7 @@ window.videoModelStudio=(()=>{
   const sizes={preview:[320,192],480:[832,480],720:[1280,704]};
   const get=()=>{
     const resolution=$("vmRes").value, portrait=$("vmAspect").value==="portrait";
-    const [w,h]=vace()&&resolution==="720"?[1280,720]:sizes[resolution], seconds=Number($("vmSec").value), m=model(), fps=m?.fps||24;
+    const [w,h]=resolution==="720"&&(vace()||wan22())?[1280,vace()?720:736]:sizes[resolution], seconds=Number($("vmSec").value), m=model(), fps=m?.fps||24;
     return {resolution,portrait,width:portrait?h:w,height:portrait?w:h,seconds,steps:Number($("vmSteps").value),seed:Number($("vmSeed").value),length:Math.round(seconds*fps)+1,quality:$("vmQuality").value};
   };
   let priorKey="",lastModel="",settings={},regionsKey="";
@@ -154,6 +155,7 @@ window.videoModelStudio=(()=>{
     if(m.sulphur_bf16&&sulphurTarget())return sulphurTarget();
     if(cloud()&&(videoCloud.provider()==="deepinfra"||videoCloud.tela()))return tr("请选择标准 CUDA 节点（关闭 tela）","Choose a standard CUDA node with tela off.");
     if(vace()&&!cloud()&&!m.available)return tr("本机未安装 VACE。请选择 Hyperstack 标准 CUDA，确认后云端自动下载。","VACE is not installed locally. Choose Hyperstack standard CUDA for on-demand download.");
+    if(wan22()&&!cloud())return tr("Wan 2.2 TI2V 5B 请选择标准 CUDA 云端 GPU（如 A6000），无需本机下载。","Wan 2.2 TI2V 5B requires standard cloud CUDA (for example A6000); no Mac model download.");
     if(!cloud()&&!m.available)return m.local===false?tr("HunyuanVideo 仅支持 80GB 级云端 GPU","HunyuanVideo requires an 80GB-class cloud GPU."):tr("模型尚未完整安装或校验，请核对模型路径","Model is not installed/verified. Check Model Paths.");
     if(!licenseOK())return licenseKey()==="ltx"?tr("LTX v0.9 仅限学术/研究，请确认用途许可","Confirm LTX v0.9 academic/research use."):tr("请确认模型许可、实际使用地及云端节点地域","Confirm the license, actual user location and cloud node region.");
     if(!active())return "";
@@ -178,9 +180,14 @@ window.videoModelStudio=(()=>{
   function refresh(){
     vaceControls();updateLicense();
     if(active()){
-      const m=model(),p=get();
+      const m=model();
+      const crop=$("vmQuality").querySelector('[value="720"]');
+      crop.hidden=crop.disabled=!wan22()||$("vmRes").value!=="720";
+      if(crop.disabled&&$("vmQuality").value==="720")$("vmQuality").value="native";
+      const p=get();
       $("vmRes").querySelector('[value="720"]').disabled=m.name==="wan21"||!cloud();
       $("vmInfo").textContent=`${p.width} × ${p.height} · ${m.fps} fps · ${tr("无内置音轨","Silent video")} · ${cloud()?tr("提交前确认 GPU 与按需权重下载","Review GPU + on-demand model download before submission."):tr("本机 Metal/MPS，模型已校验后才可生成","Local MPS; verified model required.")}`;
+      if(wan22())$("vmInfo").textContent+=tr(" · 首次约 34.20 GB · Apache 2.0 · HD 为原生采样，720p 裁剪无放大"," · ~34.20 GB first download · Apache 2.0 · Native HD sampling, 720p crop without upscale");
       if(p.seconds>(cloud()?5:3))$("vmInfo").textContent+=tr(" · 自动分段，生成前核对。"," · Auto-split and review before rendering.");
       $("vmError").textContent=blockReason();
     }
@@ -198,7 +205,7 @@ window.videoModelStudio=(()=>{
     state.currentModel=m;
     updatePathLabel(m);
     if(lastModel!==m.name){
-      const p=settings[m.name]||{resolution:"480",portrait:false,seconds:3,steps:m.steps,seed:-1,quality:"native"};
+      const p=settings[m.name]||{resolution:wan22()&&cloud()?"720":"480",portrait:false,seconds:3,steps:m.steps,seed:-1,quality:"native"};
       $("vmRes").value=p.resolution;$("vmAspect").value=p.portrait?"portrait":"landscape";$("vmSec").value=p.seconds;
       $("vmSteps").value=p.steps;$("vmSeed").value=p.seed;$("vmQuality").value=p.quality;
       lastModel=m.name;
@@ -232,7 +239,7 @@ window.videoModelStudio=(()=>{
     const m=state.models.find(x=>x.name===p.model&&x.family==="video-diffusers");
     if(!m)return toast(tr("模型不在当前列表","Model not present in catalog."),"error");
     state.expertMode=true;applyExpertMode();
-    state.mode=m.name==="wan_vace_14b"&&m.modes.includes(p.vace_mode)?p.vace_mode:p.image_path?"i2v":"t2v";
+    state.mode=m.name==="wan_vace_14b"&&m.modes.includes(p.vace_mode)?p.vace_mode:m.name==="wan22_ti2v_5b"&&["t2v","i2v"].includes(p.preset_mode)?p.preset_mode:p.image_path?"i2v":"t2v";
     if(m.name==="wan_vace_14b"){
       $("vmCfg").value=p.guidance??5;$("vmControl").value=p.conditioning_scale??1;
       $("vmNegative").value=p.negative_prompt||"";

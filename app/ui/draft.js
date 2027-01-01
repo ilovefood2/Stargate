@@ -51,12 +51,12 @@ async function installVideoDraft() {
         !Number.isInteger(p.seed)||p.seed< -1||p.seed>=2147483648||
         !Number.isInteger(p.steps)||p.steps<1||p.steps>(p.mode==="diffusers_video"?60:40)||
         !assets(p).every(id=>/^[0-9a-f]{32}\.[a-z0-9]{2,6}$/.test(id))) return false;
-    if(p.mode==="diffusers_video")return ["wan21","wan_vace_14b","ltx","hunyuan"].includes(p.model)&&["preview","480","720"].includes(p.resolution)&&typeof p.portrait==="boolean"&&Number.isFinite(p.seconds)&&p.seconds>0&&
+    if(p.mode==="diffusers_video")return ["wan21","wan_vace_14b","wan22_ti2v_5b","ltx","hunyuan"].includes(p.model)&&["preview","480","720"].includes(p.resolution)&&typeof p.portrait==="boolean"&&Number.isFinite(p.seconds)&&p.seconds>0&&
       (p.model==="wan_vace_14b"?(
         p.vace_mode==="t2v"||p.vace_mode==="i2v"&&!!p.image_path||
         p.vace_mode==="flf2v"&&!!p.image_path&&!!p.last_image_path||
         p.vace_mode==="ref2v"&&p.refs?.images?.length<=3&&p.refs?.videos?.length<=2&&!!(p.refs.images.length+p.refs.videos.length)
-      ):(!p.image_path||p.model==="ltx"));
+      ):(!p.image_path||["ltx","wan22_ti2v_5b"].includes(p.model)));
     if (p.mode==="magi2") {
       const r=p.refs;
       return window.magiStudio?.isModel?.(p.model)&&r&&[r.images,r.videos,r.audios].every(Array.isArray)&&

@@ -120,6 +120,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"modelPicker")
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"videoDraft")
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"inspirationExport")
+        config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"videoPresetExport")
         config.mediaTypesRequiringUserActionForPlayback=[]
         web=WKWebView(frame:.zero,configuration:config)
         web.uiDelegate=self
@@ -294,6 +295,26 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage,
                                replyHandler:@escaping(Any?,String?)->Void) {
         // Never inject a private draft into document-start scripts or expose it to other pages.
+        if message.name=="videoPresetExport" {
+            guard message.frameInfo.isMainFrame, let endpoint=endpoint, web.url==endpoint,
+                  message.frameInfo.request.url==endpoint, let text=message.body as? String,
+                  text.utf8.count <= 1024*1024,
+                  let record=(try? JSONSerialization.jsonObject(with:Data(text.utf8))) as? [String:Any],
+                  record["stargate_preset"] as? String=="generation",record["version"] as? Int==2,
+                  let kind=record["kind"] as? String, ["video","image"].contains(kind),
+                  record["model"] is String else {
+                replyHandler(nil,"Invalid video preset");return
+            }
+            let panel=NSSavePanel()
+            panel.allowedContentTypes=[.json]
+            panel.nameFieldStringValue="Stargate-Generation-Preset.json"
+            panel.beginSheetModal(for:window){ result in
+                guard result == .OK, let url=panel.url else {replyHandler(false,nil);return}
+                do {try Data(text.utf8).write(to:url,options:.atomic);replyHandler(true,nil)}
+                catch {replyHandler(nil,error.localizedDescription)}
+            }
+            return
+        }
         if message.name=="inspirationExport" {
             guard message.frameInfo.isMainFrame, let endpoint=endpoint, web.url==endpoint,
                   message.frameInfo.request.url==endpoint, let text=message.body as? String,

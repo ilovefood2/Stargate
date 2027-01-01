@@ -8,6 +8,9 @@ for complying with the original licenses and applicable use restrictions.
 Wan 2.1: original model / official Diffusers-format weights from Wan-AI
 (https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B-Diffusers).
 Apache License 2.0; see Wan2.1-Apache-2.0.txt.
+Wan 2.2 TI2V 5B: official Wan-AI Diffusers snapshot
+(https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers), Apache License 2.0.
+The upstream Wan 2.2 license is byte-identical to the included Apache text.
 
 LTX Video 0.9, Lightricks Ltd., 2B official Diffusers conversion, merged
 December 11, 2024. See LTX-Video-2B-v0.9-RAIL-M.txt. This checkpoint is for

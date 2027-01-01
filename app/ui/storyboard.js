@@ -6,7 +6,7 @@ const stargateBoard = (() => {
   const hasCarry = v => v==="auto"||tail(v);
   const autoModes=["t2v","ref2v","i2v","flf2v"];
   const supportsFrame=base=>autoModes.includes(base?.params?.mode)||base?.params?.mode==="magi2"||
-    (base?.params?.mode==="diffusers_video"&&["ltx","wan_vace_14b"].includes(base.model));
+    (base?.params?.mode==="diffusers_video"&&["ltx","wan_vace_14b","wan22_ti2v_5b"].includes(base.model));
   const firstVideo=p=>{
     const item=p?.refs?.videos?.[0];
     return p?.source_video||(typeof item==="string"?item:item?.video);

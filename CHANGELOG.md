@@ -2,6 +2,13 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.43.0 · Build 82
+- Integrate official Apache-2.0 Wan 2.2 TI2V 5B for text or one starting image on compatible standard CUDA GPUs, including 48GB-class A6000. 20 pinned components (34.20 GB), native 24 fps, 1280×736 native HD and optional 1280×720 crop without upscale; no local weights required.
+- MCP discovers cloud model IDs, stages exact Wan2.2 draft parameters, and requests the existing in-app review for the explicitly selected Hyperstack GPU. The normal manual upload/cost approval remains mandatory; no automatic node selection, rental, or cloud submission. Optional private per-process profiles avoid replacing another window's pinned node.
+- Import and export a single versioned full generation preset across video and image model families, including H3, MAGI, Wan, LTX, VACE, swap, Qwen, H3 Image, Ideogram and MOSS. Exact model/mode and applicable controls are restored after explicit review. No media references, local paths, provider credentials, node IDs or prior consent; legacy Wan2.2 preset import remains supported.
+- 添加 Wan 2.2 TI2V 5B 原生高清文生/首帧生视频，标准 CUDA、A6000，按需下载固定权重。MCP 在独立会话中核对同一模型与显卡，仅请求原有云端人工确认，不自动提交；所有视频与图片模型通用完整 JSON 参数导入/导出，素材、云端连接及付款授权保持独立，兼容原 Wan2.2 专用格式。
+- Offline backend/GUI and mock cloud protocol validation; real GPU outcome is not a release prerequisite or guaranteed.
+
 ## 2.42.0 · Build 81
 
 - 所有视频生成模型均可使用分镜工作台。支持小数秒，长镜自动分段，逐段核对后按原速拼回同一镜。取消固定镜头数和自动合并总时长上限。短镜头按帧输出，换人不会为补帧多截取原片。

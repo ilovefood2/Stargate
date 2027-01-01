@@ -42,8 +42,8 @@ tool("storyboard_md_set","Select one-based shot indices and merge or chain optio
      {"on":{"type":"array","items":INT},"merge":BOOL,"chain":BOOL},"",False)
 tool("storyboard_md_exit","Close the shot editor without deleting the draft",read=False)
 tool("preview_generation","Inspect the current draft or selected storyboard plans; no render",{"storyboard":BOOL})
-tool("generate","Submit current local video. Storyboards open the in-app confirmation.",
-     {"storyboard":BOOL},read=False)
+tool("generate","Submit current local video, or request a paid review for an exact, already-selected Hyperstack Wan 2.2 TI2V task. Cloud work starts only after manual approval in Stargate.",
+     {"storyboard":BOOL,"expected_provider":{"enum":["hyperstack"]},"expected_model":STRING,"expected_gpu":STRING},read=False)
 tool("cancel_job","Cancel one local job",{"job_id":STRING},"job_id",False)
 tool("cancel_all","Cancel all local jobs",read=False)
 tool("engine_stop","Stop local inference by cancelling local jobs",read=False)

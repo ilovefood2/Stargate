@@ -34,6 +34,10 @@
   }
   function form(){
     if(imageStudio.open)return {tab:"image",...read(still),character_sheet:$("imSheet").checked,images:imState.refs.map(x=>x.path),engine:imEngine(),compute_provider:imProvider()};
+    if(window.videoModelStudio?.active?.()){
+      const d=window.videoModelStudio.draft();
+      return {tab:state.mode,model:d.model,...d.params,compute:videoCloud.publicTarget(),board:stargateBoard.status()};
+    }
     const refs=Object.fromEntries(Object.entries(state.refAssets).map(([k,a])=>[k,a.map(x=>x.path)]));
     const result={tab:state.mode,...read(controls()),board:stargateBoard.status()};
     if(window.magiStudio?.active?.())return {...result,aspect:$("miAspect").value,resolution:+$("miRes").value,
@@ -81,7 +85,32 @@
     if(name==="get_form")return form();
     if(name==="get_settings"||name==="update_settings"){patch(prefs,a);return read(prefs)}
     if(name==="get_window_template")return longVideo.timeline(a.seconds,a.window||243,a.overlap||39,state.mode==="flf2v");
-    require(!videoCloud.active(),"Select Local on Mac first");
+    if(videoCloud.active()){
+      const d=()=>videoDraft();
+      if(name==="preview_generation"){
+        require(!a.storyboard&&!imageStudio.open,"Only the current video draft is available in cloud MCP");
+        return {...d(),compute:videoCloud.publicTarget()};
+      }
+      // Never select a GPU, pass a confirmation ticket, or simulate clicking
+      // Approve. The normal app's review is the sole paid submission gate.
+      if(name==="generate"){
+        const target=videoCloud.publicTarget();
+        require(!a.storyboard&&!stargateBoard.status().open&&!imageStudio.open&&!state.submitting&&!state.catalogLoading,
+          "Close any storyboard/image modal or pending submission first");
+        require(a.expected_provider==="hyperstack"&&target.provider===a.expected_provider&&target.standard&&
+          a.expected_model==="wan22_ti2v_5b"&&typeof a.expected_gpu==="string"&&target.gpu===a.expected_gpu,
+          "Explicitly select and verify the same standard Hyperstack GPU and Wan 2.2 TI2V model in Stargate");
+        const body=d();require(body.model===a.expected_model&&body.params.mode==="diffusers_video"&&body.params.seconds<=5,
+          "The active model or sampling duration does not match the requested task");
+        require(state.serviceReady&&!window.videoModelStudio.blockReason(),"Check the draft and selected compute configuration first");
+        // A review may be left open indefinitely. Do not hold the MCP socket
+        // until the human answers; standard UI handles queue status after approval.
+        void generate();
+        return {status:"review_requested_in_window",submitted:false,model:body.model,provider:target.provider,gpu:target.gpu};
+      }
+      throw Error("Cloud MCP supports only preview and explicit reviewed Wan 2.2 TI2V generation; select Local for other controls");
+    }
+    require(name!=="generate"||!a.expected_provider&&!a.expected_model&&!a.expected_gpu,"Cloud request cannot run on Local Mac");
     if(name==="switch_tab"){
       if(a.tab==="image"){if(!imageStudio.open)await window.showImageStudio()}
       else{

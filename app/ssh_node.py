@@ -31,7 +31,21 @@ def identity(provider):
 
 def profile_path(provider):
     require(provider in PROVIDERS,"未知 SSH 平台")
-    return HYPERSTACK_PROFILE if provider=="hyperstack" else PROFILE
+    if provider!="hyperstack":return PROFILE
+    # Optional private, explicitly selected per-process profile for two
+    # simultaneous app instances. Only an opaque ID within the existing local
+    # runtime is accepted; no MCP argument can choose a path or change the
+    # default profile. SSH identity and pinned-host checks remain identical.
+    session=os.environ.get("STARGATE_HYPERSTACK_SESSION","")
+    if not session:return HYPERSTACK_PROFILE
+    require(re.fullmatch(r"[a-f0-9]{32}",session),"无效的 Hyperstack 会话编号")
+    directory=HYPERSTACK_PROFILE.parent/"hyperstack-sessions"
+    require(directory.is_dir() and not directory.is_symlink() and directory.stat().st_uid==os.getuid()
+            and not directory.stat().st_mode&0o077,"Hyperstack 会话目录必须是本机用户的私有目录")
+    path=directory/(session+".json")
+    require(not path.is_symlink() and (not path.exists() or path.is_file() and path.stat().st_uid==os.getuid()
+            and not path.stat().st_mode&0o077),"Hyperstack 会话配置必须是本机用户的私有普通文件")
+    return path
 
 
 def key_ready(provider="deepinfra_ssh"):
@@ -109,8 +123,8 @@ def normalize(info,provider="deepinfra_ssh"):
 
 
 def saved(provider="deepinfra_ssh"):
-    path=profile_path(provider)
     try:
+        path=profile_path(provider)
         if path.is_file() and not path.is_symlink() and path.stat().st_size<32768:
             return normalize(json.loads(path.read_text()),provider)
     except (OSError,TypeError,ValueError,KeyError,AttributeError):pass

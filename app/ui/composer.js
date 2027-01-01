@@ -37,8 +37,34 @@ const sgComposerData = (() => {
       sampler:typeof form.sampler==="string"?form.sampler.trim().toLowerCase():undefined,
       width:numeric(dimensions?.[0]),height:numeric(dimensions?.[1])};
   }
+  // A named, inert native preset is deliberately distinct from arbitrary
+  // imported media metadata. No file paths, endpoints, permissions, or
+  // configuration side effects are accepted.
+  function nativePreset(j){
+    const exact=(obj,fields)=>object(obj)&&Object.keys(obj).length===fields.length&&fields.every(k=>Object.hasOwn(obj,k));
+    if(!exact(j,["stargate_preset","version","model","mode","params","compute","sampling"])||
+       j.stargate_preset!=="video"||j.version!==1||j.model!=="wan22_ti2v_5b"||!["t2v","i2v"].includes(j.mode))return null;
+    const p=j.params,c=j.compute,a=j.sampling;
+    if(!exact(p,["prompt","resolution","portrait","seconds","steps","seed","quality"])||
+       !exact(c,["provider","gpu","engine","cache"])||!exact(a,["width","height","fps","cfg","precision","offload"])||
+       !valid(p.prompt,4000)||!["preview","480","720"].includes(p.resolution)||typeof p.portrait!=="boolean"||
+       !Number.isFinite(p.seconds)||p.seconds<=0||p.seconds>5||!Number.isInteger(p.steps)||p.steps<4||p.steps>60||
+       !Number.isInteger(p.seed)||p.seed< -1||p.seed>=2147483648||!(["native","1080"].includes(p.quality)||p.quality==="720"&&p.resolution==="720")||
+       c.provider!=="hyperstack"||!(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$/.test(c.gpu||""))||c.engine!=="standard-cuda"||typeof c.cache!=="boolean"||
+       a.fps!==24||a.cfg!==5||a.precision!=="bf16"||a.offload!=="auto-model-cpu")return null;
+    const dims={preview:[320,192],480:[832,480],720:[1280,736]}[p.resolution];
+    if(a.width!==dims[p.portrait?1:0]||a.height!==dims[p.portrait?0:1])return null;
+    return {prompt:p.prompt.trim(),settings:{},preset:{model:j.model,mode:j.mode,params:{...p},compute:{...c},sampling:{...a}}};
+  }
   function parse(json) {
     if (!object(json)) return null;
+    if(Object.hasOwn(json,"stargate_preset")){
+      if(json.stargate_preset==="generation"){
+        const preset=window.stargatePreset?.parse(json);
+        return preset?{prompt:preset.controls[preset.kind==="image"?"imPrompt":"prompt"]||"",settings:{},preset}:null;
+      }
+      return nativePreset(json);
+    }
     if (object(json.tela_webui)) json=fromTela(json.tela_webui);
     else if (object(json.form) && object(json.request)) json=fromTela(json);
     const j=[json.job,json.metadata,json].find(object), p=[j.params,j.settings,j].find(object);
@@ -150,6 +176,9 @@ const sgComposerData = (() => {
     "场景与时间":"Setting and time","动作与方向":"Action and direction",
     "镜头与构图":"Camera and framing","光影与色彩":"Lighting and colour",
     "组合为草稿":"Build draft","读取当前提示词":"Copy current prompt",
+    "导出完整参数…":"Export full settings…","请先选 Wan 2.2 与已验证的 Hyperstack 标准 CUDA 运行环境，并检查参数。":"Select Wan 2.2 and a verified standard Hyperstack CUDA runtime, then check settings.","已导出参数 · 不包含节点地址、密钥和媒体路径":"Preset exported · no node address, keys or media paths included","应用完整参数":"Apply full settings","将切换模型、模式、提示词及采样参数；单独选择首帧和已验证的 GPU。不会更改云端连接或开始生成。":"Applies model, mode, prompt and sampling settings. Choose the first frame and verified GPU separately. No cloud connection change or render.",
+    "Wan 2.2 参数已载入。请单独选择首帧（如适用），并核对计算资源、上传和费用。":"Wan 2.2 settings loaded. Choose a first frame if needed, then review compute, uploads and costs.",
+    "Wan 2.2 模型不可用，请先更新模型目录。":"Wan 2.2 unavailable. Refresh the model catalog.",
     "导入参数":"Import metadata","在这里预览和修改草稿":"Preview and edit your draft here",
     "一并应用兼容参数":"Apply compatible settings too",
     "仅预览提示词与可用参数，保留模型、模式和参考素材。":"Preview prompt and compatible settings. Models, mode and references stay unchanged.",
@@ -175,7 +204,9 @@ const sgComposerData = (() => {
     <div class="sgLine"><button type="button" class="text-btn" id="scmBuild">组合为草稿</button>
       <button type="button" class="text-btn" id="scmRead">读取当前提示词</button>
       <button type="button" class="text-btn" id="scmImport">导入参数</button>
+      <button type="button" class="text-btn" id="scmExportVideoPreset">导出完整参数…</button>
       <input id="scmFile" type="file" accept=".mp4,.png,.json,video/mp4,image/png,application/json" hidden></div>
+    <div id="scmPreset" hidden><p id="scmPresetSummary" class="sgMuted"></p><p class="sgMuted">将切换模型、模式、提示词及采样参数；单独选择首帧和已验证的 GPU。不会更改云端连接或开始生成。</p><button type="button" class="text-btn" id="scmApplyVideoPreset">应用完整参数</button></div>
     <div class="sgMuted">将 MP4、PNG 或 JSON 拖到提示词框也可预览参数。仅本机读取，不上传文件。</div>
     <div class="sgLine"><select class="select sm" id="scmList" aria-label="选择本地模板"></select>
       <button type="button" class="text-btn" id="scmLoad">载入草稿</button>
@@ -191,12 +222,16 @@ const sgComposerData = (() => {
   $("prompt").closest("section").append(box);
   const {readMetadata,compose,save,valid}=sgComposerData;
   const draft=$("scmDraft"),list=$("scmList"),name=$("scmName"),field=$("prompt");
-  let settings={},items=[],busy=false,loaded=false;
-  function stage(prompt,meta={},title="") {
-    if (!valid(prompt)) return toast("请填写草稿，最多 8000 字","error");
+  let settings={},items=[],busy=false,loaded=false,preset=null;
+  function stage(prompt,meta={},title="",native=null) {
+    if (!native&&!valid(prompt)) return toast("请填写草稿，最多 8000 字","error");
     draft.value=prompt;
     name.value=title;
-    settings=meta;
+    settings=meta;preset=native;
+    $("scmPreset").hidden=!preset;
+    $("scmPresetSummary").textContent=preset?.version===2?window.stargatePreset.summary(preset):preset?[preset.model,preset.mode,preset.sampling.width+" × "+preset.sampling.height+" @24fps",
+      preset.params.seconds+"s",preset.params.steps+" steps","CFG 5 · BF16 · Auto CPU offload",
+      preset.compute.provider+" · "+preset.compute.gpu+" · Standard CUDA",preset.params.quality==="720"?"1280×720 crop (no upscale)":preset.params.quality].join(" · "):"";
     $("scmSummary").textContent=Object.entries(meta).map(([k,v])=>k+" "+v).join(" · ");
     $("scmMeta").hidden=!Object.keys(meta).length;
     $("scmApply").checked=false;
@@ -204,6 +239,7 @@ const sgComposerData = (() => {
   $("scmBuild").onclick=()=>stage(compose([...box.querySelectorAll("[data-composer-field]")].map(el=>el.value)));
   $("scmRead").onclick=()=>stage(field.value);
   $("scmImport").onclick=()=>$("scmFile").click();
+  $("scmExportVideoPreset").onclick=()=>window.stargatePreset.exportPreset("video");
   let importRevision=0;
   async function previewFile(file) {
     if (!file) return;
@@ -211,7 +247,7 @@ const sgComposerData = (() => {
     const data=await readMetadata(file);
     if (revision!==importRevision) return;
     if (!data) return toast("没有可读取的提示词。请选择含生成参数的 MP4、PNG 或 JSON，参数上限 1 MiB。","error");
-    stage(data.prompt,data.settings);
+    stage(data.prompt,data.settings,"",data.preset||null);
     box.open=true;
     draft.focus();
   }
@@ -254,6 +290,26 @@ const sgComposerData = (() => {
     $("scmApply").checked=false;
     field.focus();
   }
+  $("scmApplyVideoPreset").onclick=()=>{
+    if(!preset||state.submitting||state.catalogLoading)return;
+    if(preset.version===2){
+      if(!studioLocale.confirm("将切换模型、模式、提示词及采样参数；单独选择首帧和已验证的 GPU。不会更改云端连接或开始生成。"))return;
+      try{
+        if(preset.kind!=="video")throw Error(document.documentElement.lang==="en"?"Open Image Studio to import this image preset.":"请在图片生成工作台导入这份图片参数。");
+        const p={...preset,controls:{...preset.controls,prompt:draft.value}};
+        toast(window.stargatePreset.apply(p),"success");
+      }catch(e){toast(e.message,"error")}
+      return;
+    }
+    if(!valid(draft.value,4000))return;
+    if(!state.models.some(m=>m.name===preset.model&&m.family==="video-diffusers"))
+      return toast("Wan 2.2 模型不可用，请先更新模型目录。","error");
+    if(!studioLocale.confirm("将切换模型、模式、提示词及采样参数；单独选择首帧和已验证的 GPU。不会更改云端连接或开始生成。"))return;
+    const p=preset;
+    reuseSettings({...p.params,prompt:draft.value.trim(),mode:"diffusers_video",model:p.model,preset_mode:p.mode});
+    if($("modelSelect").value!==p.model||state.mode!==p.mode)return toast("Wan 2.2 模型不可用，请先更新模型目录。","error");
+    toast("Wan 2.2 参数已载入。请单独选择首帧（如适用），并核对计算资源、上传和费用。","success");
+  };
   $("scmAppend").onclick=()=>insert(true);
   $("scmReplace").onclick=()=>insert(false);
   function sync() {

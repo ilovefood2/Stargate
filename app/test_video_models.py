@@ -17,7 +17,7 @@ class VideoModels(unittest.TestCase):
                    portrait=False,seconds=3,steps=20,seed=42,quality="native",**kw))
 
     def test_pinned_manifests(self):
-        self.assertEqual(set(v.MODELS),{"wan21","ltx","hunyuan","wan_vace_14b"})
+        self.assertEqual(set(v.MODELS),{"wan21","ltx","hunyuan","wan_vace_14b","wan22_ti2v_5b"})
         for key,row in v.MODELS.items():
             w=v.weights(key)["video_diffusers"]
             self.assertEqual(w["revision"],row["revision"])
@@ -91,6 +91,62 @@ class VideoModels(unittest.TestCase):
                 self.assertEqual(opts["storage"],"workspace")
                 self.assertGreater(sum(x["size"] for x in opts["capacity"]),0)
 
+    def test_wan22_hd_cloud_first_frame_and_manifest(self):
+        row=v.MODELS[v.WAN22]
+        self.assertEqual((row["revision"],v.total(row),len(row["files"]),row["fps"],row["local"]),
+                         ("b8fff7315c768468a5333511427288870b2e9635",34201418400,20,24,False))
+        cfg=dict(provider="hyperstack",gpu="A6000",index=0,node_id="fixture",minutes=90,rate=2.0,cache=True,profile="workbench")
+        card=dict(uuid="fixture",gpu="A6000",total=46068)
+        with tempfile.TemporaryDirectory() as t,patch.object(ssh_node,"lookup",return_value={"uuid":"fixture","target":{"address":"127.0.0.1","port":22}}),patch.object(ssh_node,"saved",return_value={"cards":[card]}):
+            root=Path(t);image=root/"synthetic.png"
+            g.ff("-f","lavfi","-i","color=blue:s=256x256","-frames:v","1",image)
+            def body(with_image=True,quality="720"):
+                b=self.request(v.WAN22)
+                b["params"].update(resolution="720",quality=quality,seconds=2,steps=30)
+                if with_image:b["params"]["image_path"]="a"*32+".png"
+                return b
+            with self.assertRaises(ValueError):v.resolve(body(),lambda _:image)
+            spec=v.resolve(body(),lambda _:image,cfg)
+            self.assertEqual((spec["width"],spec["height"],spec["frames"],spec["fps"],spec["output_width"],spec["output_height"]),(1280,736,49,24,1280,720))
+            self.assertEqual(spec["images"],[str(image)])
+            self.assertIn("crop only",str(v.review(spec)))
+            native=v.resolve(body(False,"native"),lambda _:image,cfg)
+            self.assertEqual((native["output_width"],native["output_height"],native["images"]),(1280,736,[]))
+            packet=wb.Packet(spec,root,wb.stamp(spec));packet.parts.append(v.part(spec,packet));packet.write()
+            with zipfile.ZipFile(root/"input.zip") as z:
+                job=json.loads(z.read("job.json"));part=job["parts"][0]
+                self.assertEqual(worker.validate(part),v.WAN22)
+                self.assertEqual(part["image"],"input0.png")
+                worker.validate_license_packet(job,v.WAN22)
+                bad=copy.deepcopy(job);bad["weights"]["video_diffusers"]["revision"]="0"*40
+                with self.assertRaises(ValueError):worker.validate_license_packet(bad,v.WAN22)
+                bad=copy.deepcopy(job);bad["weights"]["video_diffusers"]["files"]["model_index.json"]="0"*64
+                with self.assertRaises(ValueError):worker.validate_license_packet(bad,v.WAN22)
+                with self.assertRaises(ValueError):worker.validate(dict(part,height=704))
+            # Actual Diffusers class selection without loading a model.
+            import sys,types
+            mock=types.SimpleNamespace(WanPipeline=object(),WanImageToVideoPipeline=object())
+            with patch.dict(sys.modules,{"diffusers":mock}):
+                self.assertIs(worker.pipeline_class(v.WAN22,True),mock.WanImageToVideoPipeline)
+                self.assertIs(worker.pipeline_class(v.WAN22,False),mock.WanPipeline)
+            card["total"]=16000
+            with self.assertRaises(ValueError):v.resolve(body(),lambda _:image,cfg)
+    def test_wan22_crop_is_native_no_upscale(self):
+        class Packet:
+            def __init__(self,s,tmp,expected):self.parts=[];self.outputs=[]
+            def asset(self,*_):return "input0.png"
+            def finish(self):
+                g.ff("-f","lavfi","-i","color=blue:s=1280x736:r=24","-frames:v","49","-pix_fmt","yuv420p","-c:v","libx264",self.outputs[0])
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t)
+            spec=dict(mode="diffusers_video",family=v.WAN22,width=1280,height=736,frames=49,fps=24,seconds=2,
+                prompt="Synthetic blue",steps=30,seed=42,images=[],videos=[],sounds=[],quality="720",
+                output_width=1280,output_height=720,cloud={"provider":"hyperstack"})
+            with patch.object(wb,"Packet",Packet),patch.object(wb,"stamp",return_value="exact"):
+                v.render(spec,root,"exact")
+            native,_,_=g.probe(root/"native.mp4");out,seconds,sound=g.probe(root/"video.mp4")
+            self.assertEqual((native["width"],native["height"],out["width"],out["height"]), (1280,736,1280,720))
+            self.assertEqual((int(out["nb_frames"]),seconds,sound),(48,2.0,False))
     def test_acknowledgement_cannot_be_only_boolean_or_unknown_region(self):
         for key in ("sulphur","hunyuan"):
             with self.assertRaises(ValueError):v.license_scope({"license_region_confirmed":True},key,True)

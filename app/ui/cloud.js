@@ -876,6 +876,7 @@ const videoCloud = (() => {
   }
   return {submit,prepareStoryboard,usesWorkbench,engine,
     configureSulphur:()=>openCompute(false,null,false,null,true),tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
+    publicTarget:()=>({provider:selected.provider,gpu:selected.gpu,standard:!selected.tela,cache:!!selected.cache}),
     selectionKey:()=>[selected.provider,selected.gpu,selected.node_id,selected.node,selected.index,selected.tela].join("|"),imageConfig,chooseImage,configureImage:(provider,sheet=false,model=null)=>openCompute(false,provider,sheet,model)};
 })();
 

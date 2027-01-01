@@ -39,9 +39,9 @@ class Bridge(unittest.TestCase):
             guard=threading.RLock(),assets=SimpleNamespace(db=index),submit=Mock(),
             materials=SimpleNamespace(content_type=lambda s:"image/png" if s.endswith(".png") else "video/mp4"),
             active=lambda:["job"],tasks={"job":dict(status="running",note="Private log",step=3,total=20)},
-            j=SimpleNamespace(PIKA="pika",catalog_ui=lambda:dict(
+            j=SimpleNamespace(PIKA="pika",catalog_ui=lambda remote=False:dict(
                 models=[dict(name=n,variant=n,family="minimax-h3",format="gguf",remix=False,preferred=False,
-                             available=True,label="Private name",path="/Private/path") for n in ("ref2va","fl2va")],
+                             available=True,label="Private name",path="/Private/path") for n in ("ref2va","fl2va")]+([dict(name="wan22_ti2v_5b",variant="t2v",family="video-diffusers",format="diffusers",available=True,modes=["t2v","i2v"],fps=24,local=False)] if remote else []),
                 loras=[dict(name="pika",available=True,pika=True,path="/Private/path")],text_encoders=["encoder"])),
             history=lambda:dict(items=[dict(name="20261227-110000-1234abcd.mp4",
                 settings=dict(prompt="Private prompt",mode="t2v",width=512,image_path="/Private/image"))]))
@@ -174,6 +174,23 @@ class Bridge(unittest.TestCase):
             with self.assertRaises(ValueError):mcp.draft(self.app,dict(data,**bad))
         self.assertEqual(mcp.draft(self.app,data)["steps"],20)
 
+    def test_explicit_cloud_ti2v_stage_no_paid_submission(self):
+        cfg=self.start()
+        draft=dict(mode="i2v",prompt="Synthetic wave",model="wan22_ti2v_5b",media=[self.img],
+                   runtime="hyperstack",gpu="A6000",width=1280,height=736,seconds=2,steps=30,seed=42)
+        result=self.stdio(cfg,[("list_models",{}),("stage_video",draft)])
+        self.assertFalse(result[-1]["result"]["isError"])
+        record=self.panel("status")["pending"]
+        p=record["settings"]
+        self.assertEqual((p["mode"],p["model"],p["quality"],p["width"],p["height"],p["steps"],p["image_path"]),
+                         ("diffusers_video","wan22_ti2v_5b","720",1280,736,30,self.img))
+        self.assertEqual((p["requested_runtime"],p["requested_gpu"]),("hyperstack","A6000"))
+        self.panel("reject",id=record["id"])
+        for bad in (dict(runtime="local"),dict(gpu=""),dict(width=1280,height=704),dict(seconds=6),dict(mode="ref2v"),dict(pika=True)):
+            with self.assertRaises(ValueError):mcp.draft(self.app,dict(draft,**bad))
+        replies=self.stdio(cfg,[("generate",dict(expected_provider="hyperstack",expected_model="wan22_ti2v_5b",expected_gpu="A6000"))])
+        self.assertTrue(replies[-1]["result"]["isError"],"session control still required")
+        self.app.submit.assert_not_called()
     def test_no_client_submission_route(self):
         source=(Path(__file__).parent/"ui"/"assistant.js").read_text()
         self.assertIn("reuseSettings(result.accepted)",source)

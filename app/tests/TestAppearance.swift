@@ -28,6 +28,8 @@ window.fetch=async (url,req)=>({ok:true,json:async()=>{
   if(url.endsWith("/models"))return {models:[{name:"mock",family:"minimax-h3",variant:"fl2va",available:true,label:"H3",format:"gguf",path:"mock"},
     {name:"wan_vace_14b",family:"video-diffusers",modes:["t2v","ref2v","flf2v","i2v"],label:"Wan 2.1 · VACE 14B",
      format:"diffusers",steps:50,fps:16,local:true,available:false,size_gb:69.98,path:"fixture"},
+    {name:"wan22_ti2v_5b",family:"video-diffusers",modes:["t2v","i2v"],label:"Wan 2.2 · TI2V 5B",
+     format:"diffusers",steps:50,fps:24,local:false,available:false,size_gb:31.85,path:"fixture"},
     ...["fl2va","ref2va"].map(variant=>({name:"mock-sulphur-"+variant,variant,family:"minimax-h3",available:false,
         label:"Sulphur-3",sulphur:true,sulphur_bf16:true,format:"safetensors",size_gb:37.46,path:"Hyperstack"}))],paths:{}};
   if(url.endsWith("/magi2-status"))return {ready:false,message:"No local weights"};
@@ -81,6 +83,18 @@ let checks = """
    stargateBoard.exit();await tick();
  }
  bindEvents();bindInspiration();await loadPromptLibrary();await loadModels();applyExpertMode();
+ const preset={stargate_preset:"video",version:1,model:"wan22_ti2v_5b",mode:"i2v",
+   params:{prompt:"Synthetic river",resolution:"720",portrait:false,seconds:2,steps:30,seed:42,quality:"720"},
+   compute:{provider:"hyperstack",gpu:"A6000",engine:"standard-cuda",cache:true},
+   sampling:{width:1280,height:736,fps:24,cfg:5,precision:"bf16",offload:"auto-model-cpu"}};
+ ensure(sgComposerData.parse(preset)?.preset.model===preset.model,"native preset schema");
+ ensure(!sgComposerData.parse({...preset,compute:{...preset.compute,privatePath:"forbidden"}}),"preset path rejected");
+ reuseSettings({...preset.params,model:preset.model,mode:"diffusers_video",preset_mode:"i2v"});
+ ensure(state.mode==="i2v"&&$("modelSelect").value===preset.model&&$("vmRes").value==="720","native TI2V restore");
+ ensure(videoModelStudio.draft().params.height===736&&$("vmQuality").value==="720","native HD and crop");
+ ensure($("btnGenerate").disabled,"local cannot run cloud-only model");
+ ensure($("scmImport")&&$("scmExportVideoPreset"),"native import/export actions");
+ document.querySelector('#modeGroup [data-mode="t2v"]').click();$("modelSelect").value="mock";$("modelSelect").dispatchEvent(new Event("change"));
  for(const language of ["zh-Hans","en"]){
   setInterfaceLanguage(language);
   for(const theme of ["light","dark","light"]){

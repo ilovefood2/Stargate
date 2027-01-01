@@ -435,3 +435,29 @@ sys.exit("do not forward worker diagnostics")
         p=self.start(identifier="another")
         p.wait(timeout=5)
         self.assertEqual(p.stdout.read(),b"SG_ERROR changed\n")
+
+class SessionProfile(unittest.TestCase):
+    def test_session_cannot_overwrite_default_or_select_arbitrary_path(self):
+        import os,tempfile
+        from pathlib import Path
+        import ssh_node as n
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as t:
+            d=Path(t);base=d/"hyperstack-ssh.json";base.write_text("original")
+            session=d/"hyperstack-sessions";session.mkdir(mode=0o700)
+            key="a"*32
+            with patch.object(n,"HYPERSTACK_PROFILE",base),patch.dict(os.environ,{"STARGATE_HYPERSTACK_SESSION":key}):
+                f=n.profile_path("hyperstack")
+                self.assertEqual(f,session/(key+".json"))
+                f.write_text("{}");f.chmod(0o600)
+                self.assertEqual(n.profile_path("hyperstack"),f)
+                self.assertEqual(base.read_text(),"original")
+                f.chmod(0o644)
+                with self.assertRaises(ValueError):n.profile_path("hyperstack")
+                self.assertIsNone(n.saved("hyperstack"))
+                f.unlink();f.symlink_to(base)
+                with self.assertRaises(ValueError):n.profile_path("hyperstack")
+            with patch.object(n,"HYPERSTACK_PROFILE",base),patch.dict(os.environ,{"STARGATE_HYPERSTACK_SESSION":"../../private"}):
+                with self.assertRaises(ValueError):n.profile_path("hyperstack")
+            with patch.object(n,"HYPERSTACK_PROFILE",base),patch.dict(os.environ,{"STARGATE_HYPERSTACK_SESSION":""}):
+                self.assertEqual(n.profile_path("hyperstack"),base)

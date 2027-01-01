@@ -27,10 +27,13 @@ FIELDS={
     "media":{"type":"array","maxItems":9,"uniqueItems":True,"items":{"type":"string"},
              "description":"Media IDs in order. First/last frames need images. References can mix images, videos and audio."},
     "seconds":{"type":"number","minimum":1,"maximum":15,"default":5.2},
-    "width":{"type":"integer","multipleOf":32,"minimum":256,"maximum":1344,"default":960},
-    "height":{"type":"integer","multipleOf":32,"minimum":256,"maximum":1344,"default":544},
+    "width":{"type":"integer","multipleOf":32,"minimum":192,"maximum":1344,"default":960},
+    "height":{"type":"integer","multipleOf":32,"minimum":192,"maximum":1344,"default":544},
     "seed":{"type":"integer","minimum":-1,"maximum":2147483647,"default":-1},
-    "pika":{"type":"boolean","description":"Ref2VA 6-step Pika Euler only. Otherwise use native 20 steps."}
+    "pika":{"type":"boolean","description":"Ref2VA 6-step Pika Euler only. Otherwise use native 20 steps."},
+    "runtime":{"type":"string","enum":["local","hyperstack"],"description":"Explicit runtime request, never selects or rents a node."},
+    "gpu":{"type":"string","maxLength":32,"description":"Required exact configured GPU for cloud draft, e.g. A6000."},
+    "steps":{"type":"integer","minimum":4,"maximum":60,"description":"Wan 2.2 TI2V only; default 50."}
 }
 TOOLS={
     "list_models":"Available video checkpoints, LoRA IDs and encoders. No file paths.",
@@ -69,9 +72,15 @@ def indexed(app):
 
 def models(app):
     data=app.j.catalog_ui()
-    # Only generated IDs or catalog basenames, never user-defined display labels.
-    return dict(models=[{k:m[k] for k in ("name","variant","family","preferred","remix","format")}
-                        for m in data["models"] if m["available"]],
+    remote=app.j.catalog_ui(remote=True)
+    # Local rows keep their old meaning for callers; cloud-only models are
+    # separately marked. Never return endpoints, paths, credentials or node IDs.
+    def safe(m):
+        return {k:m[k] for k in ("name","variant","family","preferred","remix","format","modes","fps","steps","local","size_gb","license") if k in m}
+    local=[safe(m) for m in data["models"] if m["available"]]
+    cloud=[dict(safe(m),runtime="hyperstack",on_demand=True)
+           for m in remote["models"] if m["family"]=="video-diffusers" and m["available"]]
+    return dict(models=local,cloud_models=cloud,
                 loras=[{k:m.get(k) for k in ("name","variant","steps","pika","extra")}
                        for m in data["loras"] if m["available"]],
                 encoders=data["text_encoders"])
@@ -84,11 +93,24 @@ def draft(app,args):
     text=args.get("prompt")
     check(isinstance(text,str) and 0<len(text.strip())<=4000 and "\0" not in text)
     text.encode("utf-8")
-    q={k:args.get(k,FIELDS[k]["default"]) for k in ("width","height","seconds","seed")}
+    wan22=args.get("model")=="wan22_ti2v_5b"
+    runtime=args.get("runtime","local")
+    if wan22:
+        check(runtime=="hyperstack" and mode in ("t2v","i2v"),"Wan 2.2 TI2V needs an explicitly selected Hyperstack standard CUDA runtime")
+        gpu=args.get("gpu")
+        check(isinstance(gpu,str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}",gpu),"Specify the exact configured GPU")
+        check(args.get("pika",False) is False,"TI2V does not support H3 Pika")
+        steps=args.get("steps",50)
+        check(type(steps) is int and 4<=steps<=60,"Invalid TI2V sampler steps")
+        defaults=dict(width=1280,height=736,seconds=3,seed=-1)
+    else:
+        check(runtime=="local" and not {"gpu","steps"}.intersection(args),"Only native H3 local or explicit Wan 2.2 TI2V cloud staging is supported")
+        defaults={k:FIELDS[k]["default"] for k in ("width","height","seconds","seed")}
+    q={k:args.get(k,defaults[k]) for k in ("width","height","seconds","seed")}
     for key,n in q.items():
         f=FIELDS[key]
         check((type(n) is int or key=="seconds" and type(n) is float) and f["minimum"]<=n<=f["maximum"])
-    check(q["width"]%32==q["height"]%32==0 and q["width"]*q["height"]<=1344*768)
+    check(q["width"]%32==q["height"]%32==0 and q["width"]*q["height"]<=1344*768 and (wan22 or min(q["width"],q["height"])>=256))
     ref=mode=="ref2v"
     selected=args.get("media",[])
     check(isinstance(selected,list) and len(selected)<=9 and all(isinstance(s,str) for s in selected)
@@ -105,6 +127,15 @@ def draft(app,args):
         if images:q["image_path"]=images[0]
         if len(images)==2:q["last_image_path"]=images[1]
     data=models(app)
+    if wan22:
+        check(any(m["name"]==args["model"] for m in data["cloud_models"]),"Wan 2.2 TI2V unavailable")
+        dims=(max(q["width"],q["height"]),min(q["width"],q["height"]))
+        sizes={(320,192):"preview",(832,480):"480",(1280,736):"720"}
+        check(dims in sizes and q["seconds"]<=5,"TI2V single sampling pass: up to 5 seconds and a supported native canvas")
+        q.update(model=args["model"],mode="diffusers_video",resolution=sizes[dims],portrait=q["width"]<q["height"],
+                 quality="720" if sizes[dims]=="720" else "native",prompt=text.strip(),sampler_name="UniPC",steps=steps,duration_mode="manual",
+                 requested_runtime=runtime,requested_gpu=gpu)
+        return q
     options=[m for m in data["models"] if m["variant"]==("ref2va" if ref else "fl2va")
              and m["family"]=="minimax-h3" and ("model" not in args or m["name"]==args["model"])]
     check(options,"Choose an available native H3 checkpoint for this mode")

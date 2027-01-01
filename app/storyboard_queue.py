@@ -171,7 +171,7 @@ def validate_range(plan):
 def supports_frame(model,p):
     if p.get("mode") in AUTO_MODES:return True
     if p.get("mode")=="magi2":return p.get("magi_mode") in ("t2v","i2v","ref2v")
-    return p.get("mode")=="diffusers_video" and model in ("ltx",vm.VACE)
+    return p.get("mode")=="diffusers_video" and model in ("ltx",vm.VACE,vm.WAN22)
 
 
 def normalize_entry(raw,i):

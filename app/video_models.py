@@ -29,6 +29,7 @@ SULPHUR_BF16={
 }
 SULPHUR_MODELS=(SULPHUR,*SULPHUR_BF16)
 VACE="wan_vace_14b"
+WAN22="wan22_ti2v_5b"
 LOCAL_MODELS=tuple(k for k,m in MODELS.items() if m["local"])
 DEFAULTS={k:BASE/MODELS[k]["slug"] for k in LOCAL_MODELS}
 DEFAULTS["sulphur3"]=BASE/"Sulphur-3"/SULPHUR_LOCAL["file"]
@@ -172,7 +173,7 @@ def catalog(cfg=None,remote=False):
     for key,m in MODELS.items():
         s=states[key]
         models.append(dict(name=key,label=m["label"],family="video-diffusers",variant="t2v",
-                           modes=["t2v","i2v","flf2v","ref2v"] if key==VACE else ["t2v","i2v"] if key=="ltx" else ["t2v"],
+                           modes=["t2v","i2v","flf2v","ref2v"] if key==VACE else ["t2v","i2v"] if key in ("ltx",WAN22) else ["t2v"],
                            format="diffusers",path="CUDA (on demand)" if remote else s["path"],
                            available=remote or s["ready"],local=s["local"],local_ready=s["ready"],
                            verified=s["verified"],present=s["present"],bytes=total(m),size_gb=round(total(m)/g.GIB,2),
@@ -257,7 +258,7 @@ def resolve(data,media,cloud=None):
     require(isinstance(key,str) and key in MODELS and p.get("mode")=="diffusers_video","视频模型无效")
     m=MODELS[key]
     require(set(p)<=({"mode","prompt","seed","resolution","portrait","seconds","steps","image_path",
-                     "duration_mode","quality","width","height","length","sampler_name"}|LICENSE_FIELDS|(VACE_FIELDS if key==VACE else set()))
+                     "duration_mode","quality","width","height","length","sampler_name","output_width","output_height"}|LICENSE_FIELDS|(VACE_FIELDS if key==VACE else set()))
             and p.get("duration_mode","manual")=="manual" and not data.get("auto_face") and not data.get("auto_relay"),
             "此模型不能使用 H3 专属参数")
     text=p.get("prompt")
@@ -270,18 +271,18 @@ def resolve(data,media,cloud=None):
     require(type(res) is str and res in SIZES and type(portrait) is bool,"尺寸无效")
     require(key!="wan21" or res!="720","Wan 2.1 1.3B 使用 480p 或预览")
     quality=p.get("quality","native")
-    require(quality in ("native","1080"),"请选择原始尺寸或 1080p")
-    w,h=(1280,720) if key==VACE and res=="720" else SIZES[res];w,h=(h,w) if portrait else (w,h)
+    require(quality in ("native","1080") or key==WAN22 and res=="720" and quality=="720","请选择原始尺寸、适用的 720p 无缩放裁剪或 1080p")
+    w,h=(1280,720 if key==VACE else 736) if key in (VACE,WAN22) and res=="720" else SIZES[res];w,h=(h,w) if portrait else (w,h)
     vace=vace_inputs(p,media,seconds) if key==VACE else None
     image=None if vace else p.get("image_path")
-    require(not image or key=="ltx" and type(image) is str and Path(image).suffix.lower() in (".jpg",".jpeg",".webp",".png"),
-            "此系列仅 LTX-Video 支持首帧")
+    require(not image or key in ("ltx",WAN22) and type(image) is str and Path(image).suffix.lower() in (".jpg",".jpeg",".webp",".png"),
+            "此系列仅 LTX-Video 与 Wan 2.2 TI2V 支持首帧")
     images=[str(media(image))] if image else []
     if images:require(Path(images[0]).stat().st_size<=64*1024**2,"首帧图片不能超过 64 MiB")
     accepted=license_scope(p,key,bool(cloud))
     if cloud:check_cloud(cloud,key)
     else:
-        require(m["local"],"HunyuanVideo 原版仅支持指定的 80GB 云端 GPU")
+        require(m["local"],"Wan 2.2 TI2V 5B 请选择标准 CUDA 云端 GPU" if key==WAN22 else "HunyuanVideo 原版仅支持指定的 80GB 云端 GPU")
         require(res!="720" and seconds<=3,"本机支持预览或 480p，最多 3 秒")
         status=local_status()[key]
         require(status["ready"],"请确认模型目录完整校验且本机 video-mps 环境已安装")
@@ -298,6 +299,12 @@ def resolve(data,media,cloud=None):
               seed=seed,width=w,height=h,frames=frames,fps=fps,quality=quality,images=images,videos=[],sounds=[],
               windows=1,weights=weights(key) if cloud else {},local_files={},
               sampler="Diffusers",weight_names=dict(base=m["label"],repo=m["repo"]))
+    if key==WAN22:
+        out=(720,1280) if portrait else (1280,720)
+        if quality=="native":out=(w,h)
+        elif quality=="1080":out=(1080,1920) if portrait else (1920,1080)
+        spec.update(sampler="UniPC",output_width=out[0],output_height=out[1])
+        p.update(sampler_name="UniPC",output_width=out[0],output_height=out[1])
     if vace:
         spec.update(vace,sampler="UniPC")
         p.update(sampler_name="UniPC",**{k:vace[k] for k in ("vace_mode","guidance","conditioning_scale","negative_prompt")})
@@ -312,6 +319,9 @@ def review(s):
     gb=round(total(m)/1e9,2)
     notes=[f"{m['repo']} · {gb} GB · {s['fps']} fps · silent video / 无内置音轨",
            "确认后节点按需下载并校验固定版本权重。首次安装和校验计入任务时限，缓存取决于当前环境设置。 / The node fetches verified weights. Cache life depends on the environment."]
+    if s["family"]==WAN22:
+        notes.append(f"原生采样 / Native sampling {s['width']}×{s['height']} → 成片 / Export {s['output_width']}×{s['output_height']}"+(" · 无缩放裁剪 / crop only, no upscale" if s["quality"]=="720" else " · 原始尺寸 / native" if s["quality"]=="native" else " · 放大 / upscale"))
+        notes.append("Wan 2.2 TI2V 5B · Apache 2.0 · 原生 24 fps · 支持单首帧，按需 CPU offload / Native 24 fps, one first frame, CPU offload.")
     if s["family"]=="hunyuan":
         notes.append("原版 Tencent Hunyuan Community License；已确认实际使用地、节点地域及许可用途（不含欧盟、英国、韩国）。 / Licensed location, node and use confirmed; EU, UK and South Korea excluded.")
     if s["family"]=="ltx":
@@ -380,6 +390,9 @@ def render(s,dest,expected=None):
         output_frames=round(s["seconds"]*s["fps"])
         if s.get("vace_mode")=="flf2v":
             filters += [f"select='lt(n,{output_frames-1})+eq(n,{s['frames']-1})'",f"setpts=N/({s['fps']}*TB)"]
+        if s["quality"]=="720":
+            require(s["family"]==WAN22,"无效的 720p 裁剪")
+            filters.append(f"crop={s['output_width']}:{s['output_height']},setsar=1")
         if s["quality"]=="1080":
             w,h=(1920,1080) if s["width"]>=s["height"] else (1080,1920)
             filters.append(f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1")
@@ -389,6 +402,7 @@ def render(s,dest,expected=None):
         g.ff("-i",native,"-an",*args,"-frames:v",str(output_frames),"-c:v","libx264","-pix_fmt","yuv420p","-crf","14","-movflags","+faststart",movie)
         info,duration,audio=g.probe(movie)
         require(not audio and abs(duration-s["seconds"])<.065 and Fraction(info["avg_frame_rate"])==s["fps"],"成片时长或帧率不符")
+        if s["family"]==WAN22:require((info["width"],info["height"])==(s["output_width"],s["output_height"]),"Wan 2.2 成片尺寸不符")
         g.check_stop();movie.replace(dest/"video.mp4");g.say("RESULT "+str(dest/"video.mp4"))
 
 

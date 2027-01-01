@@ -1,16 +1,24 @@
 # Additional video models
 
-Expert mode in the existing Video workbench shows these model families. Choose **Text to video** for any family, or **First frame** for VACE, LTX or Sulphur. All families share the [storyboard queue](MODEL_ROUTES.md#分镜排队--storyboards). Durations below are per sampling pass. Enter a positive duration in seconds, including fractions. Stargate rounds to native frames, splits long shots for review and rejoins each shot at normal speed. Independent Diffusers models produce silent video and keep their own controls.
+Expert mode in the existing Video workbench shows these model families. Choose **Text to video** for any family, or **First frame** for Wan 2.2 TI2V, VACE, LTX or Sulphur. All families share the [storyboard queue](MODEL_ROUTES.md#分镜排队--storyboards). Durations below are per sampling pass. Enter a positive duration in seconds, including fractions. Stargate rounds to native frames, splits long shots for review and rejoins each shot at normal speed. Independent Diffusers models produce silent video and keep their own controls.
 
 | Model | local Mac | Standard CUDA nodes |
 |---|---|---|
 | [Wan 2.1 T2V 1.3B](https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B-Diffusers) | MPS, preview / 480p, up to 3 s | preview / 480p, up to 5 s |
+| [Wan 2.2 TI2V 5B](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers/tree/b8fff7315c768468a5333511427288870b2e9635) | Not integrated locally | preview / 480p / native 1280×736 HD, 24 fps, text / first frame, 5 s per pass |
 | [Wan 2.1 VACE 14B](https://huggingface.co/Wan-AI/Wan2.1-VACE-14B-diffusers/tree/db79b90c60bbb45ceec9e41b9d5a4df934538ac4) | Optional MPS, preview / 480p, up to 3 s, substantial memory required | Preview / 480p / 720p, up to 5 s, text, keyframes or references |
 | [LTX-Video 2B v0.9](https://huggingface.co/Lightricks/LTX-Video/tree/8984fa25007f376c1a299016d0957a37a2f797bb) · academic/research only | MPS, T2V/I2V, preview / 480p, up to 3 s | T2V/I2V, preview / 480p / 720-class, up to 5 s |
 | [Original HunyuanVideo 13B](https://github.com/Tencent-Hunyuan/HunyuanVideo) | Not supported in this release | T2V, verified 80GB-class A100/H100/H200, up to 5 s |
 | [Sulphur-3](https://huggingface.co/SulphurAI/Sulphur-3) | H3 FL2VA, [Q4_K_M GGUF conversion](https://huggingface.co/Abiray/Sulphur-3-GGUF) | H3 FL2VA and Ref2VA, upstream BF16, verified 80GB-class GPU |
 
 Wan / LTX / Hunyuan videos are silent (no integrated audio). Their output is 16 / 24 / 24 fps respectively. Local MPS and full H3 require sufficient unified memory, free disk and verified models; a compatible architecture is not a speed or quality guarantee. The initial integration is validated by offline packet, UI, model integrity and pipeline import checks, not paid cloud generation.
+
+## Wan 2.2 TI2V 5B
+Select **Wan 2.2 · TI2V 5B** in expert mode; choose Text to video or First frame, a verified standard CUDA node (no native tela), and native HD. The original 1280×704 example is 720-class; Stargate uses a valid 1280×736 canvas divisible by the 32-pixel VAE/transformer stride and optionally crops to exact 1280×720 (no upscaling). The requested output is 24 fps, silent. The approved node downloads and SHA-verifies 20 official pinned Diffusers files (~34.20 GB) into the existing guarded model workspace. No model weights on the Mac are needed. The worker uses the actual `WanImageToVideoPipeline` for I2V, `WanPipeline` for T2V, BF16, FP32 VAE, CFG 5 and automatic model CPU offload for GPUs below 55 GiB. Requires a supported BF16 24 GB-class or larger GPU and sufficient node RAM/disk; real throughput and headroom depend on the selected hardware.
+
+中文：选择 Wan 2.2 · TI2V 5B、首帧或文生视频、标准 CUDA；默认采样高清选项为 1280×736，选择「720p · 无缩放裁剪」可导出 1280×720，24fps，无音轨。提示词工具 → 导入参数 / 应用完整参数 / 导出完整参数… 是所有视频和图片模型通用的版本化 JSON 参数工具，旧 Wan2.2 专用 JSON 仍可导入。图片工作台也提供同名入口。模型/模式、采样参数、适用控制项及通用运行环境提示可保存，不含媒体路径、节点地址、密钥或历史费用授权。首帧与 GPU 仍需单独选择。MCP 需在当前 app 启用并明确授权控制，list_models 的 cloud_models 列出按需模型；stage_video 指定 model、runtime=hyperstack、gpu，人工载入后 generate 指定 expected_model、expected_provider、expected_gpu 仅打开真实费用与上传核对，不能代按确认。Cloud runtime and node never switch automatically.
+
+Official Apache-2.0 weights are pinned at the linked [snapshot](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers/tree/b8fff7315c768468a5333511427288870b2e9635); the [upstream license](https://github.com/Wan-Video/Wan2.2/blob/1ea34ff48f87168174e12956e200b1d908b1c5ff/LICENSE.txt) is byte-identical to the bundled Wan 2.1 Apache license. These are not VACE or H3 weights. No claim of live quality or inference timing is made.
 
 ## Wan 2.1 VACE 14B
 

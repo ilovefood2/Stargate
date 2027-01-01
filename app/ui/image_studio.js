@@ -234,6 +234,14 @@ imageStudio.innerHTML = `
       <div class="im-field">
         <div class="im-row"><label for="imPrompt">提示词</label><span class="im-help" id="imChars"></span></div>
         <textarea id="imPrompt" rows="4" maxlength="5000" placeholder="描述主体、场景、构图和光线…"></textarea>
+        <div class="im-row im-preset-actions">
+          <button type="button" id="imPresetImport">导入参数</button>
+          <button type="button" id="imPresetExport">导出完整参数…</button>
+          <input type="file" id="imPresetFile" accept=".json,application/json" hidden>
+        </div>
+        <div id="imPresetReview" hidden><p class="im-help" id="imPresetSummary"></p>
+          <div class="im-row"><button type="button" id="imPresetApply">应用完整参数</button><button type="button" id="imPresetClose">取消</button></div>
+        </div>
         <div class="im-row">
           <button id="imChoose">添加参考图…</button>
           <button id="imMedia">素材库</button>
@@ -543,6 +551,7 @@ function imControls() {
   $("imBatchHelp").hidden = !multi;
   $("imBatchSeeds").disabled = !multi || busy;
   $("imBatchCount").disabled = busy||!!imState.resume;
+  for(const id of ["imPresetImport","imPresetExport","imPresetApply"])$(id).disabled=busy||imState.loading;
   $("imStop").textContent = imState.batch?.seeds.length > 1 ? "停止本批" : "停止任务";
   const edit = imEngine() === "edit";
   const count = imState.refs.length;
