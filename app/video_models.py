@@ -13,12 +13,21 @@ PY=g.RUNTIME/"video-mps/bin/python"
 SIZES={"preview":(320,192),"480":(832,480),"720":(1280,704)}
 SULPHUR="sulphur3_q4_k_m.gguf"
 SULPHUR_CLOUD="sulphur3_bf16.safetensors"
+SULPHUR_REF="sulphur3_ref2va_bf16.safetensors"
 SULPHUR_LOCAL=dict(repo="Abiray/Sulphur-3-GGUF",revision="2ee414b2804c73c1d249499c0a666ecf66182baa",
                    file="Sulphur-3-Q4_K_M.gguf",size=11564180576,
                    sha256="c7598a83b62f0003a8e1a77495ea53d4e4844da788b5ae662cfc3001a34bed14")
 SULPHUR_REMOTE=dict(repo="SulphurAI/Sulphur-3",revision="988224b9913740d60ee54b5a53c7a892467edc76",
                     file="s3.safetensors",size=40225724328,
                     sha256="410bfffc7dd999a56dbabad5c2801bd67bcdc81557abfff513155b332d8c0a64")
+# The publisher provides two different H3 checkpoints. Pin both files to
+# the same revision, but never alias the FL2VA weights to a reference model.
+SULPHUR_BF16={
+    SULPHUR_CLOUD:SULPHUR_REMOTE,
+    SULPHUR_REF:dict(SULPHUR_REMOTE,file="s3_ref2va.safetensors",size=40225730400,
+                    sha256="740f463914410e1daf0239cc6fcbe69834b32d79d2490387c54521e8dc94d5f7"),
+}
+SULPHUR_MODELS=(SULPHUR,*SULPHUR_BF16)
 DEFAULTS={"wan21":BASE/MODELS["wan21"]["slug"],"ltx":BASE/MODELS["ltx"]["slug"],
           "sulphur3":BASE/"Sulphur-3"/SULPHUR_LOCAL["file"]}
 # The app contains code/manifests, not model weights. These confirmations are
@@ -47,7 +56,7 @@ def license_scope(p,key,remote):
     return LICENSE_SCOPE[key]
 
 def known_sulphur(path):
-    try:return Path(path).is_file() and Path(path).stat().st_size in (SULPHUR_LOCAL["size"],SULPHUR_REMOTE["size"])
+    try:return Path(path).is_file() and Path(path).stat().st_size in (SULPHUR_LOCAL["size"],*(m["size"] for m in SULPHUR_BF16.values()))
     except OSError:return False
 
 

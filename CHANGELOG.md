@@ -2,6 +2,15 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.13 · Build 78
+
+- 专家模式新增「Sulphur-3 · BF16」统一选项。文生视频、首帧和首尾帧使用 FL2VA，参考生成和 H3 换人切至 Ref2VA。本机也能看到云端入口，提交前需配置 Hyperstack 标准 CUDA 并确认模型许可。
+- Enable expert model options immediately when switching out of simple mode. Sulphur BF16 follows the active H3 mode and loads only the selected checkpoint on a reviewed Hyperstack job. Local Q4_K_M retains its original FL2VA modes.
+
+## 2.39.12 · Build 77 (local)
+
+- Preserve the installed B77 video encoder and character sheet recovery sources.
+
 ## 2.39.11 · Build 76 (local)
 
 - 未完成分栏可在完整预览后手动确认左侧候选。仅限姿态或脚踝关键点不确定、可核对为单人且面朝左侧的图。原图与排版后的图都会检查轮廓、人数、朝向及明显错误。确认后另存三栏恢复记录，只需续生成背面。原任务保留。

@@ -12,6 +12,16 @@ async function loadModels(snapshot) {
       const group = document.createElement("optgroup");
       group.label = family === "hyperflow" ? "HyperFlow H3 Flash" : family==="video-diffusers"?"Wan / LTX / Hunyuan":"MiniMax-H3";
       for (const model of state.models.filter((m) => m.family === family)) {
+        // Both checkpoint IDs remain in the catalog for draft/history restore.
+        // The single selector entry always carries the ID for the current mode.
+        if(model.sulphur_bf16){
+          if(!group.querySelector("[data-sulphur-pair]")){
+            const paired=new Option(model.label,model.name);
+            paired.dataset.sulphurPair="";
+            group.appendChild(paired);
+          }
+          continue;
+        }
         const label =
           (model.preferred ? "自定 · " + model.variant.toUpperCase() + " · " : "") +
           model.label +
@@ -65,6 +75,11 @@ async function loadCatalog() {
 }
 function updatePathLabel(model) {
   const label = $("activeModelPath");
+  if(model?.sulphur_bf16){
+    label.textContent=model.path;
+    label.classList.remove("offline");
+    return;
+  }
   label.textContent = model ? (model.available ? "" : "文件不可用 · ") + model.path : "";
   if(model?.family==="video-diffusers"){label.classList.toggle("offline",!model.available);return;}
   const picker = $("clipSelect"), path = state.encoderPaths?.[picker.value] || state.paths?.clip?.path;
@@ -79,6 +94,7 @@ $("clipSelect").addEventListener("change",()=>updatePathLabel(state.currentModel
 function acceptsModel(m) {
   if(m?.family==="video-diffusers")return state.expertMode && m.modes?.includes(state.mode);
   if(m?.sulphur&&!state.expertMode)return false;
+  if(m?.sulphur_bf16 && state.mode==="viggle" && !swapStudio.native())return false;
   const variant = variantForMode(state.mode);
   if(m && m.name===window.precisionStudio?.model && !window.precisionStudio.available())return false;
   return m?.variant === variant && (state.mode !== "viggle" ||
@@ -87,6 +103,15 @@ function acceptsModel(m) {
 function selectModelForMode(keepCurrent = true, requested = "") {
   const magi=window.magiStudio;
   const selected=requested||(keepCurrent?$("modelSelect").value:"");
+  const pair=$("modelSelect").querySelector("[data-sulphur-pair]");
+  const variant=variantForMode(state.mode);
+  const matching=state.models.find(m=>m.sulphur_bf16 && m.variant===variant);
+  if(pair){
+    pair.value=matching?.name||"";
+    pair.disabled=!matching;
+    pair.textContent="Sulphur-3 · BF16 · "+(variant==="ref2va"?"Ref2VA":"FL2VA")+" · Hyperstack";
+    pair.title=matching?.path||"";
+  }
   for (const opt of $("modelSelect").options) {
     const model = state.models.find(m => m.name === opt.value);
     if (model) opt.disabled = !acceptsModel(model);
@@ -99,14 +124,15 @@ function selectModelForMode(keepCurrent = true, requested = "") {
   }
   if(magi?.active?.()&&!magi.supports(state.mode))toast("此模式不支持 MAGI-2，已切回 H3");
   const options = state.models.filter(acceptsModel);
-  const current = keepCurrent && state.expertMode && options.find((m) => m.name === state.currentModel?.name);
+  const current = keepCurrent && state.expertMode && options.find((m) =>
+    m.name === state.currentModel?.name || (state.currentModel?.sulphur_bf16 && m.sulphur_bf16));
   const choice =
     options.find(m=>m.name===requested) || current ||
     options.find((m) => m.preferred && m.available!==false) ||
     (state.mode==="viggle" && swapStudio.native() && options.find(m=>m.remix && m.available!==false)) ||
-    options.find((m) => m.family === "minimax-h3" && m.available!==false) ||
-    options.find(m=>m.available!==false) ||
-    options[0];
+    options.find((m) => m.family === "minimax-h3" && m.available!==false && !m.sulphur_bf16) ||
+    options.find(m=>m.available!==false && !m.sulphur_bf16) ||
+    options.find(m=>!m.sulphur_bf16);
   $("modelSelect").value = choice?.name || "";
   if (state.currentModel !== choice || !choice || requested) updateModelMeta();
 }

@@ -94,7 +94,14 @@ def catalog_ui(remote=False):
     if remote:
         import colab_workbench
         colab_workbench.supplement(models,clips,vaes,loras)
+    # Cloud-only choices are discoverable before configuring a node. These
+    # rows only exist in the UI catalog, never as local file paths for jobs.
+    for k in vm.SULPHUR_BF16:
+        models.setdefault(k,None)
     def info(k,v):
+        if k in vm.SULPHUR_BF16:
+            return dict(name=k,format="safetensors",path="Hyperstack · CUDA · "+vm.SULPHUR_BF16[k]["file"],
+                        available=remote,sulphur_bf16=True,size_gb=round(vm.SULPHUR_BF16[k]["size"]/GIB,2))
         try:size=v.stat().st_size
         except OSError:size=0
         if remote and colab_workbench.is_virtual(v):
@@ -110,9 +117,9 @@ def catalog_ui(remote=False):
     preferred={mp.custom_id(slot,cfg[slot]) for slot in mp.MAIN if slot in cfg}
     if CLIP in clips:clips={CLIP:clips[CLIP],**clips}
     return dict(models=[dict(**info(k,v),preferred=k in preferred,remix=k==REMIX_REF,singularity=k==SINGULARITY,fusion_base=k==REF,
-                             label="Sulphur-3 · H3 FL2VA · Q4_K_M" if k==vm.SULPHUR else "Sulphur-3 · H3 FL2VA · BF16" if k==vm.SULPHUR_CLOUD else "H3 Ref2VA · BF16 · Pruned" if k==REF_BF16 else FILES[SINGULARITY][0] if k==SINGULARITY else FILES[REMIX][0] if k==REMIX_REF else v.name if k in preferred or k.startswith("library_") else k,
+                             label="Sulphur-3 · H3 FL2VA · Q4_K_M" if k==vm.SULPHUR else "Sulphur-3 · H3 Ref2VA · BF16" if k==vm.SULPHUR_REF else "Sulphur-3 · H3 FL2VA · BF16" if k==vm.SULPHUR_CLOUD else "H3 Ref2VA · BF16 · Pruned" if k==REF_BF16 else FILES[SINGULARITY][0] if k==SINGULARITY else FILES[REMIX][0] if k==REMIX_REF else v.name if k in preferred or k.startswith("library_") else k,
                              family="hyperflow" if "hyperflow" in k.lower() else "minimax-h3",
-                             variant="ref2va" if "ref2va" in k.lower() else "fl2va",sulphur=k in (vm.SULPHUR,vm.SULPHUR_CLOUD)) for k,v in models.items()]+vm.catalog(cfg,remote),
+                             variant="ref2va" if "ref2va" in k.lower() else "fl2va",sulphur=k in vm.SULPHUR_MODELS) for k,v in models.items()]+vm.catalog(cfg,remote),
                 loras=[lora(k,v) for k,v in loras.items()],text_encoders=list(clips),
                 encoder_paths={k:str(v) for k,v in clips.items()},vae=list(vaes))
 def location(name,folder):
@@ -240,6 +247,8 @@ def resolve(data, *, remote=False, cloud_sheet=False):
         import colab_workbench as wb
         wb.supplement(models,clips,vaes,loras)
     name=data["model"]
+    if name in vm.SULPHUR_BF16:
+        require(remote,"Sulphur-3 BF16 请先配置 Hyperstack 标准 CUDA")
     ref=mode in ("ref2v","viggle")
     flash="hyperflow" in name.lower()
     expected="Ref2VA" if ref else "FL2VA"
@@ -251,13 +260,16 @@ def resolve(data, *, remote=False, cloud_sheet=False):
     custom=slot in cfg and name==mp.custom_id(slot,cfg[slot])
     if vm.known_sulphur(models[name]):
         require(name==vm.SULPHUR and not remote,"已识别 Sulphur-3 权重；请从专用 Sulphur-3 选项生成并确认许可，不要使用通用模型路径")
-    if name in (vm.SULPHUR,vm.SULPHUR_CLOUD):
+    if name in vm.SULPHUR_MODELS:
         spec["model_license"]=vm.license_scope(p,"sulphur",remote)
-        require(not flash and mode in ("t2v","i2v","flf2v"),"Sulphur-3 使用 H3 FL2VA")
+        if name==vm.SULPHUR_REF:
+            require(mode=="ref2v" or (mode=="viggle" and p.get("swap_engine")=="metal"),
+                    "Sulphur-3 Ref2VA 请选择参考生成或 H3 换人引擎")
+        else:
+            require(mode in ("t2v","i2v","flf2v"),"Sulphur-3 FL2VA 仅支持文生视频、首帧和首尾帧")
         if name==vm.SULPHUR:
             require(not remote,"Sulphur-3 GGUF 用于本机 Metal；云端请选择 BF16")
             vm.sulphur_file(models[name],verify=True)
-        if name==vm.SULPHUR_CLOUD:require(remote,"Sulphur-3 BF16 仅在云端下载使用")
     prompt=p["prompt"].strip()
     multi=(mode=="viggle" and p.get("swap_engine")=="metal") or p.get("longform")
     require(0<len(prompt)<=(100000 if multi else 8000) and "\0" not in prompt and
@@ -270,7 +282,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
                 clip=chosen("clip") if clip==CLIP else weight(clips[clip]),
                 vae=str(wb.default_file("video")) if bf16 else chosen("video"),
                 audio_vae=str(wb.default_file("audio")) if bf16 else chosen("audio"),flash=flash)
-    if name in (vm.SULPHUR,vm.SULPHUR_CLOUD):spec["sulphur"]=True
+    if name in vm.SULPHUR_MODELS:spec["sulphur"]=True
     if p.get("dials"):
         require(mode!="viggle" and name!=REMIX_REF and not p.get("extra_loras") and
                 p.get("lora_name") not in (PIKA,PI2,PI4),
@@ -345,7 +357,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
         spec["soundtrack"]=media(p["soundtrack"])
         require(g.probe(spec["soundtrack"])[2],"所选文件没有音轨")
     if not spec.get("swap"):spec["mute"]=bool(p.get("mute",False))
-    native=(method=="euler" or lora==PIKA) and (name in (FL,FL_INT8,REF,REF_BF16,REMIX_REF,SINGULARITY,vm.SULPHUR,vm.SULPHUR_CLOUD) or
+    native=(method=="euler" or lora==PIKA) and (name in (FL,FL_INT8,REF,REF_BF16,REMIX_REF,SINGULARITY,*vm.SULPHUR_MODELS) or
                ((custom or name.startswith("library_")) and not flash) or
                (flash and name.lower().endswith(".gguf")))
     if advanced.configure(p,spec,cfg,media,remote=remote):native=False

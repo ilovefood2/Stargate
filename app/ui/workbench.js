@@ -215,7 +215,7 @@ function updateModelMeta() {
     return;
   }
   const t = "hyperflow" === e.family,
-    a = t ? "HyperFlow H3 Flash" : e.sulphur ? "Sulphur-3" : e.name===window.precisionStudio?.model ? "MiniMax-H3 BF16" : e.remix ? "Remix Animate v2" : e.singularity ? "Singularity V3" : "MiniMax-H3",
+    a = t ? "HyperFlow H3 Flash" : e.sulphur_bf16 ? "Sulphur-3 · BF16" : e.sulphur ? "Sulphur-3" : e.name===window.precisionStudio?.model ? "MiniMax-H3 BF16" : e.remix ? "Remix Animate v2" : e.singularity ? "Singularity V3" : "MiniMax-H3",
     s = t ? "HyperFlowLoader" : "gguf" === e.format ? "UnetLoaderGGUF" : "UNETLoader";
   $("modelMeta").innerHTML =
     `<b>${a}</b> · ${e.variant.toUpperCase()} · ${e.format.toUpperCase()} · ${e.size_gb}G<br><span id="computeEngine">${window.stargateCompute?.engine()||"Apple Silicon · 本地推理"}</span>`;
@@ -250,6 +250,10 @@ function updateModelMeta() {
       (($("steps").value = e), ($("sampler").value = "euler"));
     } else ((o.value = ""), ($("steps").value = 20), ($("sampler").value = "euler"));
     $("modeHint").textContent = "Euler 优先使用原生 Metal。高级采样、Viggle 和 2× 放大使用 MPS（实验性）。";
+  }
+  if(e.sulphur_bf16 && state.mode==="viggle"){
+    $("swPreset").value="20";
+    swapStudio.refresh();
   }
   window.precisionStudio?.modelChanged(e);
   $("stepsVal").textContent = $("steps").value;
@@ -362,7 +366,7 @@ function bindEvents() {
     ((state.expertMode = e.target.checked),
       localStorage.setItem("stargate-expert-mode", state.expertMode ? "1" : "0"),
       applyExpertMode(),
-      state.expertMode || (autoPickSimpleModel(), applyQualityPreset(readActiveMP())));
+      state.expertMode ? selectModelForMode() : (autoPickSimpleModel(), applyQualityPreset(readActiveMP())));
   }),
     $("modelSelect").addEventListener("change", updateModelMeta),
     $("loraSelect").addEventListener("change", (e) => {
@@ -425,11 +429,15 @@ function bindEvents() {
     document.querySelectorAll(".seg").forEach((e) => {
       e.addEventListener("click", () => {
         const enteringSwap=state.mode!=="viggle" && e.dataset.mode==="viggle";
+        if(enteringSwap && state.currentModel?.sulphur_bf16){
+          $("swEngine").value="metal";
+          swapStudio.refresh();
+        }
         (document.querySelectorAll(".seg").forEach((e) => e.classList.remove("active")),
           e.classList.add("active"),
           (state.mode = e.dataset.mode),
           updateModeUI(),
-          selectModelForMode(!enteringSwap),
+          selectModelForMode(!enteringSwap || !!state.currentModel?.sulphur_bf16),
           updateAdapters(),
           state.expertMode || pickLoraSteps(readActiveMP() <= 0.35 ? 4 : 8));
       });

@@ -14,6 +14,11 @@ window.videoModelStudio=(()=>{
   $("secParams").querySelector(".section-head").after(panel);
   license.id="videoLicense";license.hidden=true;
   license.innerHTML='<p id="vmLicenseText" class="info-note"></p><button type="button" class="text-btn" id="vmLicenseLink"></button><div id="vmLicenseRegions" class="vm-grid"><label><span id="vmUserRegionLabel"></span><select id="vmUserRegion" class="select sm"></select></label><label id="vmNodeRegionRow"><span id="vmNodeRegionLabel"></span><select id="vmNodeRegion" class="select sm"></select></label></div><label class="vm-license-check"><input id="vmLicenseCheck" type="checkbox"><span id="vmLicenseLabel"></span></label>';
+  const variantNote=document.createElement("p"),setup=document.createElement("button");
+  variantNote.id="sulphurVariant";variantNote.className="info-note";
+  setup.id="sulphurCompute";setup.type="button";setup.className="text-btn";
+  setup.onclick=()=>videoCloud.configureSulphur();
+  license.prepend(variantNote,setup);
   $("activeModelPath").after(license);
   Object.assign(studioEnglish,{"横屏":"Landscape","竖屏":"Portrait","原始尺寸":"Native size","1080p · 裁剪":"1080p · cropped","其他视频模型":"Other video models","固定版本 Diffusers 目录，需要完整 SHA256 校验。":"Pinned Diffusers snapshot; complete checksum verification required.","H3 FL2VA · 固定版本 GGUF。":"H3 FL2VA · pinned GGUF.","分镜功能需要 H3 模型":"Storyboard currently requires H3.","当前分镜使用 H3 模型":"Storyboard currently requires H3."});
   const model=()=>state.models.find(m=>m.name===pick.value);
@@ -70,12 +75,27 @@ window.videoModelStudio=(()=>{
   };
   let priorKey="",lastModel="",settings={},regionsKey="";
   function hide(){panel.hidden=license.hidden=true;document.body.classList.remove("video-family-active");clearLicense();priorKey="";}
+  function sulphurTarget(){
+    if(videoCloud.provider()!=="hyperstack"||videoCloud.tela())
+      return tr("请选择 Hyperstack 标准 CUDA，关闭原生 tela。","Choose Hyperstack standard CUDA with native tela off.");
+    return "";
+  }
   function updateLicense(){
     const m=model(),needed=restricted(),key=(m?.name||"")+"|"+videoCloud.selectionKey();
     if(priorKey!==key){clearLicense();priorKey=key;}
     license.hidden=!needed;
     if(!needed)return;
     const kind=licenseKey();
+    variantNote.hidden=!m.sulphur_bf16;
+    setup.hidden=!m.sulphur_bf16||!sulphurTarget();
+    if(m.sulphur_bf16){
+      const ref=m.variant==="ref2va";
+      variantNote.textContent=(ref?
+        tr("Ref2VA · 参考生成 / H3 换人。此变体未经单独训练，建议先试短片。","Ref2VA · References / H3 swap. This variant was not trained separately. Try a short clip first."):
+        tr("FL2VA · 文生视频 / 首帧 / 首尾帧。切到参考生成或 H3 换人时自动改用 Ref2VA。","FL2VA · Text / first frame / first and last frames. Switches to Ref2VA for references or H3 swap."))+
+        tr(" 每个版本约 40.2 GB，按需下载。需 80 GB 级 A100 / H100 / H200。"," Each version downloads ~40.2 GB on demand. Requires an 80 GB-class A100 / H100 / H200.");
+      setup.textContent=tr("配置 Hyperstack 标准 CUDA…","Set up Hyperstack standard CUDA…");
+    }
     $("vmLicenseRegions").hidden=kind==="ltx";
     $("vmNodeRegionRow").hidden=!cloud();
     $("vmLicenseLink").textContent=tr("阅读原始完整许可（本机）","Read the original license (local copy)");
@@ -98,6 +118,7 @@ window.videoModelStudio=(()=>{
   function blockReason(){
     const m=model();
     if(!m||(!active()&&!m.sulphur))return "";
+    if(m.sulphur_bf16&&sulphurTarget())return sulphurTarget();
     if(cloud()&&m.name==="sulphur3_q4_k_m.gguf")return tr("Sulphur Q4 用于本机，请选择云端 BF16","Sulphur Q4 is Mac-only. Choose cloud BF16.");
     if(cloud()&&(videoCloud.provider()!=="hyperstack"||videoCloud.tela()))return tr("请选择 Hyperstack 标准 CUDA（关闭 tela）","Select Hyperstack standard CUDA (disable tela).");
     if(!cloud()&&!m.available)return m.local===false?tr("HunyuanVideo 仅支持 80GB 级云端 GPU","HunyuanVideo requires an 80GB-class cloud GPU."):tr("模型尚未完整安装或校验，请核对模型路径","Model is not installed/verified. Check Model Paths.");

@@ -7,7 +7,7 @@ Expert mode in the existing Video workbench shows these model families. Choose *
 | [Wan 2.1 T2V 1.3B](https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B-Diffusers) | MPS, preview / 480p, 1–3 s | preview / 480p, 1–5 s |
 | [LTX-Video 2B v0.9](https://huggingface.co/Lightricks/LTX-Video/tree/8984fa25007f376c1a299016d0957a37a2f797bb) · academic/research only | MPS, T2V/I2V, preview / 480p, 1–3 s | T2V/I2V, preview / 480p / 720-class, 1–5 s |
 | [Original HunyuanVideo 13B](https://github.com/Tencent-Hunyuan/HunyuanVideo) | Not supported in this release | T2V, verified 80GB-class A100/H100/H200, 1–5 s |
-| [Sulphur-3](https://huggingface.co/SulphurAI/Sulphur-3) | H3 FL2VA, [Q4_K_M GGUF conversion](https://huggingface.co/Abiray/Sulphur-3-GGUF) | H3 FL2VA, upstream BF16, verified 80GB-class GPU |
+| [Sulphur-3](https://huggingface.co/SulphurAI/Sulphur-3) | H3 FL2VA, [Q4_K_M GGUF conversion](https://huggingface.co/Abiray/Sulphur-3-GGUF) | H3 FL2VA and Ref2VA, upstream BF16, verified 80GB-class GPU |
 
 Wan / LTX / Hunyuan videos are silent (no integrated audio). Their output is 16 / 24 / 24 fps respectively. Local MPS and full H3 require sufficient unified memory, free disk and verified models; a compatible architecture is not a speed or quality guarantee. The initial integration is validated by offline packet, UI, model integrity and pipeline import checks, not paid cloud generation.
 
@@ -27,6 +27,10 @@ Fixed revisions and every component size/SHA256 are recorded in `app/video_model
 python3 "/path/to/Stargate.app/Contents/Resources/video_models.py" --verify wan21 "/Volumes/Data/models/Wan2.1-T2V-1.3B-Diffusers"
 python3 "/path/to/Stargate.app/Contents/Resources/video_models.py" --verify ltx "/Volumes/Data/models/LTX-Video"
 ```
+
+In expert mode, choose **Sulphur-3 · BF16** once. The selector follows the generation mode. Text, first frame and first/last frame use FL2VA. Reference generation and H3 character replacement use [the publisher’s Ref2VA variant](https://huggingface.co/SulphurAI/Sulphur-3/blob/988224b9913740d60ee54b5a53c7a892467edc76/README.md). The publisher marks this variant as not separately trained. Test a short clip first. Entering character replacement from Sulphur BF16 selects the H3 engine. Viggle uses its own model choices.
+
+The two pinned checkpoints are about 40.2 GB each and download independently to Hyperstack standard CUDA after review. The local Mac can display and select this series for setup. Use the setup button to select an eligible GPU and leave native tela off. Changing model or mode never starts a download or a job. The local GGUF remains FL2VA only.
 
 For Sulphur, the exact GGUF revision/file and SHA256 are in `app/video_models.py`. The H3 encoder, video/audio VAEs remain required. Refresh the model list after installation. The original H3 adapters are not automatically enabled for Sulphur; it defaults to Euler, 20 steps.
 

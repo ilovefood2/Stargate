@@ -22,7 +22,7 @@ from optional_weights import SINGULARITY,SINGULAR_ROW
 CATALOG[SINGULARITY]=SINGULAR_ROW
 import video_models as vm
 CATALOG[vm.SULPHUR]=vm.SULPHUR_LOCAL
-CATALOG[vm.SULPHUR_CLOUD]=vm.SULPHUR_REMOTE
+CATALOG.update(vm.SULPHUR_BF16)
 VIRTUAL = Path("/__stargate_colab__")
 DEFAULTS = {"clip":"default_clip","video":"minimax_h3_video_vae_fp16.safetensors",
             "audio":"minimax_h3_audio_vae_fp32.safetensors","viggle":"viggle","relay":"relay","decoder":"decoder"}
@@ -47,7 +47,7 @@ def size(path):
 
 def supplement(models,clips,vaes,loras):
     import jobs as j
-    for k in [j.FL,j.REF,j.FL_INT8,j.REMIX_REF,SINGULARITY,vm.SULPHUR_CLOUD,*[name for name in CATALOG if "hyperflow" in name]]:
+    for k in [j.FL,j.REF,j.FL_INT8,j.REMIX_REF,SINGULARITY,*vm.SULPHUR_BF16,*[name for name in CATALOG if "hyperflow" in name]]:
         models.setdefault(k,virtual(k))
     for k in [j.PI2,j.PI4,mp.T4,mp.T8,j.REF_TURBO,j.FUSION8,mp.PIKA,*[name for name in CATALOG
             if "motion_transfer" in name or "character_swap" in name]]:
@@ -150,6 +150,8 @@ def models(s):
 def resolve(data,cfg):
     import jobs,swap
     p=data["params"]
+    if data.get("model") in vm.SULPHUR_BF16:
+        require(cfg["provider"]=="hyperstack" and not cfg.get("tela"),"Sulphur-3 BF16 请选择 Hyperstack 标准 CUDA")
     if data.get("model")==jobs.REF_BF16:
         require(cfg["provider"]=="hyperstack" and not cfg.get("tela"),"BF16 高清请使用 Hyperstack 标准 CUDA")
     require(p["mode"] in ("t2v","i2v","flf2v","ref2v","viggle","image","viggle_2x","metal_scale"),
@@ -250,6 +252,10 @@ def review(s):
     uploads=[]
     notes=[]
     if s.get("sulphur"):
+        if s["weight_names"].get("base")==vm.SULPHUR_BF16[vm.SULPHUR_REF]["file"]:
+            notes.append("Sulphur-3 BF16 · Ref2VA · 未单独训练的参考变体 / Reference variant, not trained separately.")
+        elif s["weight_names"].get("base")==vm.SULPHUR_REMOTE["file"]:
+            notes.append("Sulphur-3 BF16 · FL2VA")
         notes.append("Sulphur-3 · MiniMax H3 Community License · 实际使用地、运行节点地域及许可用途已确认。 / Actual user location, node and licensed use confirmed; EU, UK, South Korea and US excluded.")
     if s["weight_names"].get("base")=="minimax_h3_ref2va_pruned_bf16.safetensors":
         notes.append("H3 Ref2VA BF16 · Qwen3-VL BF16 · 视频 FP16 · 音频 FP32 · 无加速 LoRA")

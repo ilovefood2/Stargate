@@ -503,7 +503,7 @@ const videoCloud = (() => {
     showAccount();
     if(web)scanWeb();
   }
-  async function openCompute(preferWeb=false,imageProvider=null,sheetScope=false,imageModel=null){
+  async function openCompute(preferWeb=false,imageProvider=null,sheetScope=false,imageModel=null,standardHyperstack=false){
     if(dialog.open||opening)return;
     const imageScope=imageProvider!==null;
     if(imageScope&&!allowedImage(imageProvider,sheetScope,imageModel))return;
@@ -511,6 +511,12 @@ const videoCloud = (() => {
     try{ details=await api("/api/cloud"); } catch(e){toast(e.message,"error");return}
     finally{opening=false}
     let config=imageScope?imageConfig(imageProvider,sheetScope,imageModel)||{...defaults(imageProvider),profile:"workbench",cache:sheetScope}:selected;
+    if(standardHyperstack){
+      // Suggest an editable platform only. Apply still requires the SSH selection
+      // and the normal review. Never submit or enable a rental from a model click.
+      config={...(selected.provider==="hyperstack"?selected:defaults("hyperstack")),profile:"workbench"};
+      delete config.tela;
+    }
     if(imageScope&&imageModel==="ideogram"&&imageProvider!=="local"){
       // This is a proposed dialog config, not a selected or paid task.
       // Do not inherit native H3-only options or pre-approve the gated license.
@@ -857,7 +863,8 @@ const videoCloud = (() => {
       throw Error(tr("批量云端仅支持固定 Hyperstack / DeepInfra SSH 标准 CUDA","Batch cloud requires fixed Hyperstack / DeepInfra SSH standard CUDA."));
     return api("/api/storyboard-batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,cloud:request.provider==="local"?{provider:"local"}:request})});
   }
-  return {submit,prepareStoryboard,usesWorkbench,engine,tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
+  return {submit,prepareStoryboard,usesWorkbench,engine,
+    configureSulphur:()=>openCompute(false,null,false,null,true),tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
     selectionKey:()=>[selected.provider,selected.gpu,selected.node_id,selected.node,selected.index,selected.tela].join("|"),imageConfig,chooseImage,configureImage:(provider,sheet=false,model=null)=>openCompute(false,provider,sheet,model)};
 })();
 

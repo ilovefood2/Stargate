@@ -497,12 +497,13 @@ const swapStudio = (() => {
     if(code.startsWith("turbo"))return state.loras.find(l=>l.variant==="ref2v"&&l.steps===Number(code.slice(5))&&!l.pika&&!l.fusion&&!l.extra&&l.available!==false);
   }
   function eligible(model) {
+    if(model?.sulphur_bf16 && (!native()||!state.expertMode))return false;
     if(model && model.name===window.precisionStudio?.model && !window.precisionStudio.available())return false;
     return model?.family==="minimax-h3" && model.variant==="ref2va" && model.available!==false &&
       (native() || (!model.remix && model.format==="safetensors"));
   }
   function baseModel(){
-    const options=state.models.filter(m=>!m.remix&&m.name!==window.precisionStudio?.model&&eligible(m));
+    const options=state.models.filter(m=>!m.remix&&!m.sulphur_bf16&&m.name!==window.precisionStudio?.model&&eligible(m));
     return options.find(m=>!m.preferred&&!m.scanned&&!m.name.startsWith("library_"))||
       options.find(m=>m.preferred)||options[0];
   }

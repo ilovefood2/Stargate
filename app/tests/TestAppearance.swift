@@ -25,7 +25,9 @@ window.onerror=(msg,url,n)=>{errors.push(msg+" line "+n)};
 window.studioPreferences={theme:"light",language:"zh-Hans",expert:"1"};
 let mockAccounts={};
 window.fetch=async (url,req)=>({ok:true,json:async()=>{
-  if(url.endsWith("/models"))return {models:[{name:"mock",family:"minimax-h3",variant:"fl2va",available:true,label:"H3",format:"gguf",path:"mock"}],paths:{}};
+  if(url.endsWith("/models"))return {models:[{name:"mock",family:"minimax-h3",variant:"fl2va",available:true,label:"H3",format:"gguf",path:"mock"},
+    ...["fl2va","ref2va"].map(variant=>({name:"mock-sulphur-"+variant,variant,family:"minimax-h3",available:false,
+        label:"Sulphur-3",sulphur:true,sulphur_bf16:true,format:"safetensors",size_gb:37.46,path:"Hyperstack"}))],paths:{}};
   if(url.endsWith("/magi2-status"))return {ready:false,message:"No local weights"};
   if(url.endsWith("/glimmer")){
     const body=JSON.parse(req.body);
@@ -80,6 +82,13 @@ let checks = """
      ensure(css(q).colorScheme===theme,q+" color scheme "+css(q).colorScheme);
    }
    ensure($("woTheme").value===theme,"preference");
+   $("modelSelect").value="mock-sulphur-fl2va";$("modelSelect").dispatchEvent(new Event("change"));await tick();
+   ensure(!$("sulphurCompute").hidden&&$("btnGenerate").disabled,"BF16 configuration required");
+   ensure($("videoLicense").scrollWidth<=$("videoLicense").clientWidth+1,"BF16 details fit");
+   document.querySelector('#modeGroup [data-mode="ref2v"]').click();await tick();
+   ensure($("modelSelect").value==="mock-sulphur-ref2va"&&$("sulphurVariant").textContent.includes("Ref2VA"),"Sulphur switches to Ref2VA");
+   document.querySelector('#modeGroup [data-mode="t2v"]').click();await tick();
+   ensure($("modelSelect").value==="mock-sulphur-fl2va","Sulphur returns to FL2VA");
    $("modelSelect").value="magi2_qtip_2bit";$("modelSelect").dispatchEvent(new Event("change"));await tick();
    ensure(css("#secParams").display==="none"&&$("miPlan").offsetHeight>50,"MAGI switch");
    ensure(!$("magiButton") && $("miTools").offsetHeight>0,"single MAGI entry, contextual tools");
@@ -147,7 +156,7 @@ let checks = """
      $("glDeepModel").value="deepseek-v4-pro";$("glDeepModel").onchange();
      $("glSecret").value="mock-deepseek-only";$("glSecret").oninput();
      await $("glSave").onclick();
-     ensure($("glChoose").disabled&&!$("glSend").disabled,"DeepSeek Pro text only");
+     ensure(!$("glChoose").disabled&&!$("glCapability").hidden&&!$("glSend").disabled,"DeepSeek Pro keeps draft and shows text-only warning");
      $("glInput").value="Ask";await $("glSend").onclick();
      ensure($("glResult").value==="Mock answer","reply review");
      $("glDeepModel").value="deepseek-flash";await $("glDeepModel").onchange();

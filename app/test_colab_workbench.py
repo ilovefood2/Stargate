@@ -75,6 +75,44 @@ class Workbench(unittest.TestCase):
             with self.assertRaises(ValueError):cloud.resolve(dict(q,cloud=dict(cfg,tela={})),jobs.media)
             with self.assertRaises(ValueError):jobs.resolve(dict(model=q["model"],params=q["params"]))
 
+    def test_sulphur_series_uses_pinned_variant_per_mode(self):
+        import video_models as vm
+        self.samples()
+        for remote in (False,True):
+            entries={m["name"]:m for m in jobs.catalog_ui(remote)["models"] if m.get("sulphur_bf16")}
+            self.assertEqual(set(entries),set(vm.SULPHUR_BF16))
+            for name,row in entries.items():
+                self.assertEqual(row["available"],remote)
+                self.assertEqual(row["variant"],"ref2va" if name==vm.SULPHUR_REF else "fl2va")
+                self.assertTrue(row["sulphur"])
+        cfg=dict(provider="hyperstack",gpu="H100",minutes=60,index=0,cache=True,rate=0,profile="workbench")
+        for mode in ("t2v","i2v","flf2v","ref2v","viggle"):
+            ref=mode in ("ref2v","viggle")
+            q=request(mode,provider="hyperstack",license_use="license_permitted",license_use_confirmed=True,
+                      license_region_confirmed=True,license_user_region="CA",license_node_region="CA")
+            q["model"]=vm.SULPHUR_REF if ref else vm.SULPHUR_CLOUD
+            p=q["params"]
+            if mode in ("i2v","flf2v"):p["image_path"]=self.img
+            if mode=="flf2v":p["last_image_path"]=self.img
+            if mode=="ref2v":p["refs"]=dict(images=[self.img],videos=[],audios=[])
+            if mode=="viggle":
+                p.update(swap_engine="metal",source_video=self.movie,ref_images=[self.img],
+                         swap_start=0,swap_end=4,short_edge=736,swap_window=73,swap_preset="20")
+            s=wb.resolve(q,cfg)
+            self.assertEqual(s["weights"]["base"],vm.SULPHUR_BF16[q["model"]])
+            self.assertEqual(s["weight_names"]["base"],"s3_ref2va.safetensors" if ref else "s3.safetensors")
+            self.assertIn("Ref2VA" if ref else "FL2VA"," ".join(wb.review(s)["notes"]))
+            self.assertEqual(s["model_license"],vm.LICENSE_SCOPE["sulphur"])
+            self.assertFalse(s["cuda"]["int8_weights"] or s["cuda"]["retain"])
+            self.assertEqual(s["mode"],"ref2v" if ref else mode)
+            with self.assertRaises(ValueError):wb.resolve(dict(q,model=vm.SULPHUR_CLOUD if ref else vm.SULPHUR_REF),cfg)
+            with self.assertRaises(ValueError):wb.resolve(dict(q,params=dict(p,license_use_confirmed=False)),cfg)
+            with self.assertRaises(ValueError):wb.resolve(q,dict(cfg,provider="colab"))
+            with self.assertRaises(ValueError):wb.resolve(q,dict(cfg,tela={"enabled":True}))
+            with self.assertRaises(ValueError):jobs.resolve(dict(model=q["model"],params=p))
+        with self.assertRaisesRegex(ValueError,"H3"):wb.resolve(dict(q,params=dict(p,swap_engine="viggle")),cfg)
+        self.assertNotEqual(vm.SULPHUR_REMOTE["sha256"],vm.SULPHUR_BF16[vm.SULPHUR_REF]["sha256"])
+
     def test_bf16_scratch_budget(self):
         import ssh_runner as ssh
         from types import SimpleNamespace

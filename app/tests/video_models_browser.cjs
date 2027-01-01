@@ -7,7 +7,9 @@ w.HTMLMediaElement.prototype.pause=()=>{};w.HTMLMediaElement.prototype.load=()=>
 const h3=["fl2va","ref2va"].map(variant=>({variant,family:"minimax-h3",format:"safetensors",available:true,name:"minimax_"+variant,label:variant,path:"fixture"}));
 const row=(name,label,local,fps,modes)=>({name,label,local,local_ready:local,path:"fixture",family:"video-diffusers",format:"diffusers",available:local,fps,modes,steps:30,size_gb:20});
 const sulfur={...h3[0],name:"sulphur3_q4_k_m.gguf",label:"Sulphur-3",sulphur:true,format:"gguf"};
-const models=[...h3,sulfur,row("wan21","Wan 2.1",true,16,["t2v"]),row("ltx","LTX-Video",true,24,["t2v","i2v"]),row("hunyuan","HunyuanVideo",false,24,["t2v"])];
+const bf16=h3.map((m,i)=>({...m,sulphur:true,sulphur_bf16:true,available:false,
+  name:i?"sulphur3_ref2va_bf16.safetensors":"sulphur3_bf16.safetensors",label:"Sulphur BF16",size_gb:37.46}));
+const models=[...h3,sulfur,...bf16,row("wan21","Wan 2.1",true,16,["t2v"]),row("ltx","LTX-Video",true,24,["t2v","i2v"]),row("hunyuan","HunyuanVideo",false,24,["t2v"])];
 const calls=[],errors=[];w.addEventListener("error",e=>errors.push(e.message));
 w.fetch=async(url,req)=>{const route=new URL(url).pathname.split("/").pop();let data={};
  if(route==="models")data={models,paths:{}};
@@ -71,5 +73,35 @@ const mode=m=>w.document.querySelector('.seg[data-mode="'+m+'"]').click();
   change("vmUserRegion","CA");$("vmLicenseCheck").checked=true;$("vmLicenseCheck").dispatchEvent(new w.Event("change"));assert.equal($("btnGenerate").disabled,false);
   change("modelSelect",h3[0].name);await tick();assert.equal($("videoLicense").hidden,true);
   assert.equal($("btnGenerate").disabled,false);assert.deepEqual(errors,[]);
+  const paired=()=>$("modelSelect").querySelector("[data-sulphur-pair]");
+  $("expertToggle").checked=false;$("expertToggle").dispatchEvent(new w.Event("change"));
+  assert.ok(paired().disabled);
+  $("expertToggle").checked=true;$("expertToggle").dispatchEvent(new w.Event("change"));
+  assert.equal(paired().disabled,false,"enable BF16 immediately when switching to expert mode");
+  assert.equal($("modelSelect").querySelectorAll("[data-sulphur-pair]").length,1);
+  change("modelSelect",bf16[0].name);await tick();
+  assert.equal($("sulphurCompute").hidden,false);assert.ok($("btnGenerate").disabled);
+  assert.match(w.videoModelStudio.blockReason(),/Hyperstack/);
+  assert.equal(provider,"local");
+  mode("ref2v");await tick();
+  assert.equal($("modelSelect").value,bf16[1].name);
+  assert.equal($("modelSelect").querySelector('option[value="'+sulfur.name+'"]').disabled,true);
+  assert.match(paired().textContent,/Ref2VA/);
+  provider="hyperstack";selection="bf16";bf16.forEach(m=>m.available=true);
+  w.dispatchEvent(new w.Event("computechange"));
+  change("vmUserRegion","CA");change("vmNodeRegion","CA");$("vmLicenseCheck").checked=true;
+  assert.equal(w.videoModelStudio.blockReason(),"");
+  assert.equal($("sulphurCompute").hidden,true);
+  const count=calls.length;
+  for(const [tab,index] of [["flf2v",0],["viggle",1],["ref2v",1],["i2v",0],["t2v",0]]){
+    mode(tab);await tick();
+    assert.equal($("modelSelect").value,bf16[index].name,tab);
+    assert.equal(state.currentModel.name,bf16[index].name);
+    assert.equal($("vmLicenseCheck").checked,false);
+    assert.equal(paired().disabled,false);
+    if(tab==="viggle"){assert.equal($("swEngine").value,"metal");assert.equal($("swPreset").value,"20")}
+  }
+  assert.equal(calls.length,count);
+  assert.deepEqual(errors,[]);
   console.log("PASS · video families, model-specific caps, payload routing, silent output settings, license reset, restore");
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>dom.window.close());

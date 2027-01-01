@@ -220,9 +220,9 @@ def resolve(data, media):
                 "精修请选择 Hyperstack 标准 CUDA")
         return magi.refine(data,ssh_node.options(raw))
     import video_models as vm
-    if data.get("model") in (vm.SULPHUR,vm.SULPHUR_CLOUD):
+    if data.get("model") in vm.SULPHUR_MODELS:
         require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw, "Sulphur-3 请选择 Hyperstack 标准 CUDA")
-        vm.check_cloud(ssh_node.options(raw),"sulphur_bf16" if data["model"]==vm.SULPHUR_CLOUD else "sulphur")
+        vm.check_cloud(ssh_node.options(raw),"sulphur_bf16" if data["model"] in vm.SULPHUR_BF16 else "sulphur")
     if mode=="diffusers_video":
         import video_models
         require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,

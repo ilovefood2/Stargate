@@ -582,6 +582,14 @@ const {JSDOM}=require("jsdom"),fs=require("node:fs"),path=require("node:path"),a
   assert.equal($("tela-model").value,"singularity_v3");
   change("computeProvider","local");$("computeApply").click();
   assert.equal(w.compute.usesWorkbench(),false);
+  const beforeSetup=calls.length;
+  await w.compute.configureSulphur();
+  assert.equal($("computeProvider").value,"hyperstack");
+  assert.equal($("nativeTela").checked,false);
+  assert.equal(w.compute.provider(),"local","opening setup cannot switch video compute");
+  $("computeClose").click();await tick();
+  assert.equal(w.compute.provider(),"local");
+  assert.ok(!calls.slice(beforeSetup).some(c=>/prepare|generate|confirm/.test(c.url)));
   dom.window.close();
   console.log("Cloud review UI passed");
 })().catch(err=>{console.error(err);process.exitCode=1});
