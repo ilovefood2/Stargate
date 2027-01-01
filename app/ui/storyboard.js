@@ -1473,12 +1473,12 @@ const stargateBoard = (() => {
     const request=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
     const report=await videoCloud.prepareStoryboard({op:"prepare",request,shots:entries,merge:join,relay:chain});
     if(report.batch){viewingBatch=true;++batchRevision;applyBatch(report.batch);if(tab==="shots"&&dialog.open)drawBatch();return;}
-    if(!await approveBatch(report)){
+    const approvals=await approveBatch(report);
+    if(approvals===null){
       await batchPost({op:"discard",ticket:report.ticket});message(tr("已取消，未提交任务","Cancelled. Nothing submitted."));return;
     }
     // A failed review/transport must not uncheck unrelated later drafts.
     boardRows=chosen?{id:request,chosen,owners}:null;
-    const approvals=[...new Set(report.shots.filter(s=>s.needs_license).map(s=>s.index))];
     let submitted;
     try{
       const scope=typeof videoCloud.storyboardScope==="function"?(entries.every(x=>x.pass)?{provider:"local"}:videoCloud.storyboardScope()):undefined;
@@ -1502,7 +1502,7 @@ const stargateBoard = (() => {
     const review=document.createElement("dialog");review.id="sbBatchReview";review.setAttribute("aria-labelledby","sbBatchReviewTitle");
     const paid=plan.paid_count>0, c=plan.cloud;
     review.innerHTML='<header><h2 id="sbBatchReviewTitle"></h2><button id="sbBatchNo" type="button">×</button></header>'+
-      '<p id="sbBatchScope"></p><p id="sbBatchCost"></p><p id="sbBatchNotice"></p><div id="sbBatchReviewRows"></div>'+
+      '<div id="sbBatchScroll"><p id="sbBatchScope"></p><p id="sbBatchCost"></p><p id="sbBatchNotice"></p><div id="sbBatchReviewRows"></div></div>'+
       '<footer><button id="sbBatchCancel" type="button"></button><button id="sbBatchYes" class="sbPrimary" type="button"></button></footer>';
     review.querySelector("#sbBatchReviewTitle").textContent=paid?tr("确认云端批量生成","Confirm cloud storyboard batch"):tr("确认批量生成","Confirm storyboard batch");
     review.querySelector("#sbBatchScope").textContent=tr("按顺序排队：","Queue in order: ")+plan.count+tr(" 镜"," shots")+
@@ -1540,7 +1540,7 @@ const stargateBoard = (() => {
         licenseBoxes.set(shot.index,box);
         label.append(box,tr(" 已核对本镜及全部分段的模型许可、用途和适用地区"," I confirm the model licence, purpose and eligible locations for this shot and all its segments"));
         card.append(label);
-        box.onchange=()=>review.querySelector("#sbBatchYes").disabled=[...licenseBoxes.values()].some(b=>!b.checked);
+        label.className="sbShotLicense";
       }
       if(shot.uploads?.length||shot.notes?.length){
         const detail=document.createElement("details"),label=document.createElement("summary"),info=document.createElement("p");
@@ -1549,14 +1549,49 @@ const stargateBoard = (() => {
       }
       review.querySelector("#sbBatchReviewRows").append(card);
     }
-    review.querySelector("#sbBatchYes").disabled=licenseBoxes.size>0;
+    // One acknowledgement per original shot, even if the sampler split it.
+    // Everything lives in this dialog and starts unchecked on every review.
+    const submit=review.querySelector("#sbBatchYes");
+    const boxes=[...licenseBoxes.values()];
+    let all,count;
+    function syncLicenses(){
+      const checked=boxes.filter(box=>box.checked).length;
+      submit.disabled=checked!==boxes.length;
+      if(!all)return;
+      all.checked=checked===boxes.length;
+      all.indeterminate=checked>0&&!all.checked;
+      count.textContent=tr("已核对 "+checked+" / "+boxes.length+" 镜",checked+" / "+boxes.length+" reviewed");
+    }
+    if(boxes.length>1){
+      const label=document.createElement("label");
+      label.id="sbBatchLicenses";
+      label.innerHTML='<input id="sbBatchLicenseAll" type="checkbox"><span><strong></strong><small></small></span>'+
+        '<span id="sbBatchLicenseCount" role="status"></span>';
+      all=label.querySelector("input");
+      count=label.querySelector("#sbBatchLicenseCount");
+      label.querySelector("strong").textContent=tr("已核对本批全部镜头","I have reviewed all shots in this batch");
+      label.querySelector("small").textContent=tr("包括各镜及其分段的模型许可、用途和适用地区","Covers model licences, purpose and eligible locations for each shot and its segments.");
+      all.onchange=()=>{
+        for(const box of boxes)box.checked=all.checked;
+        syncLicenses();
+      };
+      review.querySelector("footer").prepend(label);
+    }
+    for(const box of boxes)box.onchange=syncLicenses;
+    syncLicenses();
     review.querySelector("#sbBatchCancel").textContent=tr("取消","Cancel");
-    review.querySelector("#sbBatchYes").textContent=paid?tr("同意上传并使用付费算力（全部 "+plan.count+" 镜）","Upload and use paid compute (all "+plan.count+" shots)"):tr("加入队列（全部 "+plan.count+" 镜）","Queue all "+plan.count+" shots");
+    submit.textContent=paid?tr("同意上传并使用付费算力（全部 "+plan.count+" 镜）","Upload and use paid compute (all "+plan.count+" shots)"):tr("加入队列（全部 "+plan.count+" 镜）","Queue all "+plan.count+" shots");
     document.body.append(review);
     return new Promise(resolve=>{
-      review.onclose=()=>{const ok=review.returnValue==="yes";review.remove();resolve(ok)};
+      let accepted=null;
+      review.onclose=()=>{review.remove();resolve(accepted)};
       review.querySelector("#sbBatchNo").onclick=review.querySelector("#sbBatchCancel").onclick=()=>review.close("no");
-      review.querySelector("#sbBatchYes").onclick=()=>review.close("yes");
+      submit.onclick=()=>{
+        syncLicenses();
+        if(submit.disabled)return;
+        accepted=[...licenseBoxes.keys()];
+        review.close("yes");
+      };
       review.showModal();review.querySelector("#sbBatchCancel").focus();
     });
   }

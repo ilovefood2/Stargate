@@ -90,8 +90,10 @@
 #sbWatch { width:100%; max-height:20vh; object-fit:contain; background:#050609; border-radius:8px }
 .sbShot .sbLine + .sbLine { margin-top:6px }
 #sbBatchReview{margin:auto;padding:0;color:var(--text);background:var(--panel);border:1px solid var(--border-light);border-radius:16px;width:min(760px,93vw);max-height:90vh;overflow:auto}
+#sbBatchReview[open]{display:flex;flex-direction:column}
+#sbBatchScroll{min-height:0;overflow:auto}
 #sbBatchReview::backdrop{background:var(--backdrop);backdrop-filter:blur(5px)}
-#sbBatchReview header,#sbBatchReview footer{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--border)}
+#sbBatchReview header,#sbBatchReview footer{flex:none;display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--border)}
 #sbBatchReview h2{font-size:18px;flex:1}
 #sbBatchReview p{font-size:13px;line-height:1.5;margin:12px 20px;overflow-wrap:anywhere}
 #sbBatchReviewRows{max-height:45vh;overflow:auto;padding:0 20px}
@@ -102,6 +104,28 @@
 #sbBatchReview footer{position:sticky;bottom:0;background:var(--panel);justify-content:flex-end;border-top:1px solid var(--border);border-bottom:0;flex-wrap:wrap}
 #sbBatchReview button{border:1px solid var(--border-light);background:var(--panel-2);color:var(--text);border-radius:8px;padding:8px 13px;font:inherit;cursor:pointer}
 #sbBatchReview button.sbPrimary{background:var(--accent);color:white}
+#sbBatchReview button.sbPrimary:disabled{background:var(--bg-2);border-color:var(--border-light);color:var(--muted);cursor:not-allowed}
+#sbBatchReview input[type=checkbox]{width:17px;height:17px;flex:none;margin:0;cursor:pointer;accent-color:var(--accent)}
+#sbBatchReview :is(label,button):focus-within{outline:2px solid var(--accent-2);outline-offset:2px}
+#sbBatchReview .sbShotLicense{display:flex;align-items:center;gap:8px;cursor:pointer;line-height:1.4;font-size:13px;padding-block:7px}
+#sbBatchLicenses{
+  display:flex;flex:1 0 100%;align-items:center;gap:11px;padding:10px 12px;
+  background:var(--panel-2);border:1px solid var(--border-light);border-radius:10px;cursor:pointer
+}
+#sbBatchLicenses:hover,#sbBatchLicenses:has(input:checked){border-color:var(--accent-2)}
+#sbBatchLicenses strong{font-size:14px;line-height:1.4}
+#sbBatchLicenses small{display:block;font-size:12px;line-height:1.4;color:var(--hint);margin-top:2px}
+#sbBatchLicenseCount{flex:none;margin-left:auto;font-size:13px;font-weight:600;color:var(--accent-text);font-variant-numeric:tabular-nums}
+@media(max-height:740px),(max-width:620px){
+  #sbBatchReviewRows{max-height:none;overflow:visible}
+  #sbBatchReview header,#sbBatchReview footer{padding:10px 14px;gap:8px}
+  #sbBatchLicenses{padding:8px 10px}
+}
+@media(max-width:460px){
+  #sbBatchLicenses{flex-wrap:wrap;gap:6px}
+  #sbBatchLicenses>span:first-of-type{flex:1 1 70%}
+  #sbBatchLicenseCount{font-size:12px}
+}
 .sbBatchRow{display:grid;grid-template-columns:1fr auto;gap:8px;padding:13px;border:1px solid var(--border-light);border-radius:10px;margin:0 0 10px}
 .sbBatchRow span{grid-column:1/-1;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .sbBatchRow progress{width:100%;grid-column:1/-1;accent-color:var(--accent)}

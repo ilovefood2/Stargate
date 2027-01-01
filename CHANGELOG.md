@@ -2,6 +2,10 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.46.1 · Build 90
+- 分镜确认页新增「已核对本批全部镜头」，可整批或逐镜勾选，实时显示已核对数量。每次核对从未勾选开始，仍需单独确认上传和使用付费算力。
+- Review model licences for all required shots in one step or adjust individual shots. Split segments count once per original shot. Selections reset on every review and never submit a job.
+
 ## 2.46.0 · Build 89
 - Portable storyboard model retargeting: retain the original preset as an optional restore point, choose the current compatible model/mode and sampling, and review actual per-shot conditioning and exact output before the normal single batch confirmation. Preserve independent cuts and never silently change the model, node, source references or approval.
 - Use native H3/Sulphur/LTX timed conditioning when available. Endpoint-only workflows explicitly split at adjacent anchors, review editable segment prompts and remove one shared boundary frame. Verify raw and final frame count, FPS, canvas, silent output, and total joined timeline; preserve raw renders and the original anchors.
