@@ -150,6 +150,12 @@ func check(_ path: String) throws -> [String:Any] {
         (poses.isEmpty || required.contains(where:{ (poses.first?[$0]?[2] ?? 0) < 0.16 })) {
         output.merge(backEvidence(image,mask:geometry)){ current,_ in current }
     }
+    // A profile with an obscured ankle may be reviewed, never auto-accepted.
+    if faces.count == 1, (faces[0]["yaw"] ?? 0) <= -0.95, poses.count <= 1 {
+        let people = VNGeneratePersonInstanceMaskRequest()
+        if (try? VNImageRequestHandler(cgImage:image).perform([people])) != nil,
+           let count=people.results?.first?.allInstances.count {output["instances"]=count}
+    }
     return output
 }
 

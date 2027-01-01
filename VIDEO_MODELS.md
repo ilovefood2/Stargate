@@ -44,3 +44,7 @@ Stargate’s publicly downloadable app contains code and model manifests, **no m
 - **Original HunyuanVideo 13B:** [pinned community Diffusers conversion](https://huggingface.co/hunyuanvideo-community/HunyuanVideo/tree/e8c2aaa66fe3742a32c11a6766aecbf07c56e773) of [original Tencent HunyuanVideo](https://github.com/Tencent-Hunyuan/HunyuanVideo). The [Tencent Hunyuan Community License](https://github.com/Tencent-Hunyuan/HunyuanVideo/blob/main/LICENSE.txt) excludes the EU, UK and South Korea. User and compute location, use and output use must comply; an additional license is required above the specified 100-million monthly-active-user threshold. This is not HunyuanVideo 1.5.
 
 The original license texts, source links and attribution notices are in [app/model_notices](app/model_notices) and included in the application Resources. Check the full terms, including the original Acceptable Use Policies, before obtaining or using weights. For suspected app compliance or security defects use [the repository's issue reporting](https://github.com/ilovefood2/Stargate/issues); do not upload private clips, prompts, keys or network details. The public download includes no licensed model artifacts.
+
+Local memory use in 2.39.11
+
+The Mac worker loads the Wan and LTX text encoders one transformer block at a time. The positive and empty negative prompt share a batch. The stored model files stay unchanged. The cloud worker retains its separate CUDA loader. If macOS reports memory pressure, the local worker can still stop to protect other applications.

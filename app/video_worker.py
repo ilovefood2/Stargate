@@ -59,6 +59,57 @@ def validate(part):
     return key
 
 
+def local_embeddings(pipe,folder,key,prompt):
+    """Evaluate T5 in order, loading one verified block at a time from the Data drive."""
+    import torch
+    from safetensors import safe_open
+    from transformers import UMT5EncoderModel,T5EncoderModel
+    base=folder/"text_encoder"
+    cls=UMT5EncoderModel if key=="wan21" else T5EncoderModel
+    config=cls.config_class.from_pretrained(str(base),local_files_only=True)
+    with torch.device("meta"):
+        encoder=cls(config).eval()
+    mapping=json.loads((base/"model.safetensors.index.json").read_text())["weight_map"]
+    def load(mod,prefix):
+        weights={}
+        for name in mod.state_dict():
+            full=prefix+name
+            shard=mapping[full]
+            if Path(shard).name!=shard or not shard.endswith(".safetensors"):
+                raise ValueError("Invalid local T5 shard")
+            with safe_open(str(base/shard),framework="pt",device="cpu") as f:
+                weights[name]=f.get_tensor(full).to(dtype=torch.bfloat16).to("mps")
+        mod.load_state_dict(weights,strict=True,assign=True)
+    def unload(mod,args,output):
+        torch.mps.synchronize()
+        mod.to_empty(device="meta")
+    def preload(i):
+        def before(mod,args):
+            load(mod,f"encoder.block.{i}.")
+            print(f"PROGRESS T5 {i+1}/{config.num_layers}",flush=True)
+        return before
+    load(encoder.shared,"shared.")
+    encoder.encoder.embed_tokens=encoder.shared
+    load(encoder.encoder.final_layer_norm,"encoder.final_layer_norm.")
+    for i,block in enumerate(encoder.encoder.block):
+        block.register_forward_pre_hook(preload(i))
+        block.register_forward_hook(unload)
+    pipe.text_encoder=encoder
+    try:
+        # One weight read for both positive and empty negative prompts.
+        encoded=pipe.encode_prompt(prompt=[prompt,""],do_classifier_free_guidance=False,
+                                   device=torch.device("mps"),max_sequence_length=512 if key=="wan21" else 128)
+        embeddings=encoded[0]
+        values=dict(prompt_embeds=embeddings[:1],negative_prompt_embeds=embeddings[1:])
+        if key=="ltx":
+            values.update(prompt_attention_mask=encoded[1][:1],negative_prompt_attention_mask=encoded[1][1:])
+        return values
+    finally:
+        pipe.text_encoder=None
+        del encoder
+        torch.mps.empty_cache()
+
+
 def render(p,folder,device,root):
     import torch
     import imageio_ffmpeg
@@ -74,7 +125,8 @@ def render(p,folder,device,root):
             raise RuntimeError("HunyuanVideo requires 80GB GPU")
     else:raise ValueError("Unknown device")
     stage("Load "+cls.__name__)
-    pipe=cls.from_pretrained(str(folder),local_files_only=True,use_safetensors=True,
+    overrides={"text_encoder":None} if device=="mps" else {}
+    pipe=cls.from_pretrained(str(folder),**overrides,local_files_only=True,use_safetensors=True,
                              torch_dtype=torch.bfloat16,low_cpu_mem_usage=True)
     pipe.set_progress_bar_config(disable=True)
     if key=="wan21":pipe.vae.to(dtype=torch.float32)
@@ -98,6 +150,7 @@ def render(p,folder,device,root):
             with Image.open(path) as image:opts["image"]=ImageOps.fit(image.convert("RGB"),(p["width"],p["height"]))
     stage("Encode prompt and sample")
     with torch.inference_mode():
+        if device=="mps":opts.update(local_embeddings(pipe,folder,key,opts.pop("prompt")))
         frames=pipe(**opts).frames[0]
     if len(frames)!=p["frames"]:raise RuntimeError("Unexpected frame count")
     stage("Encode video")

@@ -183,6 +183,14 @@ def portrait_text(text):
     return "，".join(p.strip() for p in parts if p.strip() and not re.search(lower, p, re.I))
 
 
+def wardrobe_edit(text):
+    """Once dressed, rotate the approved subject without replaying a garment edit."""
+    garment=r"\b(?:dress|armor|armour|outfit|clothes|clothing|costume|garments?|jacket|shirt|coat|skirt|uniform|pauldrons?|boots?|shoes)\b|衣|服装|裙|甲|靴|鞋|换装"
+    action=r"\b(?:remove|replace|change|swap|switch|redress|strip|dress up)\b|脱掉|移除|去掉|换成|更换|改穿|换装|替换"
+    return any(re.search(action,c,re.I) and re.search(garment,c,re.I)
+               for c in re.split(r"[。；;！？!\n]+|(?<=\.)\s+",text))
+
+
 def panel(spec, index, outputs, attempt=0, *, previous_reason="", duplicate_retry=False):
     width, height = spec["width"], spec["height"]
     column = SIZES[width, height]
@@ -203,21 +211,21 @@ def panel(spec, index, outputs, attempt=0, *, previous_reason="", duplicate_retr
     # using detected silhouette geometry. Never ask the model to squeeze
     # a full person into the final narrow strip.
     full = ("单人竖幅全身棚拍，镜头后退，人物约占画面高度的 75–80%，"
-            "完整展示发顶、双臂、两只鞋和鞋底；头上和脚下各保留约 10–12% 浅灰留白，"
+            "完整展示发顶、双臂、双脚和脚底；头上和脚下各保留约 10–12% 浅灰留白，"
             "身体左右也留空；人物居中自然站立，双臂自然垂落。"
-            "Full-length long shot, head and both shoes entirely inside the frame; generous empty studio space on all four sides. ")
+            "Full-length long shot, head and both feet entirely inside the frame; generous empty studio space on all four sides. ")
     feedback = ""
     if index and (attempt or previous_reason):
         if previous_reason in ("头顶或脚部贴边","人体轮廓贴边","人体轮廓过宽，无法安全裁入分栏","裁切后人物过小或脚部不完整"):
-            feedback = ("上次构图未通过检查：必须进一步拉远相机，留足发顶、两只鞋和手臂外侧的空白，"
+            feedback = ("上次构图未通过检查：必须进一步拉远相机，留足发顶、双脚和手臂外侧的空白，"
                         "不要沿用参考图原来的取景边界。 Camera farther back; no cropped hair, arms, heels or toes. ")
         elif previous_reason in ("人物过小或脚部不完整","完整画面在当前分栏下人物过小或脚部不完整","无法确认脚踝位置","脚踝下方没有完整的脚部轮廓"):
-            feedback = "上次人物大小或脚部检查未通过。人物完整占画面约 80–85% 高度，鞋与地面清楚分离，保留完整头脚和两侧空白，不要过度拉远。 "
-            if index==3:feedback+="背面站姿，双脚稍分开，靴跟、脚踝和地面清楚；翅膀与长衣不遮挡下肢。保留同一人物所有外观特征。 "
+            feedback = "上次人物大小或脚部检查未通过。人物完整占画面约 80–85% 高度，双脚与地面清楚分离，保留完整头脚和两侧空白，不要过度拉远。 "
+            if index==3:feedback+="背面站姿，双脚稍分开，脚跟、脚踝和地面清楚；翅膀与长衣不遮挡下肢。保留同一人物所有外观特征。 "
         elif previous_reason in ("无法确认全身姿势","未完全背对镜头") and index==3:
             feedback = ("上次未能确认完整背面姿态。保持同一人的原服装、翼形、配饰与身份，"
-                        "双翼朝两侧自然展开，不要遮住肩、背、腰、双腿和鞋跟；双脚稍分开、清楚着地，"
-                        "人物完全背对相机，不回头，镜头平视，完整发顶与鞋跟。 "
+                        "双翼朝两侧自然展开，不要遮住肩、背、腰、双腿和脚跟；双脚稍分开、清楚着地，"
+                        "人物完全背对相机，不回头，镜头平视，完整发顶与脚跟。 "
                         "Full rear view, visible shoulders, hips, separated legs and both heels; wings do not obscure the body.")
         elif previous_reason=="画面有多个人物":
             feedback = "本次重新拍摄一人、一张独立照片、一种相机角度；人物是唯一且居中的主体。 Exactly one person in one photograph. "
@@ -274,17 +282,27 @@ def panel(spec, index, outputs, attempt=0, *, previous_reason="", duplicate_retr
         # A single approved, clothed body is the sole rotation reference.
         refs = [str(outputs[1])]
         view_refs=grouped["left" if index==2 else "back"] if explicit and not single_retry else []
+        locked=wardrobe_edit(subject)
+        if locked:
+            # Old angle references can show an entirely different costume.
+            view_refs=[str(outputs[2])] if index==3 and len(outputs)>2 and not single_retry else []
         refs+=view_refs
-        side = ("将图中人物整体转身90度，改为严格的左侧全身照。鼻尖、胸口、膝盖和鞋尖全部指向画面左边，肩膀重叠，只看见一只眼睛。",
+        side = ("将图中人物整体转身90度，改为严格的左侧全身照。鼻尖、胸口、膝盖和脚尖全部指向画面左边，肩膀重叠，只看见一只眼睛。",
                 "Rotate the entire person 90 degrees to face the LEFT edge. Strict left-facing profile, only one eye visible, shoulders aligned, both toes pointing left. ",
-                "相机移到人物的正侧方，拍摄朝画面左侧站立的全身侧影。鼻尖朝左，头与躯干同向，鞋尖朝左。")
-        back = ("将图中人物整体旋转180度，拍摄正背面全身照。人物完全背对相机，只能看到后脑勺、后背和鞋跟，脸部完全不可见。",
+                "相机移到人物的正侧方，拍摄朝画面左侧站立的全身侧影。鼻尖朝左，头与躯干同向，脚尖朝左。")
+        back = ("将图中人物整体旋转180度，拍摄正背面全身照。人物完全背对相机，只能看到后脑勺、后背和脚跟，脸部完全不可见。",
                 "Turn the entire person around 180 degrees. Full rear view from behind, back of head and both heels visible. Face completely hidden. ",
-                "相机移到人物正后方。只展示同一人的背影，从后脑到两只鞋跟，头和身体朝远离相机的方向，不回头。")
-        hint="第一张已通过的正面照决定同一人物和新服装、鞋及配饰。"
-        if view_refs:hint+="第二张只参考同一人物的对应朝向和姿势，不沿用第二张旧服饰或复制第二张中的构图。"
-        final_angle="唯一视角：严格左侧全身侧影，人物面朝画面左方。" if index==2 else "唯一视角：完全背对相机，从后脑到两只鞋跟。"
-        prompt = (side if index == 2 else back)[attempt] + hint + "保持人物身份、背景和光线。人物外观补充（只用于本栏当前角度）：" + subject + "。" + studio + full + final_angle
+                "相机移到人物正后方。只展示同一人的背影，从后脑到两只脚跟，头和身体朝远离相机的方向，不回头。")
+        hint="第一张已通过的正面照决定同一人物和新服装、足部及配饰。"
+        hint+="只改变相机角度，严格保持已通过正面的整套服装、颜色、材质、裁剪、覆盖范围与所有配件。"
+        if locked:
+            if view_refs:hint+="第二张是已通过的同一套服装侧面，沿用肩部、袖口、腰部、下摆及足部细节。"
+            hint+="保留双肩原有的衣物或护甲以及背面对应结构，不增减服饰，不改变穿着。"
+        elif view_refs:hint+="第二张只参考同一人物的对应朝向和姿势，不沿用第二张旧服饰或复制第二张中的构图。"
+        final_angle="唯一视角：严格左侧全身侧影，人物面朝画面左方。" if index==2 else "唯一视角：完全背对相机，从后脑到两只脚跟。"
+        prompt = (side if index == 2 else back)[attempt] + hint + "保持人物身份、背景和光线。" + ("" if locked else "人物外观补充（只用于本栏当前角度）：" + subject + "。") + studio + full + final_angle
+    if index and re.search(r"赤脚|赤足|光脚|裸足|光着脚|\bbare(?:foot|[ -]+feet)\b",subject,re.I):
+        prompt += " 保留赤脚造型，足部自然裸露，双脚略分开站在地面，脚踝与脚后跟清晰可见。 Bare feet, exposed ankles and natural heels touching the ground."
     if not qwen and refs:
         # The H3 Image conditioning node labels inputs explicitly. Preserve
         # the ordered identity/wardrobe references from the same sheet plan.
@@ -539,6 +557,12 @@ def whole_frame_rect(info,raw_size,target_size):
     if not n:return "完整画面在当前分栏下人物过小或脚部不完整",None
     fw,fh=n*ux,n*uy
     mask=info["mask"]
+    # A whole 10:17 step loses 14 rows on a 512x864 panel. If only that
+    # rounding would reject a full figure, use the nearest pixel fit.
+    # No edge is discarded and actual pixels still undergo the same checks.
+    if (mask["bottom"]-mask["top"])*fh < .68*th:
+        scale=min(tw/rw,th/rh,1.5)
+        fw,fh=round(rw*scale),round(rh*scale)
     x=(tw-fw)//2
     y=max(0,min(th-fh,round(.92*th-mask["bottom"]*fh)))
     sx,sy=fw/tw,fh/th
@@ -565,6 +589,32 @@ def fit_plan(info,index,raw_size,target_size):
 
 
 MANUAL_REAR_REASONS={"无法确认全身姿势","无法确认脚踝位置"}
+
+def manual_profile_problem(info,size):
+    """Manual review is limited to missing landmarks in a clear left profile."""
+    if info.get("instances")!=1 or len(info["poses"])>1 or info.get("multiple_pose_evidence"):
+        return "无法确认单人轮廓"
+    if info.get("split") is not False:return "画面存在可能的拼接"
+    if len(info["faces"])!=1 or not (info["faces"][0].get("yaw") is not None and
+                                    info["faces"][0]["yaw"]<=-.95):
+        return "无法确认左侧脸"
+    reason=body_edges(info)
+    if reason:return reason
+    mask=info["mask"]
+    if mask["bottom"]-mask["top"]<.68 or mask["bottom"]<.83:return "人物过小或脚部不完整"
+    scale=aspect_scale(size)
+    reason=reject(info,2,orientation_scale=scale)
+    if reason and reason not in MANUAL_REAR_REASONS:return reason
+    # Ankle rejection occurs before the torso checks in body_pose_reject.
+    # Never let missing ankles mask a known wrong turn.
+    if info["poses"]:
+        pose=info["poses"][0]
+        for left,right,limit in (("ls","rs",.22),("lh","rh",.16)):
+            a,b=pose.get(left),pose.get(right)
+            if a and b and min(a[2],b[2])>=.16 and abs(a[0]-b[0])*scale>limit:
+                return "躯干没有完全侧转"
+    return ""
+
 
 def manual_rear_uncertainty(info,size):
     """A human may settle missing landmarks, never contradict observable evidence.

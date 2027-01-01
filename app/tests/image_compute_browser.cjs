@@ -31,6 +31,10 @@ w.fetch=async(url,r)=>{
   else if(route==="/api/generate")response={job_id:"local-job"};
   else if(route==="/api/cloud/prepare"){assert.equal(body.params.mode,"image");response={ticket:"cloud-ticket",cloud:body.cloud,workbench:true,photos:[],model:"Synthetic image",width:body.params.width,height:body.params.height,seed:body.params.seed,prompt:body.params.prompt,weights:{base:"fixture"},sheet_views:body.params.character_sheet?4:null,sheet_resume_count:body.params.sheet_resume?3:0}}
   else if(route==="/api/cloud/confirm")response={job_id:"cloud-job"};
+  else if(route==="/api/sheet-recovery/manual-profile"){
+    assert.equal(body.confirmed,true);
+    response={ok:true,checkpoint:{job_id:"20270101-010203-bbbbbbbb",accepted:[{index:0},{index:1},{index:2}],remaining:1,candidates:[]}};
+  }
   else if(route==="/api/sheet-recovery/manual-finish"){
     const image="20261231-223344-aabbccdd.png";
     items=[{...sheet,name:image,width:2048,height:864,sheet_manual_reviewed:true},...items];
@@ -324,6 +328,19 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   $("imClearResume").click();assert.equal(im.resume,null);
   $("imReviewRecovery").click();await $("imDiscardRecovery").onclick();assert.equal(count("/api/sheet-recovery/discard"),1);
   assert.equal($("imReviewRecovery").hidden,true);
+  recoverable={...sheet,sheet_recovery:{...checkpoint,accepted:checkpoint.accepted.slice(0,2),
+    candidates:["躯干没有完全侧转","无法确认脚踝位置"].map((reason,i)=>({index:2,file:"candidate-2-"+String(i).repeat(24)+".png",seed:48+4*i,reason}))}};
+  await ex.refreshImages();$("imReviewRecovery").click();
+  const side=$("imRecoveryGrid").querySelectorAll("button");
+  side[2].click();assert.ok($("imManualRearReview").hidden);
+  side[3].click();assert.match($("imManualRearFinish").textContent,/采用左侧/);
+  assert.ok($("imManualRearFinish").disabled);
+  $("imRecoveryPreview").dispatchEvent(new w.Event("load"));$("imManualRearCheck").click();
+  await $("imManualRearFinish").onclick();
+  assert.equal(count("/api/sheet-recovery/manual-profile"),1);
+  assert.equal(im.resume.accepted.length,3);assert.equal(im.resume.remaining,1);
+  assert.equal(count("/api/cloud/confirm"),paidBefore);assert.equal(count("/api/generate"),genBefore);
+  $("imClearResume").click();
   // Bilingual runtime controls, no prompt mutation.
   ex.restoreImageSettings(sheet);w.setInterfaceLanguage("en");await tick();
   assert.match($("imComputeStatus").textContent,/Qwen and H3 Image sheets support Local Mac or standard Hyperstack CUDA/);

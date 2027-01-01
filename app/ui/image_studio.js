@@ -1443,7 +1443,21 @@ imRecoveryDialog.innerHTML=`<header><h2 id="imRecoveryTitle">未完成设定图<
 document.body.append(imRecoveryDialog);
 $("imRecoveryClose").onclick=()=>imRecoveryDialog.close();
 $("imClearResume").onclick=()=>{imState.resume=null;imControls()};
-let imReviewRecord=null,imReviewCandidate=null;
+let imReviewRecord=null,imReviewCandidate=null,reviewSaving=false;
+function setViewReview(side){
+  const en=document.documentElement.lang==="en";
+  const phrase=key=>en?studioEnglish[key]||key:key;
+  const box=$("imManualRearReview");
+  box.querySelector("p").textContent=side?
+    (en?"Check the left profile when clothing hides the ankles. This only saves a new recovery copy.":"长裙或护甲遮住脚踝时，请核对左侧全身图。会另存恢复副本，不启动生成。"):
+    phrase("仅当姿态识别不确定、没有已知构图错误时，才可人工核对背面候选。");
+  box.querySelector("span").textContent=side?
+    (en?"I checked the whole image. One matching person faces left in profile, with the head and feet intact and no collage.":"已查看整张图，确认同一人物朝画面左侧，头和躯干均为侧面，发顶与双脚完整、无拼接，服装正确。"):
+    phrase("我已查看完整候选，确认只有同一人物、完全背对镜头、发顶及双脚完整、无拼接，外观和服装符合要求。");
+  $("imManualRearFinish").textContent=side?
+    (en?"Keep this profile · prepare back view":"采用左侧候选，准备续生成背面"):
+    phrase("采用该背面候选并本机合成");
+}
 function clearRearReview(){
   imReviewCandidate=null;
   $("imManualRearReview").hidden=true;
@@ -1462,16 +1476,34 @@ $("imRecoveryPreview").onerror=()=>{
 $("imManualRearCheck").onchange=()=>{$("imManualRearFinish").disabled=$("imManualRearCheck").disabled||!$("imManualRearCheck").checked||!imReviewCandidate};
 $("imManualRearFinish").onclick=async()=>{
   const rec=imReviewRecord,candidate=imReviewCandidate;
-  if(!rec||!candidate||$("imManualRearCheck").disabled||!$("imManualRearCheck").checked||rec.job_id!==imState.recoverable?.job_id)return;
+  if(reviewSaving||!rec||!candidate||$("imManualRearCheck").disabled||!$("imManualRearCheck").checked||rec.job_id!==imState.recoverable?.job_id)return;
+  reviewSaving=true;
   $("imManualRearFinish").disabled=true;$("imManualRearCheck").disabled=true;
+  $("imDiscardRecovery").disabled=$("imResumeRecovery").disabled=true;
   try{
+    if(candidate.index===2){
+      const data=await api("/api/sheet-recovery/manual-profile",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({job:rec.job_id,candidate:candidate.file,confirmed:true})});
+      if(data.checkpoint?.accepted?.length!==3)throw Error("未收到侧面恢复记录");
+      const next={...rec,job_id:data.checkpoint.job_id,sheet_recovery:data.checkpoint};
+      imState.recoverable=next;
+      if(!imRecoveryDialog.open)return;
+      imRecoveryDialog.close();
+      if(restoreImageSettings(next,true)){
+        imState.resume=data.checkpoint;
+        $("imBatchCount").value="1";
+        imControls();
+        imNote(document.documentElement.lang==="en"?"3 views saved. Continue to render the back only.":"已保留三栏。点击续生成剩余视角，只补背面。");
+      }
+      return;
+    }
     const data=await api("/api/sheet-recovery/manual-finish",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({job:rec.job_id,candidate:candidate.file,confirmed:true})});
     if(!data.image||!data.manual_reviewed)throw Error("未收到本机合成结果");
     imState.resume=null;imRecoveryDialog.close();await refreshImages(data.image);
     imNote("背面候选已人工核对并本机合成，无新 GPU 生成。");
   }catch(e){$("imRecoveryDescription").textContent=e.message}
-  finally{$("imManualRearCheck").disabled=false;$("imManualRearFinish").disabled=!$("imManualRearCheck").checked||!imReviewCandidate}
+  finally{reviewSaving=false;$("imDiscardRecovery").disabled=$("imResumeRecovery").disabled=false;$("imManualRearCheck").disabled=false;$("imManualRearFinish").disabled=!$("imManualRearCheck").checked||!imReviewCandidate}
 };
 function reviewSheetRecovery(){
   if(imState.loading||imState.job||imState.batch)return;
@@ -1494,10 +1526,12 @@ function reviewSheetRecovery(){
       const text=document.createElement("span");text.textContent=img.alt+(approved?(lang?" · Approved":" · 已通过"):" · Seed "+row.seed);
       button.append(img,text);
       button.onclick=()=>{
+        if(reviewSaving)return;
         clearRearReview();
         $("imRecoveryPreview").src=url;$("imRecoveryPreview").hidden=false;
         $("imRecoveryDescription").textContent=approved?text.textContent:(lang?studioEnglish[row.reason]||row.reason:row.reason);
-        if(!approved&&checkpoint.accepted.length===3&&row.index===3&&["无法确认全身姿势","无法确认脚踝位置"].includes(row.reason)){
+        if(!approved&&checkpoint.accepted.length===row.index&&[2,3].includes(row.index)&&["无法确认全身姿势","无法确认脚踝位置"].includes(row.reason)){
+          setViewReview(row.index===2);
           imReviewCandidate=row;$("imManualRearReview").hidden=false;
           if($("imRecoveryPreview").complete)$("imRecoveryPreview").onload();
         }

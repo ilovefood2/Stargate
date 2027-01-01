@@ -18,6 +18,33 @@ class Sheets(unittest.TestCase):
         return dict(width=1152,height=864,backend="mlx",prompt="灰色工装",seed=123,
                     image_engine="generate",sources=[],character_sheet=True)
 
+    def test_footwear_neutral_framing(self):
+        for prompt in ("白色羽翼、赤脚", "Winged character, bare feet", "barefoot"):
+            for i in (1,2,3):
+                for attempt in (0,1,2):
+                    text=sheet.panel(dict(self.base(),prompt=prompt),i,["face","body"][:i],attempt,
+                                     previous_reason="无法确认脚踝位置")["prompt"]
+                    self.assertIn("Bare feet",text)
+                    self.assertNotRegex(text,"鞋|靴|shoes|boots")
+        text=sheet.panel(dict(self.base(),prompt="黑色长靴"),3,["face","body"])["prompt"]
+        self.assertIn("黑色长靴",text)
+        self.assertNotIn("Bare feet",text)
+
+    def test_turns_use_approved_wardrobe_not_old_edit(self):
+        for text in ("Remove the white dress and shoulder armor, replace them with black armor. Bare feet.",
+                     "把银色肩甲换成黑甲，赤脚"):
+            spec=dict(self.base(),prompt=text,sources=["old","oldSide","oldRear"],image_engine="edit",
+                      sheet_reference_roles=["front","left","back"])
+            self.assertIn(text,sheet.panel(spec,1,["head"])["prompt"])
+            for i in (2,3):
+                turn=sheet.panel(spec,i,["head","newFront","newSide"][:i])
+                self.assertEqual(turn["sources"],["newFront","newSide"][:i-1])
+                self.assertNotIn(text,turn["prompt"])
+                self.assertIn("Bare feet",turn["prompt"])
+                self.assertIn("不增减服饰",turn["prompt"])
+            self.assertEqual(spec["prompt"],text)
+        self.assertFalse(sheet.wardrobe_edit("Remove the watermark. A blue coat with silver buttons."))
+
     def metrics(self, view):
         face=dict(x=.5,y=.37,width=.62,height=.28,yaw=0.)
         if view!=0:face.update(y=.12,width=.24,height=.07)
@@ -242,6 +269,15 @@ class Sheets(unittest.TestCase):
                 sheet.render(spec,root,render)
             self.assertEqual(calls,["0-0","1-0"])
             self.assertFalse((root/"image.png").exists());self.assertTrue((root/"sheet-recovery/checkpoint.json").is_file())
+
+    def test_fit_near_threshold_preserves_full_frame(self):
+        raw=self.broad_geometry(3)
+        raw["mask"].update(top=.1875,bottom=.8735,bodyTop=.1875,bodyBottom=.8735)
+        reason,rect=sheet.whole_frame_rect(raw,(640,1088),(512,864))
+        self.assertEqual(reason,"")
+        self.assertEqual(rect,(508,864,2,0))
+        raw["mask"].update(top=.2,bodyTop=.2)
+        self.assertTrue(sheet.whole_frame_rect(raw,(640,1088),(512,864))[0])
 
     def test_explicit_wide_canvas_can_fit_without_forcing_a_smaller_layout(self):
         self.assertTrue(sheet.broad_subject("adult with broad wings"))

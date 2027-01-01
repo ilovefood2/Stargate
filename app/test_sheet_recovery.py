@@ -105,3 +105,32 @@ class Recovery(unittest.TestCase):
                     dict(a,mask=dict(a["mask"],bodyRight=1)),
                     dict(a,poses=[{"ls":[.6,.20,.9],"rs":[.4,.20,.9]}])):
             self.assertTrue(sheet.reject(bad,3))
+
+    def test_profile_review_forks_back_only_and_preserves_failed_task(self):
+        import copy
+        candidate=dict(self.candidate,index=2,seed=52)
+        self.save.write((1440,1088),self.layout,self.records[:2],self.frames[:2],[candidate],[1,1,3,0])
+        original=recovery.public(self.job.name)
+        name=original["candidates"][0]["file"]
+        with self.assertRaises(ValueError):recovery.manual_profile(self.job.name,name,False)
+        raw=self.fixture.broad_geometry(2)
+        raw.update(instances=1,split=False)
+        for k in ("la","ra"):raw["poses"][0].pop(k)
+        reason,rect=sheet.whole_frame_rect(raw,(640,1088),(512,864))
+        self.assertFalse(reason)
+        final=self.fixture.fit_geometry(raw,rect,(512,864))
+        wrong=copy.deepcopy(raw)
+        wrong["poses"][0].update(ls=[.75,.25,.8],rs=[.25,.25,.8])
+        for bad in (wrong,dict(raw,faces=[]),dict(raw,faces=[dict(yaw=1.2)]),
+                    dict(raw,instances=2),dict(raw,split=True),dict(raw,mask=dict(raw["mask"],bottom=1))):
+            with patch.object(sheet,"inspect",return_value=bad):
+                with self.assertRaises(ValueError):recovery.manual_profile(self.job.name,name,True)
+        with patch.object(sheet,"inspect",side_effect=[raw,dict(final,instances=2)]):
+            with self.assertRaises(ValueError):recovery.manual_profile(self.job.name,name,True)
+        with patch.object(sheet,"inspect",side_effect=[raw,final]):
+            result=recovery.manual_profile(self.job.name,name,True)["checkpoint"]
+        self.assertEqual(result["remaining"],1)
+        self.assertEqual(result["accepted"][:2],original["accepted"])
+        self.assertEqual(recovery.public(self.job.name),original)
+        self.assertFalse(list(self.root.glob("*/image.png")))
+        self.assertEqual(recovery.resolve(self.spec,result["job_id"])["data"]["attempts"],[1,1,3,0])

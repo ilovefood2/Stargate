@@ -794,11 +794,13 @@ class Handler(BaseHTTPRequestHandler):
                 return storyboard_queue.command(sys.modules[__name__],json.loads(self.rfile.read(size)))
             limit=12288 if key=="glimmer" else 1024 if key in ("generate","takes","video-plan") else 512 if key in ("assistant","cloud/prepare") else 128
             require(0<=size<limit*1024,"请求过大")
-            if key=="sheet-recovery/manual-finish":
+            if key in ("sheet-recovery/manual-finish","sheet-recovery/manual-profile"):
                 require(self.headers.get_content_type()=="application/json" and 0<size<=512,"人工核对请求无效")
                 import sheet_recovery
                 body=json.loads(self.rfile.read(size))
-                require(isinstance(body,dict) and body.get("confirmed") is True,"请人工核对并确认完整单人背面")
+                require(isinstance(body,dict) and body.get("confirmed") is True,"请人工核对并确认完整单人视角")
+                if key=="sheet-recovery/manual-profile":
+                    return sheet_recovery.manual_profile(body.get("job"),body.get("candidate"),body["confirmed"])
                 return sheet_recovery.manual_finish(body.get("job"),body.get("candidate"),body["confirmed"])
             if key=="sheet-recovery/discard":
                 require(self.headers.get_content_type()=="application/json" and 0<size<=256,"设定图恢复请求无效")

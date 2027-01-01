@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.11 · Build 76 (local)
+
+- 未完成分栏可在完整预览后手动确认左侧候选。仅限姿态或脚踝关键点不确定、可核对为单人且面朝左侧的图。原图与排版后的图都会检查轮廓、人数、朝向及明显错误。确认后另存三栏恢复记录，只需续生成背面。原任务保留。
+- 全身构图指令不再强制穿鞋。Wan 和 LTX 的本机文本编码器改为逐层加载。
+- Review uncertain left profiles without resampling approved views. Preserve requested footwear. Stream local T5 blocks to limit memory usage.
+
 ## 2.39.10 · Build 75
 - Restore Last Settings and Review unfinished panels are independent, full-width responsive rows in the Image workspace. Either action can appear without changing the other action's width; resume remains explicitly cancelable.
 - Restoring prior cloud image parameters does not restore a stale node, credentials or paid consent. Clearly identify the missing image-mode runtime and point to its configuration, retaining the prompt, references and settings without changing video compute or submitting any job.

@@ -268,3 +268,57 @@ def manual_finish(job,name,confirmed):
             require(not dest.exists(),"本机成品编号冲突")
             stage.rename(dest)
             return dict(ok=True,image=dest.name+".png",manual_reviewed=True)
+
+
+def manual_profile(job,name,confirmed):
+    """Fork an approved prefix without replacing the original recovery or submitting a render."""
+    import character_sheet as sheet
+    import time,uuid
+    require(confirmed is True and isinstance(job,str) and JOB.fullmatch(job),"请先人工核对左侧全身图")
+    parent=g.HISTORY/job
+    with work_hold.hold(parent,exclusive=True):
+        folder,data=read(job)
+        require(len(data["accepted"])==2,"需要已通过的特写和正面图")
+        match=next((r for r in data["candidates"] if r["raw"]["file"]==name and r["index"]==2),None)
+        require(match and match["reason"] in sheet.MANUAL_REAR_REASONS,"只可核对关键点不确定的左侧候选")
+        raw=safe_file(folder,match["raw"])
+        size=tuple(match["raw"]["size"])
+        layout=tuple(data["actual"])
+        target=(sheet.SIZES[layout],layout[1])
+        geometry=sheet.inspect(raw)
+        reason=sheet.manual_profile_problem(geometry,size)
+        require(not reason,"左侧候选不可采用 · "+reason)
+        problem,rect=sheet.whole_frame_rect(geometry,size,target)
+        require(not problem,"左侧候选无法完整放入分栏 · "+problem)
+        meta=parent/"job.json"
+        require(not meta.is_symlink() and meta.is_file() and meta.stat().st_size<=1<<20,"原任务参数不可用")
+        settings=json.loads(meta.read_text())
+        require(settings.get("mode")=="image" and settings.get("character_sheet") is True and
+                [settings.get("width"),settings.get("height")]==data["requested"],"原任务参数与设定图不符")
+        with tempfile.TemporaryDirectory(prefix=".profile-",dir=g.HISTORY) as scratch:
+            root=Path(scratch)
+            panel=root/"profile.png"
+            padded=sheet.fit_frame(raw,panel,target,rect)
+            require(png_size(panel)==target,"侧面分栏尺寸无效")
+            reason=sheet.manual_profile_problem(sheet.inspect(panel),target)
+            require(not reason,"排版后侧面不可采用 · "+reason)
+            next_id=time.strftime("%Y%m%d-%H%M%S-")+uuid.uuid4().hex[:8]
+            stage=root/"accepted"
+            stage.mkdir(mode=0o700)
+            copy=private(stage/FOLDER,True)
+            for entry in data["accepted"]:
+                for key in ("raw","panel"):
+                    source=safe_file(folder,entry[key])
+                    shutil.copyfile(source,copy/source.name)
+                    safe_file(copy,entry[key])
+            data["accepted"].append(dict(index=2,raw=copy_png(copy,"raw",2,raw),
+                panel=copy_png(copy,"panel",2,panel),method="fit",padded=padded))
+            data.update(candidates=[],profile_reviewed=True)
+            (copy/"checkpoint.json").write_text(json.dumps(data,ensure_ascii=False))
+            (copy/"checkpoint.json").chmod(0o600)
+            settings.pop("sheet_resume",None)
+            settings.update(sheet_profile_source=job,sheet_profile_seed=match["seed"])
+            (stage/"job.json").write_text(json.dumps(settings,ensure_ascii=False))
+            (stage/"render.log").write_text("STAGE 已人工确认左侧全身，待续生成背面\n")
+            stage.rename(g.HISTORY/next_id)
+    return dict(ok=True,checkpoint=public(next_id))

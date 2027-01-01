@@ -272,6 +272,13 @@ def render(s,dest,expected=None):
                       {"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","HF_HUB_DISABLE_TELEMETRY":"1",
                        "TOKENIZERS_PARALLELISM":"false","PYTORCH_ENABLE_MPS_FALLBACK":"1"},
                       Budget(g.ROOT,image=True))
+                # Some external file systems advance ctime on a safetensors
+                # mapping. Revalidate against the pinned digests, never just
+                # trust a changed timestamp or skip the next launch check.
+                folder_path=Path(s["model_folder"])
+                if not snapshot_state(s["family"],folder_path)[1]:
+                    g.say("STAGE 校验外置盘模型文件 · SHA-256")
+                    verify_snapshot(s["family"],folder_path)
             (tmp/"result.mp4").replace(native)
         info,_,sound=g.probe(native)
         require(not sound and (info["width"],info["height"])==(s["width"],s["height"]) and
