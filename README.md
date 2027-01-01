@@ -8,7 +8,7 @@
 
 <p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.44.1">v2.44.1 · Build 84</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.44.2">v2.44.2 · Build 85</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 
 <p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
 
@@ -42,14 +42,14 @@ The app is ad hoc signed and **not notarized**. The download does not contain mo
 
 ## Make your first two-shot film · Lake Line
 
-[**Watch the 6-second example**](https://github.com/ilovefood2/Stargate/releases/download/v2.38/Lake-Line-1080p.mp4) · [Download the storyboard](https://github.com/ilovefood2/Stargate/releases/download/v2.38/lake-line.md) · [Read the prompts](docs/lake-line.md)
+[**Watch the 6-second example**](https://github.com/ilovefood2/Stargate/releases/download/v2.44.2/Lake-Line-1080p.mp4) · [Download the storyboard](https://github.com/ilovefood2/Stargate/releases/download/v2.44.2/lake-line.md) · [Read the prompts](docs/lake-line.md)
 
 | 01 · The crossing | 02 · The ripple |
 | --- | --- |
 | ![A red train crosses a stone viaduct above a turquoise lake](docs/crossing.webp) | ![A golden leaf floats on water as ripples spread across the surface](docs/ripple.webp) |
 | Establish the valley with a wide shot. | Cut to a detail on the surface of the lake. |
 
-This earlier demonstration was rendered on a Mac with H3 FL2VA, pi-H3 1.5, four Euler steps and seed 42. The two 3-second clips use a 1344 × 768 canvas and a 1080p export at 24 fps. It remains hosted with the v2.38 release; it is not a new release speed or quality benchmark.
+This earlier demonstration was rendered on a Mac with H3 FL2VA, pi-H3 1.5, four Euler steps and seed 42. The two 3-second clips use a 1344 × 768 canvas and a 1080p export at 24 fps. The example was first published with v2.38 and is included unchanged in v2.44.2.
 
 1. **Render both shots.** In **Text to Video**, open **Shots & presets → Import shots**. Import the storyboard, select both shots, enable **Auto-join** and click **Queue shots**. Import is always visible in the storyboard header. Reopening after a completed or failed batch starts in the editor; select **View last batch** to review the record. Import is disabled with an explanation while a batch runs. A project-wide batch owned by another window is labelled as such and does not become a local queue item. Batch generation uses supported H3 workflows; other expert models can still import/edit a shot list but require their own single-shot submission.
 2. **Change the ending.** Edit just the second prompt. Try *A silver fish breaks the surface beside the leaf and disappears.* Select only that shot to render a new take.
