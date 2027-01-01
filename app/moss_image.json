@@ -1,0 +1,70 @@
+{
+  "repo": "VisualInference/MOSS-Image-SFT-MLX-8bit",
+  "revision": "0ea450f1bcae3bada72f671135e7e28138ed5fa6",
+  "files": {
+    "config.json": [
+      347,
+      "49d1460fc5bc46c2915fadc30c55217cb953b9bf2768171c71691351373e56aa"
+    ],
+    "model_index.json": [
+      455,
+      "257ec8760db9a5fd6fe44f3b27a0e1650b19f9b5ac28822e9c1ee506d8fabfc0"
+    ],
+    "scheduler/scheduler_config.json": [
+      494,
+      "707322832cc507dfb8c51c0e0cd04d44ee2d30a9b036b6f3c47d6c17aa71adf0"
+    ],
+    "text_encoder/config.json": [
+      2474,
+      "23bd0b5955044922c49540b19da648afacd28d697ea67e7ff34ef2098f023160"
+    ],
+    "text_encoder/model-00001-of-00002.safetensors": [
+      4249064728,
+      "a471ed08fefe259aab5e3f7c24602759fe344cedfece4a10682066cbf43f97c9"
+    ],
+    "text_encoder/model-00002-of-00002.safetensors": [
+      4185299477,
+      "5e3cbd59f2743435c9f0eaf00858102f6998f2c6d02bc38bef9078cfb49ef711"
+    ],
+    "text_encoder/model.safetensors.index.json": [
+      69862,
+      "ccf2cfd0fa610e2b693972cd4fb4fc8f44296ad7ac1a8e4582c2626a7d93a272"
+    ],
+    "tokenizer/chat_template.jinja": [
+      7756,
+      "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+    ],
+    "tokenizer/tokenizer.json": [
+      19989325,
+      "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+    ],
+    "tokenizer/tokenizer_config.json": [
+      1123,
+      "bee8eba30f0eb4af73c0fe2cd06d0f89b657d7819941c438157ec42f7c80ea87"
+    ],
+    "transformer/config.json": [
+      352,
+      "e0395aaa8bf5902475a7fb3b6a034e27c13b3a733e36d8608eeb4d98c539abc1"
+    ],
+    "transformer/model-00001-of-00002.safetensors": [
+      4291488455,
+      "f010b8a8f18dfb8217f943c566bb1cba6a4f37bd3fe7a75da4fae479f619d10f"
+    ],
+    "transformer/model-00002-of-00002.safetensors": [
+      1201822635,
+      "ade726e8d81139c634dd0b01054a4198127624bd4ebabaa936b5ce8802d59174"
+    ],
+    "transformer/model.safetensors.index.json": [
+      66602,
+      "d497fcdb25d8e037989754eee16773fd3b0a33987f954a50c835b2976e3fe48a"
+    ],
+    "vae/config.json": [
+      935,
+      "0e93e95bcc04f975f8d6a9ac5308d5a3587c79ce4ea3dfe38ef6d5bf7cfbcce8"
+    ],
+    "vae/decoder.safetensors": [
+      111805440,
+      "d6bbd213504840e9f29a280aacb42ba5bb5de9e3ec0a1ca4f7f66302e2c26ad5"
+    ]
+  }
+}

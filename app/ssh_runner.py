@@ -105,7 +105,7 @@ def receive_job(req,work):
         for entry in z.infolist():
             name=entry.filename
             if (entry.compress_type!=zipfile.ZIP_STORED or name in names or
-                not (name in SCRIPTS or name in ("job.json","tela_worker.py","tela_sm80.py","tela_session.py","state.safetensors","magi_fetch.py","magi_files.json","magi_install.sh","video_worker.py") or
+                not (name in SCRIPTS or name in ("job.json","tela_worker.py","tela_sm80.py","tela_session.py","state.safetensors","magi_fetch.py","magi_files.json","magi_install.sh","video_worker.py","moss_cuda.py") or
                      re.fullmatch(r"input\d+\.(png|mp4|wav|latent)",name))):
                 raise Stop("packet")
             names.add(name)
@@ -119,8 +119,14 @@ def receive_job(req,work):
         if (job.get("tela") or len(job.get("parts",[]))!=1 or job.get("weights") or
             not {"magi_fetch.py","magi_files.json","magi_install.sh"}.issubset(names)):raise Stop("packet")
     elif not SCRIPTS.issubset(names):raise Stop("packet")
+    moss="moss" in job.get("weights",{})
+    if ("moss_cuda.py" in names)!=moss:raise Stop("packet")
+    if moss and (job.get("tela") or job.get("magi2") or job.get("video_diffusers") or
+                 set(job["weights"])!={"moss"} or len(job.get("parts",[]))!=1 or
+                 job["parts"][0].get("image_engine")!="moss" or job["parts"][0].get("mode")!="image"):
+        raise Stop("packet")
     if job.get("video_diffusers") and (job.get("tela") or job.get("magi2") or "video_worker.py" not in names
-            or req.get("storage")!="workspace" or set(job.get("weights",{}))!={"video_diffusers"}
+            or set(job.get("weights",{}))!={"video_diffusers"}
             or len(job.get("parts",[]))!=1 or job["parts"][0].get("mode")!="diffusers_video"):
         raise Stop("packet")
     if "video_worker.py" in names and not job.get("video_diffusers"):raise Stop("packet")
@@ -570,7 +576,7 @@ def render(req,job,work,storage,card,*,bf16_cache=None,bf16_scratch=None,legacy_
     abort=threading.Event()
     threading.Thread(target=monitor,args=(abort,),daemon=True).start()
     weights=job["weights"]
-    flavor="video-diffusers" if job.get("video_diffusers") else "qwen" if "qwen" in weights else "swift" if "swift" in weights else "h3"
+    flavor="moss" if "moss" in weights else "video-diffusers" if job.get("video_diffusers") else "qwen" if "qwen" in weights else "swift" if "swift" in weights else "h3"
     cuda="cu130" if card["driver"]>=580 else "cu128"
     envname=f"{flavor}-py{sys.version_info.major}{sys.version_info.minor}-{cuda}-291"
     envdir=storage/envname

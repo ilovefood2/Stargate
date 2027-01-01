@@ -2,6 +2,13 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.40.0 · Build 79
+
+- 图片生成新增 MOSS-Image SFT。所选环境决定在 Mac 使用 MLX 8-bit，或由标准 CUDA 节点下载并验证官方 BF16 权重。文生图支持中英文、排版 JSON、种子、步数、CFG、负面提示词和批量生成。
+- [模型与运行环境 / Execution matrix](MODEL_ROUTES.md) · Preserve the selected runtime on model changes. Route supported image, video and upscaling jobs to the reviewed node, including RunPod and Modal workbench jobs.
+- Run [OpenMOSS] on Mac(https://github.com/OpenMOSS/MOSS-Image) text-to-image via the independent [MLX implementation](https://github.com/felix-ab/moss-image-mlx) and the [8-bit SFT weights](https://huggingface.co/VisualInference/MOSS-Image-SFT-MLX-8bit). Mac inference uses 16 verified files offline. CUDA nodes independently fetch the official 18-file model snapshot after confirmation. No weights are bundled.
+- On Apple silicon with uv and hf installed, run `bash app/setup_moss.sh /path/to/project [absolute-model-folder]` from the source checkout. The script installs a separate Python environment in the project runtime and downloads about 14.06 GB. The default model path is `/Volumes/Data/models/MOSS-Image-SFT-MLX-8bit`. If you choose another folder, select it in Model Paths. Start with 1024 × 1024, 50 steps and CFG 3.
+
 ## 2.39.13 · Build 78
 
 - 专家模式新增「Sulphur-3 · BF16」统一选项。文生视频、首帧和首尾帧使用 FL2VA，参考生成和 H3 换人切至 Ref2VA。本机也能看到云端入口，提交前需配置 Hyperstack 标准 CUDA 并确认模型许可。

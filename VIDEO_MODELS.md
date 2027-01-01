@@ -2,7 +2,7 @@
 
 Expert mode in the existing Video workbench shows these model families. Choose **Text to video** for all four, or **First frame** for LTX or Sulphur. The separate model parameters do not apply H3-specific LoRAs, audio, long-video extensions or storyboard rendering to the independent Diffusers models. Existing H3 settings remain intact.
 
-| Model | local Mac | Hyperstack standard CUDA |
+| Model | local Mac | Standard CUDA nodes |
 |---|---|---|
 | [Wan 2.1 T2V 1.3B](https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B-Diffusers) | MPS, preview / 480p, 1–3 s | preview / 480p, 1–5 s |
 | [LTX-Video 2B v0.9](https://huggingface.co/Lightricks/LTX-Video/tree/8984fa25007f376c1a299016d0957a37a2f797bb) · academic/research only | MPS, T2V/I2V, preview / 480p, 1–3 s | T2V/I2V, preview / 480p / 720-class, 1–5 s |
@@ -30,13 +30,13 @@ python3 "/path/to/Stargate.app/Contents/Resources/video_models.py" --verify ltx 
 
 In expert mode, choose **Sulphur-3 · BF16** once. The selector follows the generation mode. Text, first frame and first/last frame use FL2VA. Reference generation and H3 character replacement use [the publisher’s Ref2VA variant](https://huggingface.co/SulphurAI/Sulphur-3/blob/988224b9913740d60ee54b5a53c7a892467edc76/README.md). The publisher marks this variant as not separately trained. Test a short clip first. Entering character replacement from Sulphur BF16 selects the H3 engine. Viggle uses its own model choices.
 
-The two pinned checkpoints are about 40.2 GB each and download independently to Hyperstack standard CUDA after review. The local Mac can display and select this series for setup. Use the setup button to select an eligible GPU and leave native tela off. Changing model or mode never starts a download or a job. The local GGUF remains FL2VA only.
+The two pinned checkpoints are about 40.2 GB each and download independently to the selected standard CUDA node after review. The local Mac can display and select this series for setup. Use the setup button to select an eligible GPU and leave native tela off. Changing model or mode never starts a download or a job. The local GGUF remains FL2VA only.
 
 For Sulphur, the exact GGUF revision/file and SHA256 are in `app/video_models.py`. The H3 encoder, video/audio VAEs remain required. Refresh the model list after installation. The original H3 adapters are not automatically enabled for Sulphur; it defaults to Euler, 20 steps.
 
 ## Cloud and license
 
-Only a user-confirmed Hyperstack standard CUDA submission can download independent models to that node's verified dedicated ephemeral volume. The selected GPU must have the required VRAM; no cloud instance is created, replaced, started or stopped by selecting a model. The first-use download/installation is included in the job timeout, may take substantial time, and uses leased compute; the cloud confirmation shows the pinned model size. Time spent on uncached downloads or failures still costs compute. Cache content is not promised to survive instance hibernation or release. Never put these weights on the small system disk.
+See [model execution](MODEL_ROUTES.md) for supported nodes. After confirmation the selected CUDA node downloads and verifies matching weights. Hyperstack checks its dedicated scratch volume before upload. Cache persistence and charges depend on the selected provider.
 
 ## Exact sources and terms
 

@@ -24,6 +24,8 @@
 
 以下为完整使用指南。Swift 与 WebKit 负责窗口、文件选择与任务日志，工作台服务只监听本机回环地址；默认本机运行，云端生成需要选择和核对计算配置。
 
+[模型与运行环境对照表 · MOSS-Image 安装](MODEL_ROUTES.md)
+
 ## 致谢
 
 - 开发 Stargate 时，我们参考了 **老路** 的 [观星（StarGazer Studio）](https://lusdaily.com/guanxing-2-character-replace-one-click-hd/)，在此特别致谢。

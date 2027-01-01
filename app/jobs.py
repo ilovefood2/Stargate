@@ -181,7 +181,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
         return magi.resolve(data,media)
     if mode=="face_preview":
         return swap.preview_plan(p,media)
-    cfg=mp.read()
+    cfg={} if remote and mode=="image" and p.get("image_engine")=="moss" else mp.read()
     def weight(path):
         if remote:
             import colab_workbench as wb
@@ -214,6 +214,9 @@ def resolve(data, *, remote=False, cloud_sheet=False):
     require(seed<2**31,"种子超出范围")
     p["seed"]=seed
     if mode=="image":
+        if p.get("image_engine")=="moss":
+            import moss_image
+            return moss_image.resolve(None if remote else mp.path(cfg,"moss"),p,seed,remote=remote)
         if p.get("image_engine")=="ideogram":
             import local_extras
             return local_extras.image_spec(p,seed,remote)
@@ -267,8 +270,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
                     "Sulphur-3 Ref2VA 请选择参考生成或 H3 换人引擎")
         else:
             require(mode in ("t2v","i2v","flf2v"),"Sulphur-3 FL2VA 仅支持文生视频、首帧和首尾帧")
-        if name==vm.SULPHUR:
-            require(not remote,"Sulphur-3 GGUF 用于本机 Metal；云端请选择 BF16")
+        if name==vm.SULPHUR and not remote:
             vm.sulphur_file(models[name],verify=True)
     prompt=p["prompt"].strip()
     multi=(mode=="viggle" and p.get("swap_engine")=="metal") or p.get("longform")
@@ -859,6 +861,9 @@ def work(data,dest):
     if s.get("character_sheet"):
         import character_sheet,h3_stills
         return character_sheet.render(s,dest,images_backend.render if s["backend"]=="mlx" else h3_stills.render)
+    if s["backend"]=="moss_mlx":
+        import moss_image
+        return moss_image.render(s,dest)
     if s["backend"]=="ideogram":
         import local_extras
         return local_extras.image_render(s,dest)

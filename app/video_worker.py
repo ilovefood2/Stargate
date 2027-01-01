@@ -179,7 +179,9 @@ def run(job):
     from cuda_weights import fetch
     import torch
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():raise RuntimeError("CUDA BF16 required")
-    if not os.environ.get("SG_WORKSPACE_CACHE"):raise ValueError("Verified scratch workspace required")
+    if not os.environ.get("SG_MODEL_DIR"):raise ValueError("Missing node model directory")
+    minimum=76 if key=="hunyuan" else 22
+    if torch.cuda.get_device_properties(0).total_memory < minimum*(1<<30):raise ValueError("Insufficient VRAM before download")
     setup()
     folders=fetch(job["weights"],Path(os.environ["SG_MODEL_DIR"]))
     render(p,Path(folders["video_diffusers"]),"cuda",Path.cwd())

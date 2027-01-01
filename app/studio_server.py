@@ -346,7 +346,14 @@ def admit(body,timing,spec,ticket,names,fds,holds):
             if "cuda" in spec:settings["cloud_render"]["cuda"]=spec["cuda"]
         else:settings["cloud_render"]=dict(spec["cloud"],steps=4,sampler="euler")
     if image:
-        settings.update(image_label="Ideogram 4.6 dev" if spec["backend"]=="ideogram" else spec["weight_names"]["base"] if spec.get("api_kind") or spec.get("tela") else "MiniMax H3 Image" if spec.get("local_backend",spec["backend"])=="h3_image" else im.label(Path(spec["model"])),image_path=spec["model"])
+        if spec.get("image_engine")=="moss":
+            label=spec["image_label"]
+            settings.update(steps=spec["steps"],seed=spec["seed"])
+        elif spec["backend"]=="ideogram":label="Ideogram 4.6 dev"
+        elif spec.get("api_kind") or spec.get("tela"):label=spec["weight_names"]["base"]
+        elif spec.get("local_backend",spec["backend"])=="h3_image":label="MiniMax H3 Image"
+        else:label=im.label(Path(spec["model"]))
+        settings.update(image_label=label,image_path=spec["model"])
         settings.update({key:spec[key] for key in im.IMAGE_FIELDS if key in spec})
     if spec.get("clip"):settings["encoder_path"]=spec.get("donor",spec["clip"])
     for field in ("model","vae","audio_vae","lora"):
@@ -954,7 +961,7 @@ class Handler(BaseHTTPRequestHandler):
                 with guard:current=next((k for k in active() if tasks[k].get("image")),None)
                 config=mp.describe(mp.read())
                 import local_extras
-                return dict(items=im.gallery(),ideogram=local_extras.image_info(),model=config["image"],h3=config.get("h3image"),
+                return dict(items=im.gallery(),ideogram=local_extras.image_info(),moss=config.get("moss"),model=config["image"],h3=config.get("h3image"),
                             active=current,unfinished=None if current else im.unfinished(),
                             recoverable=None if current else im.recovery_available())
             if key=="system":return machine()

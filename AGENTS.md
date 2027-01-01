@@ -1,0 +1,6 @@
+## Stargate model execution
+
+- Treat this as a standing rule for every current and future model. Model selection identifies the requested weights and workflow. The environment chosen for that task determines where inference runs. Switching a model must preserve the selected environment. Never silently switch to the Mac, switch to a different model, or start a paid job.
+- Every new generative model needs a compatible cloud-node path alongside local execution when supported. A confirmed cloud job downloads its pinned model files and dependencies on the node, checks their integrity, reuses verified cache when enabled, then returns the result to the same project. Do not require local weights for a cloud job or upload local weights, secrets, or unrelated files.
+- Make real incompatibilities (hardware, license, gated access, unsupported workflow or provider) visible before upload. A fixed hosted API is a separate explicit model choice. Preserve the user's environment and existing confirmation requirements.
+- Update MODEL_ROUTES.md and the offline route tests when adding or changing a model. Cover switching while cloud is selected, generation with local weights missing, correct model identity, the review step, cloud download and cache, and output import. Do not ship a new local-only generative model.

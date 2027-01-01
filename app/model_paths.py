@@ -39,7 +39,7 @@ REF8 = "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors"
 PIKA = "pika_h3_flex_ref2va_v1_bf16.safetensors"
 REMIX = "FeiHou_MiniMax-H3_Remix_Animate_v2_pruned.safetensors"
 from video_models import DEFAULTS as VIDEO_MODELS
-OPTIONAL = {**VIDEO_MODELS,"ref4": WEIGHTS/REF4, "ref8": WEIGHTS/REF8, "pika": WEIGHTS/PIKA,
+OPTIONAL = {**VIDEO_MODELS,"moss":Path("/Volumes/Data/models/MOSS-Image-SFT-MLX-8bit"),"ref4": WEIGHTS/REF4, "ref8": WEIGHTS/REF8, "pika": WEIGHTS/PIKA,
             "remix": WEIGHTS/REMIX, "h3image": MODELS/"H3-Image",
             "depth": MODELS/"Depth-Anything-V2-Large",
             "control": WEIGHTS/"minimax_h3_fun_controlnet_union_2.0.safetensors",
@@ -308,6 +308,10 @@ def depth_folder(p):
 
 
 def inspect(slot, p):
+    if slot=="moss":
+        import moss_image
+        moss_image.check_files(p)
+        return False
     if slot in ("wan21","ltx"):
         import video_models as v
         amount,verified=v.snapshot_state(slot,p)
@@ -370,6 +374,8 @@ def describe(cfg):
     items["depth"]["folder"]=True
     try:items["depth"]["bytes"]=depth_folder(path(cfg,"depth"))
     except (OSError,ValueError):items["depth"]["bytes"]=0
+    import moss_image
+    items["moss"].update(moss_image.info(path(cfg,"moss")))
     items["h3image"]["folder"]=True
     try:items["h3image"]["bytes"]=h3_folder(path(cfg,"h3image"))
     except (OSError,ValueError):pass

@@ -148,11 +148,11 @@ def options(raw, mode, *, native=False):
     else:
         require(gpu in PROVIDERS[provider] or (provider=="colab" and gpu=="auto"), "该平台不支持所选 GPU")
     profile = raw.get("profile","auto")
-    if native or provider=="colab" and profile in ("workbench","auto"):
+    if native or profile=="workbench" or provider=="colab" and profile=="auto":
         profile="workbench"
     if profile == "auto":
         profile = "ref4" if mode == "ref2v" else "pi4"
-    require(native or (provider=="colab" and profile=="workbench") or (profile in PROFILES and (profile=="ref4") == (mode=="ref2v")), "参考生成需使用 Ref2VA，其余模式请选择 FL2VA 或 pi-H3")
+    require(native or profile=="workbench" or (profile in PROFILES and (profile=="ref4") == (mode=="ref2v")), "参考生成需使用 Ref2VA，其余模式请选择 FL2VA 或 pi-H3")
     max_minutes=120
     minutes=raw.get("minutes",max_minutes if provider=="colab" else 45)
     rate,cache=raw.get("rate",0),raw.get("cache",False)
@@ -203,6 +203,10 @@ def resolve(data, media):
     p = data["params"]
     mode = p["mode"]
     raw = data["cloud"]
+    if p.get("image_engine")=="moss":
+        require(mode=="image" and not p.get("character_sheet") and isinstance(raw,dict)
+                and raw.get("provider") in (*PROVIDERS,*ssh_node.PROVIDERS) and "tela" not in raw,
+                "MOSS-Image 需要标准 CUDA 节点，不能使用托管 API 或原生 tela")
     if p.get("character_sheet"):
         import character_sheet
         character_sheet.cloud_config(p,raw)
@@ -220,15 +224,16 @@ def resolve(data, media):
                 "精修请选择 Hyperstack 标准 CUDA")
         return magi.refine(data,ssh_node.options(raw))
     import video_models as vm
-    if data.get("model") in vm.SULPHUR_MODELS:
-        require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw, "Sulphur-3 请选择 Hyperstack 标准 CUDA")
-        vm.check_cloud(ssh_node.options(raw),"sulphur_bf16" if data["model"] in vm.SULPHUR_BF16 else "sulphur")
-    if mode=="diffusers_video":
-        import video_models
-        require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,
-                "此视频系列仅支持 Hyperstack 标准 CUDA")
-        require(status()["installed"]["hyperstack"],"请安装 cloud-env 客户端")
-        return video_models.resolve(data,media,ssh_node.options(raw))
+    if data.get("model") in vm.SULPHUR_MODELS or mode=="diffusers_video":
+        require(isinstance(raw,dict) and raw.get("provider") in (*PROVIDERS,*ssh_node.PROVIDERS) and "tela" not in raw,
+                "此模型需要标准 CUDA 节点，请关闭原生 tela")
+        provider=raw["provider"]
+        require(status()["installed"][provider],"请安装 cloud-env 客户端")
+        cfg=ssh_node.options(raw) if provider in ssh_node.PROVIDERS else options(dict(raw,profile="workbench"),mode)
+        if mode=="diffusers_video":return vm.resolve(data,media,cfg)
+        vm.check_cloud(cfg,"sulphur_bf16" if data["model"] in vm.SULPHUR_BF16 else "sulphur")
+        import colab_workbench as wb
+        return wb.resolve(data,cfg)
     if mode=="magi2":
         import magi
         require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and not raw.get("tela"),
@@ -247,6 +252,11 @@ def resolve(data, media):
                 and 5<=raw["minutes"]<=120,"DeepInfra 参数无效")
         require(status()["installed"]["deepinfra"],"请安装云端客户端")
         return wb.resolve(data,dict(raw,profile="hosted",gpu="API",rate=0,cache=False))
+    if isinstance(raw,dict) and raw.get("provider") in ("runpod","modal") and (
+            raw.get("profile")=="workbench" or mode in ("image","metal_scale","viggle_2x","viggle")):
+        import colab_workbench as wb
+        require(status()["installed"][raw["provider"]],"请安装 cloud-env 客户端")
+        return wb.resolve(data,options(dict(raw,profile="workbench"),mode))
     if isinstance(raw,dict) and raw.get("provider")=="colab" and raw.get("profile","auto") in ("workbench","auto"):
         import colab_workbench as wb
         require(status()["installed"]["colab"],"请先安装 Colab 客户端")

@@ -42,7 +42,7 @@ window.fetch=async (url,req)=>({ok:true,json:async()=>{
     mockAccounts={};
     return {provider:"local",endpoint:"",model:"",deepModel:"deepseek-flash",hasKey:false,keys:{}};
   }
-  if(url.endsWith("/images"))return {items:[],model:{label:"Qwen-Image 2.1",path:"test",bytes:1}};
+  if(url.endsWith("/images"))return {items:[],moss:{label:"MOSS-Image SFT · MLX 8-bit",bytes:1,runtime:true,path:"test"},model:{label:"Qwen-Image 2.1",path:"test",bytes:1}};
   if(url.endsWith("/materials"))return {groups:[],items:Array.from({length:110},(_,i)=>({
     name:"Mock "+i,path:i<96?"mock"+i+".png":"audio"+i+".wav",groups:[],size:4,added:0,kind:i<96?"image":"audio"
   }))};
@@ -132,6 +132,12 @@ let checks = """
        $("imPrompt").value="Keep this";
        for(const q of ["#imageStudio",".im-controls","#imCanvas","#imPrompt","#imQuantize",".im-modes"])surface(q);
        readable("#imLabel",".im-controls");readable("#imEmpty strong","#imCanvas");
+       $("imBackend").value="moss";$("imBackend").dispatchEvent(new Event("change"));await tick();
+       ensure($("imCompute").value==="local"&&!$("imCompute").disabled&&$("imChoose").disabled,"MOSS selectable compute");
+       ensure($("imLabel").textContent.includes("MOSS")&&$("imSteps").value==="50","MOSS defaults");
+       ensure($("imBackend").closest(".im-row").scrollWidth<=$("imBackend").closest(".im-row").clientWidth+1,"MOSS selector fits");
+       ensure(imReadOptions().image_engine==="moss"&&imReadOptions().guidance===3,"MOSS request");
+       $("imBackend").value="qwen";$("imBackend").dispatchEvent(new Event("change"));await tick();
        $("imSheet").click();await tick();
        ensure(!$("imSheetOptions").hidden&&$("imFormat").closest(".im-row").hidden,"sheet controls");
        ensure(imReadOptions().character_sheet&&imReadOptions().width===1440,"sheet options");

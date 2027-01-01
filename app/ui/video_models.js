@@ -76,8 +76,8 @@ window.videoModelStudio=(()=>{
   let priorKey="",lastModel="",settings={},regionsKey="";
   function hide(){panel.hidden=license.hidden=true;document.body.classList.remove("video-family-active");clearLicense();priorKey="";}
   function sulphurTarget(){
-    if(videoCloud.provider()!=="hyperstack"||videoCloud.tela())
-      return tr("请选择 Hyperstack 标准 CUDA，关闭原生 tela。","Choose Hyperstack standard CUDA with native tela off.");
+    if(!cloud()||videoCloud.provider()==="deepinfra"||videoCloud.tela())
+      return tr("请选择标准 CUDA 节点，关闭原生 tela。","Choose a standard CUDA node with native tela off.");
     return "";
   }
   function updateLicense(){
@@ -119,8 +119,7 @@ window.videoModelStudio=(()=>{
     const m=model();
     if(!m||(!active()&&!m.sulphur))return "";
     if(m.sulphur_bf16&&sulphurTarget())return sulphurTarget();
-    if(cloud()&&m.name==="sulphur3_q4_k_m.gguf")return tr("Sulphur Q4 用于本机，请选择云端 BF16","Sulphur Q4 is Mac-only. Choose cloud BF16.");
-    if(cloud()&&(videoCloud.provider()!=="hyperstack"||videoCloud.tela()))return tr("请选择 Hyperstack 标准 CUDA（关闭 tela）","Select Hyperstack standard CUDA (disable tela).");
+    if(cloud()&&(videoCloud.provider()==="deepinfra"||videoCloud.tela()))return tr("请选择标准 CUDA 节点（关闭 tela）","Choose a standard CUDA node with tela off.");
     if(!cloud()&&!m.available)return m.local===false?tr("HunyuanVideo 仅支持 80GB 级云端 GPU","HunyuanVideo requires an 80GB-class cloud GPU."):tr("模型尚未完整安装或校验，请核对模型路径","Model is not installed/verified. Check Model Paths.");
     if(!licenseOK())return licenseKey()==="ltx"?tr("LTX v0.9 仅限学术/研究，请确认用途许可","Confirm LTX v0.9 academic/research use."):tr("请确认模型许可、实际使用地及云端节点地域","Confirm the license, actual user location and cloud node region.");
     if(!active())return "";

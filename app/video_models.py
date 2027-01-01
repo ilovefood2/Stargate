@@ -87,7 +87,10 @@ def safe_file(root,name):
 
 
 def snapshot_state(key,root):
-    row=MODELS[key]
+    return manifest_state(MODELS[key],root)
+
+
+def manifest_state(row,root):
     count=0;files={}
     if not root.is_dir() or root.is_symlink():return 0,False
     for name,(size,_) in row["files"].items():
@@ -106,8 +109,11 @@ def snapshot_state(key,root):
 
 
 def verify_snapshot(key,root,*,stamp=True):
-    row=MODELS[key]
-    amount,verified=snapshot_state(key,root)
+    return verify_manifest(MODELS[key],root,stamp=stamp)
+
+
+def verify_manifest(row,root,*,stamp=True):
+    amount,verified=manifest_state(row,root)
     require(amount==total(row),"模型缺少固定版本组件，请检查 Data 盘")
     if verified:return amount
     files={}
@@ -117,7 +123,7 @@ def verify_snapshot(key,root,*,stamp=True):
         h=hashlib.sha256()
         with p.open("rb") as f:
             while block:=f.read(8<<20):g.check_stop();h.update(block)
-        require(h.hexdigest()==digest and fingerprint(p.stat())==fingerprint(st),"视频权重校验失败 · "+name)
+        require(h.hexdigest()==digest and fingerprint(p.stat())==fingerprint(st),"模型权重校验失败 · "+name)
         files[name]=fingerprint(st)
     if stamp:
         marker=root/(".stargate-verified-"+row["revision"]+".json")
@@ -165,7 +171,7 @@ def catalog(cfg=None,remote=False):
         s=states[key]
         models.append(dict(name=key,label=m["label"],family="video-diffusers",variant="t2v",
                            modes=["t2v","i2v"] if key=="ltx" else ["t2v"],
-                           format="diffusers",path="Hyperstack · CUDA (on demand)" if remote else s["path"],
+                           format="diffusers",path="CUDA (on demand)" if remote else s["path"],
                            available=remote or s["ready"],local=s["local"],local_ready=s["ready"],
                            verified=s["verified"],present=s["present"],bytes=total(m),size_gb=round(total(m)/g.GIB,2),
                            fps=m["fps"],license=m["license"],steps=m["steps"]))
@@ -174,9 +180,16 @@ def catalog(cfg=None,remote=False):
 
 def check_cloud(cfg,key):
     import ssh_node
-    require(cfg["provider"]=="hyperstack" and not cfg.get("tela"),"请选择 Hyperstack 标准 CUDA · 独立临时盘")
+    require(not cfg.get("tela"),"请选择标准 CUDA 节点")
+    if cfg["provider"] not in ssh_node.PROVIDERS:
+        require(cfg["provider"] in ("colab","modal","runpod") and "node_id" not in cfg and cfg["gpu"]!="T4",
+                "请选择已支持的标准 CUDA 节点")
+        if key in ("hunyuan","sulphur_bf16"):
+            require(cfg["gpu"] in ("H100","H200","A100") and not cfg.get("fallback"),
+                    "请选择固定的 80GB 级 A100/H100/H200，并关闭自动换卡")
+        return
     link=ssh_node.lookup(cfg)
-    node=ssh_node.saved("hyperstack")
+    node=ssh_node.saved(cfg["provider"])
     card=next((c for c in (node or {}).get("cards",[]) if c["uuid"]==link["uuid"] and c["gpu"]==cfg["gpu"]),None)
     require(card is not None and cfg["gpu"]!="T4","请使用经验证、支持 BF16 的 CUDA GPU")
     if key in ("hunyuan","sulphur_bf16"):
@@ -242,7 +255,7 @@ def review(s):
     m=MODELS[s["family"]]
     gb=round(total(m)/1e9,2)
     notes=[f"{m['repo']} · {gb} GB · {s['fps']} fps · silent video / 无内置音轨",
-           "确认后仅在节点的独立临时盘按需下载/校验固定版本模型及独立运行环境。首次安装和权重校验计入任务时限；缓存保留至节点释放，不会改变节点租赁。 / Verified scratch cache, no Mac weights uploaded; node rental continues."]
+           "确认后节点按需下载并校验固定版本权重。首次安装和校验计入任务时限，缓存取决于当前环境设置。 / The node fetches verified weights. Cache life depends on the environment."]
     if s["family"]=="hunyuan":
         notes.append("原版 Tencent Hunyuan Community License；已确认实际使用地、节点地域及许可用途（不含欧盟、英国、韩国）。 / Licensed location, node and use confirmed; EU, UK and South Korea excluded.")
     if s["family"]=="ltx":

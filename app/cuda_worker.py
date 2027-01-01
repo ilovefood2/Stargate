@@ -192,7 +192,7 @@ def main():
         import cuda_optim
         job["gpu"]=card
         for part in job["parts"]:
-            part["cuda"]=cuda_optim.for_gpu(part["cuda"],card)
+            if "cuda" in part:part["cuda"]=cuda_optim.for_gpu(part["cuda"],card)
     stage(job["gpu"])
     os.environ.update(HF_HUB_DISABLE_IMPLICIT_TOKEN="1",HF_HUB_DISABLE_TELEMETRY="1",
                       HF_HUB_DISABLE_PROGRESS_BARS="1",PIP_NO_INPUT="1")
@@ -200,7 +200,9 @@ def main():
         validate_model_license(job)
         sys.path.insert(0,str(Path.cwd()))
         sys.modules["cuda_worker"]=sys.modules[__name__]
-        if job.get("video_diffusers"):
+        if "moss" in job["weights"]:
+            from moss_cuda import run
+        elif job.get("video_diffusers"):
             from video_worker import run
         elif job.get("tela"):
             from tela_worker import run

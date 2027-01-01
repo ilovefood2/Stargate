@@ -2194,6 +2194,14 @@ body.simple .sec-num {
 #imageStudio summary {
   cursor: pointer;
 }
+#imageStudio .im-row.im-engine-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 7px;
+}
+#imageStudio #imBackend {min-width: 0; width: 100%; max-width: 100%}
+#imageStudio .im-engine-row #imSettings {grid-column: 2; grid-row: 1}
+#imageStudio .im-engine-row .im-model {grid-column: 1 / -1; grid-row: 2}
 #imageStudio .im-model {
   min-width: 0;
   overflow-wrap: anywhere;

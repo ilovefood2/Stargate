@@ -30,13 +30,13 @@ const videoCloud = (() => {
   // A regular image mode remembers its own selected provider in this window.
   // Copy a verified video configuration only following explicit image selection.
   // Do not persist node IDs, cloud selections, or credentials across launches.
-  const imageProviders=["local","hyperstack","colab","deepinfra_ssh","deepinfra"];
+  const imageProviders=["local","hyperstack","colab","deepinfra_ssh","runpod","modal","deepinfra"];
   const imageConfigs=new Map(),sheetConfigs=new Map(),ideogramConfigs=new Map();
   const imageMap=(sheet,model)=>model==="ideogram"?ideogramConfigs:sheet?sheetConfigs:imageConfigs;
   const allowedImage=(provider,sheet,model)=>imageProviders.includes(provider)&&
     (!sheet||["local","hyperstack"].includes(provider))&&
     (model!=="ideogram"||["local","hyperstack","deepinfra_ssh"].includes(provider))&&
-    (model!=="h3"||provider!=="deepinfra");
+    (!["h3","moss"].includes(model)||provider!=="deepinfra");
   let editing=null,opening=false;
   const dialogConfig=()=>editing?.config||selected;
   const imageConfig=(provider,sheet=false,model=null)=>{
@@ -348,7 +348,7 @@ const videoCloud = (() => {
     $("computeBalance").disabled=false;
     showAccount();
   }
-  const usesWorkbench=(config=selected)=>!!config.tela||isSSH(config.provider)||["colab","deepinfra"].includes(config.provider);
+  const usesWorkbench=(config=selected)=>!!config.tela||isSSH(config.provider)||["colab","deepinfra"].includes(config.provider)||config.profile==="workbench";
   const login=value=>window.webkit.messageHandlers.folders.postMessage("cloudLogin:"+value);
   const status={};
   const showAccount=()=>{$("computeAccount").textContent=status[$("computeProvider").value]||tr("尚未验证","Not checked")};
@@ -445,7 +445,7 @@ const videoCloud = (() => {
     $("computeKeep").checked=colab&&!publicApi&&(!!runtime||!!config.keep);
     $("computeCacheLabel").textContent=colab?tr("用 Google Drive 跨环境缓存模型","Cache weights on Google Drive across runtimes"):tr("跨任务保留模型缓存","Keep model weights between jobs");
     $("computeGPU").parentElement.hidden=apiMode||web;
-    $("computeProfile").parentElement.hidden=apiMode||colab||ssh;
+    $("computeProfile").parentElement.hidden=editing?.imageScope||apiMode||colab||ssh;
     $("computeResolution").parentElement.hidden=!apiMode;
     $("computeRate").parentElement.hidden=apiMode;
     $("computeCache").parentElement.hidden=apiMode||publicApi;
@@ -511,6 +511,9 @@ const videoCloud = (() => {
     try{ details=await api("/api/cloud"); } catch(e){toast(e.message,"error");return}
     finally{opening=false}
     let config=imageScope?imageConfig(imageProvider,sheetScope,imageModel)||{...defaults(imageProvider),profile:"workbench",cache:sheetScope}:selected;
+    if(imageScope&&imageModel==="moss"){
+      config={...config,profile:"workbench"};delete config.tela;
+    }
     if(standardHyperstack){
       // Suggest an editable platform only. Apply still requires the SSH selection
       // and the normal review. Never submit or enable a rental from a model click.
@@ -592,7 +595,7 @@ const videoCloud = (() => {
     $("computeMinutes").value=config.minutes;
     $("computeRate").value=config.rate||"";
     $("computeCache").checked=config.cache;
-    $("computeProfile").value=config.profile;
+    $("computeProfile").value=config.profile==="workbench"?"auto":config.profile;
     $("computeCommand").onclick=e=>e.target.select();
     $("computeResolution").value=config.resolution||"720P";
     $("computeLogin").onclick=()=>{let id=$("computeProvider").value;resetAccount(id);login(id)};
@@ -617,6 +620,10 @@ const videoCloud = (() => {
       if(web?.confirm_ram&&!window.confirm(tr("Colab 接口报告 STANDARD，无法独立验证 High-RAM。已在网页确认这台 A100 的 High-RAM 开关开启，并继续使用该环境？","The API reports STANDARD. Have you confirmed High-RAM is checked in Colab and want to use this A100?")))return;
       const native=!sheetScope&&details.tela_gpus?.[provider]&&window.stargateTela?.read();
       if(imageScope&&provider!=="local"){
+        if(imageModel==="moss"&&native){
+          $("computeAccount").textContent=tr("MOSS-Image 使用标准 CUDA，请关闭原生 tela。","MOSS-Image needs standard CUDA. Turn native tela off.");
+          return;
+        }
         const expected=imageModel==="ideogram"?"ideogram":imageModel==="h3"?"h3":null;
         const incompatible=imageModel==="ideogram"?(!native||native.image!=="ideogram"||native.licensed!=="yes"||!$("computeCache").checked):
           !!native&&(!expected||native.image!==expected);
@@ -672,6 +679,9 @@ const videoCloud = (() => {
         }else if(web)next.web=web.ref;
         else if(!runtime)next.fallback=$("computeFallback").checked;
         if(web?.confirm_ram)next.web_ram_confirmed=true;
+      }
+      if(provider==="runpod"||provider==="modal"){
+        if(imageScope||next.profile==="auto")next.profile="workbench";
       }
       if(native){ next.tela=native; next.profile="workbench"; delete next.fallback; }
       if(imageScope){
@@ -805,6 +815,7 @@ const videoCloud = (() => {
     if(imageScope&&body.params.mode!=="image")throw Error(tr("图片运行环境只能生成图片","The image runtime only supports images"));
     if(imageScope&&request.provider!=="local"){
       const engine=body.params.image_engine;
+      if(engine==="moss"&&(request.provider==="deepinfra"||request.tela))throw Error(tr("MOSS-Image 需要标准 CUDA 节点","MOSS-Image requires standard CUDA"));
       if(engine==="ideogram"&&(!["hyperstack","deepinfra_ssh"].includes(request.provider)||request.tela?.image!=="ideogram"||
           request.tela?.licensed!=="yes"||!request.cache))
         throw Error(tr("云端 Ideogram 需要已验证 SSH 节点、原生 tela、缓存和授权权重","Cloud Ideogram requires a verified SSH node, native tela, caching and licensed weights"));
@@ -816,7 +827,7 @@ const videoCloud = (() => {
         throw Error(tr("云端设定图需要原版 Qwen-Image 2.1 或 MiniMax H3 Image、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限",
           "Cloud sheets require stock Qwen-Image 2.1 or MiniMax H3 Image, standard Hyperstack CUDA, model caching and a total timeout of at least 10 minutes"));
     }
-    if(request.provider==="local" || (!imageScope&&!usesWorkbench(request)&&["image","metal_scale","viggle_2x"].includes(body.params.mode)))return api("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    if(request.provider==="local")return api("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     if(reviewing)throw Error(tr("请先完成当前确认","Finish the open review first"));
     reviewing=true;
     try{

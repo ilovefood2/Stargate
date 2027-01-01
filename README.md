@@ -105,6 +105,8 @@ No model weights are bundled; availability is not permission to use a model. The
 
 </details>
 
+[Model and runtime compatibility · MOSS-Image setup](MODEL_ROUTES.md)
+
 ## Credits
 
 - Special thanks to **老路 (Lao Lu)**, whose [观星 (StarGazer Studio)](https://lusdaily.com/guanxing-2-character-replace-one-click-hd/) helped inspire Stargate.

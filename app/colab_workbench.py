@@ -53,6 +53,7 @@ def supplement(models,clips,vaes,loras):
             if "motion_transfer" in name or "character_swap" in name]]:
         loras.setdefault(k,virtual(k))
     clips.setdefault(j.CLIP,default_file("clip"))
+    models[vm.SULPHUR]=virtual(vm.SULPHUR)
     models[j.REF_BF16]=virtual(j.REF_BF16)
     clips[j.CLIP_BF16]=virtual(j.CLIP_BF16)
     vaes.setdefault(j.VIDEO,default_file("video"))
@@ -101,6 +102,9 @@ def models(s):
         selected[field]=item
         if not is_virtual(p):local[str(p)]=item["sha256"]
     mode=s["mode"]
+    if mode=="image" and s["image_engine"]=="moss":
+        import moss_image
+        return moss_image.weights(),{}
     if mode=="image" and s["image_engine"]!="h3":
         require(Path(s["model"]).resolve()==im.STOCK.resolve(),"自定义 MLX 图片模型没有对应的 CUDA 权重，请切换到原版 Qwen-Image 2.1 或本地 Mac")
         selected["qwen"]=CATALOG["qwen"]
@@ -150,8 +154,15 @@ def models(s):
 def resolve(data,cfg):
     import jobs,swap
     p=data["params"]
-    if data.get("model") in vm.SULPHUR_BF16:
-        require(cfg["provider"]=="hyperstack" and not cfg.get("tela"),"Sulphur-3 BF16 请选择 Hyperstack 标准 CUDA")
+    if p.get("image_engine")=="moss":
+        require(p.get("mode")=="image" and cfg.get("provider") in ("colab","runpod","modal",*ssh_node.PROVIDERS)
+                and not cfg.get("tela") and not p.get("character_sheet"),"MOSS-Image 需要标准 CUDA 节点")
+        require(cfg.get("gpu")!="T4","请选择 L4 或更高规格的 BF16 显卡")
+    if data.get("model") in vm.SULPHUR_MODELS:
+        require(cfg["provider"] in ("colab","runpod","modal",*ssh_node.PROVIDERS) and not cfg.get("tela"),
+                "Sulphur-3 请选择标准 CUDA 节点")
+        if data["model"] in vm.SULPHUR_BF16:
+            require(cfg["gpu"] in ("A100","H100","H200") and not cfg.get("fallback"),"Sulphur-3 BF16 需要固定 80 GB 级 GPU")
     if data.get("model")==jobs.REF_BF16:
         require(cfg["provider"]=="hyperstack" and not cfg.get("tela"),"BF16 高清请使用 Hyperstack 标准 CUDA")
     require(p["mode"] in ("t2v","i2v","flf2v","ref2v","viggle","image","viggle_2x","metal_scale"),
@@ -191,7 +202,7 @@ def resolve(data,cfg):
             if weights["adapter"]["sha256"]==CATALOG[pi]["sha256"]:
                 s["pi"]=2 if pi==jobs.PI2 else 4
                 names["adapter"]=pi
-    if cfg["provider"]=="colab" or cfg["provider"] in ssh_node.PROVIDERS:
+    if cfg["provider"] in ("colab","runpod","modal",*ssh_node.PROVIDERS):
         s["cuda"]=cuda_optim.for_gpu(cuda_optim.plan(s,p,weights,count),cfg["gpu"])
     spec=dict(s,backend="cloud",local_backend=local,cloud=cfg,workbench=True,weights=weights,
                 weight_names=names,local_files=local_files,windows=count,auto_relay=bool(data.get("auto_relay")))
@@ -301,6 +312,9 @@ def review(s):
     labels=s["weight_names"]
     title=labels.get("base",labels.get("qwen",labels.get("swift")))
     acceleration=None
+    if s.get("image_engine")=="moss":
+        title=s["image_label"]
+        notes.append("MOSS-Image SFT · CUDA BF16 · CFG "+str(s["guidance"])+" · 仅发送文本参数，节点按需下载并校验权重。 / Text only. Node downloads and verifies the weights.")
     if s.get("tela"):
         t=s["tela"]
         title="tela 0.6.3 · "+title
@@ -534,6 +548,7 @@ class Packet:
             else:
                 for filename in ("cuda_worker.py","cuda_workbench.py","cuda_media.py","cuda_weights.py","cuda_optim.py","cuda_reuse.py","encoder_merge.py"):
                     z.write(RES/filename,"worker.py" if filename=="cuda_worker.py" else filename)
+                if self.s.get("image_engine")=="moss":z.write(RES/"moss_cuda.py","moss_cuda.py")
                 if self.s.get("video_diffusers"):z.write(RES/"video_worker.py","video_worker.py")
             for name in self.assets.values():
                 g.check_stop()

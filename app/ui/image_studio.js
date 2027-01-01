@@ -114,6 +114,16 @@ Object.assign(studioEnglish,{
   "请选择有效的设定图尺寸。":"Select a valid character-sheet size.",
   "已恢复提示词和参数。模型与上次不同，请检查模型路径。":"Restored prompt and settings. The model differs from the previous job; check its path.",
   "查看当前图片运行环境。不会更改视频计算资源。":"Choose the image runtime without changing video compute.",
+  "MOSS-Image 仅支持文生图，请清空参考图或切换模型。":"MOSS-Image is text-to-image only. Clear references or switch models.",
+  "请连接 Data 盘或在模型路径选择完整的 MOSS-Image SFT MLX 8-bit 目录。":"Connect the Data drive or select the complete MOSS-Image SFT MLX 8-bit folder in Model Paths.",
+  "缺少 MOSS-Image MLX 环境，请运行 setup_moss.sh":"MOSS-Image runtime missing. Run setup_moss.sh.",
+  "当前环境不支持所选模型，请选择兼容的运行环境。不会自动切换或提交。":"This runtime cannot run the selected model. Choose a compatible runtime. Nothing was submitted.",
+  "MOSS-Image SFT · CUDA BF16，首次约 27.22 GB。确认后节点下载并校验权重，仅发送提示词与生成参数。":"MOSS-Image SFT · CUDA BF16. The node downloads and verifies about 27.22 GB on first use after approval. Only prompts and settings are sent.",
+  "仅文生图 · 支持中文、英文及排版 JSON":"Text to image · Chinese, English and layout JSON",
+  "本机 MLX · 8-bit · 分阶段加载，不上传提示词。":"Local MLX · 8-bit · Staged loading. Prompts stay on this Mac.",
+  "MOSS-Image 使用 CFG 引导，负面提示词在 CFG 大于 1 时生效。":"MOSS-Image uses CFG. Negative prompts require CFG above 1.",
+  "使用负面提示词时请将 CFG 设为大于 1":"Set CFG above 1 to use a negative prompt.",
+  "选择包含 transformer、text_encoder、tokenizer 和 vae 的 MOSS-Image SFT MLX 8-bit 文件夹。":"Choose the MOSS-Image SFT MLX 8-bit folder containing transformer, text_encoder, tokenizer and vae.",
   "请先移除 Ideogram 的参考图（仅支持文生图）。":"Remove references for Ideogram (text-to-image only).",
   "人物设定图最多 8 张参考图":"Use up to 8 references for a character sheet.",
   "人物设定最多 4200 字":"Use up to 4,200 characters for the description.",
@@ -170,8 +180,8 @@ imageStudio.innerHTML = `
   <div class="im-controls">
     <div class="im-scroll">
       <div>
-        <div class="im-row">
-          <select id="imBackend" aria-label="图片模型"><option value="qwen">Qwen-Image 2.1</option><option value="h3">MiniMax H3 Image</option><option value="ideogram">Ideogram 4.6 dev · MPS</option></select>
+        <div class="im-row im-engine-row">
+          <select id="imBackend" aria-label="图片模型"><option value="qwen">Qwen-Image 2.1</option><option value="h3">MiniMax H3 Image</option><option value="ideogram">Ideogram 4.6 dev · MPS</option><option value="moss">MOSS-Image SFT</option></select>
           <details class="im-model"><summary id="imLabel">图片模型</summary><p id="imPath"></p></details>
           <button id="imSettings">切换模型…</button>
         </div>
@@ -182,6 +192,7 @@ imageStudio.innerHTML = `
             <option value="hyperstack">Hyperstack · CUDA</option>
             <option value="colab">Colab · CUDA</option>
             <option value="deepinfra_ssh">DeepInfra SSH · CUDA</option>
+            <option value="runpod">RunPod · CUDA</option><option value="modal">Modal · CUDA</option>
             <option value="deepinfra">DeepInfra · API</option>
           </select>
           <button type="button" id="imComputeConfigure" hidden>配置云端环境…</button>
@@ -356,7 +367,7 @@ imageStudio.innerHTML = `
   </div>
   </div>`;
 document.body.appendChild(imageStudio);
-const imState = { batch: null, job: null, lastJob: null, unfinished: null, recoverable:null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local", sheetCompute:"local", ideogramCompute:"local", refPick:null, resume:null };
+const imState = { batch: null, job: null, lastJob: null, unfinished: null, recoverable:null, selected: null, refs: [], loading: false, ready: false, timer: 0, model: null, sheetView: 0, preferredCompute:"local", sheetCompute:"local", refPick:null, resume:null };
 function imNote(text, bad = false) {
   $("imStatus").textContent = text;
   $("imStatus").classList.toggle("im-error", bad);
@@ -399,8 +410,8 @@ function imStrengthControls(h3,redraw){
   $("imInfluence").max=h3?"1":"0.99";
   $("imStepsTitle").textContent=h3&&redraw?"采样步数上限":"采样步数";
 }
-const imProviders=["local","hyperstack","colab","deepinfra_ssh","deepinfra"];
-const imProviderNames={hyperstack:"Hyperstack · CUDA",colab:"Colab · CUDA",deepinfra_ssh:"DeepInfra SSH · CUDA",deepinfra:"DeepInfra · API"};
+const imProviders=["local","hyperstack","colab","deepinfra_ssh","runpod","modal","deepinfra"];
+const imProviderNames={runpod:"RunPod · CUDA",modal:"Modal · CUDA",hyperstack:"Hyperstack · CUDA",colab:"Colab · CUDA",deepinfra_ssh:"DeepInfra SSH · CUDA",deepinfra:"DeepInfra · API"};
 function imSheetCloud(){return $("imSheet").checked&&["qwen","h3"].includes($("imBackend").value)}
 function imModelChoice(){return $("imBackend").value}
 function imLocalOnly(){return $("imSheet").checked&&!imSheetCloud()}
@@ -409,16 +420,24 @@ function imAllowedProvider(provider){
   if(imLocalOnly())return false;
   if(imSheetCloud())return provider==="hyperstack";
   if(imModelChoice()==="ideogram")return ["hyperstack","deepinfra_ssh"].includes(provider);
-  return imModelChoice()!=="h3"||provider!=="deepinfra";
+  return provider!=="deepinfra"||imModelChoice()==="qwen";
 }
 function imProvider(){
   if(imLocalOnly())return "local";
-  const selected=imSheetCloud()?imState.sheetCompute:imModelChoice()==="ideogram"?imState.ideogramCompute:imState.preferredCompute;
-  return imAllowedProvider(selected)?selected:"local";
+  // Preserve the chosen provider across models. Unsupported combinations
+  // must block visibly rather than silently starting a Mac job.
+  return (imSheetCloud()?imState.sheetCompute:imState.preferredCompute)||"local";
 }
 function imComputeConfig(){
   const provider=imProvider();
-  return provider==="local"?{provider:"local"}:window.stargateCompute?.imageConfig?.(provider,imSheetCloud(),imModelChoice())||null;
+  if(provider==="local")return {provider:"local"};
+  const selected=window.stargateCompute?.imageConfig?.(provider,imSheetCloud(),imModelChoice())||null;
+  if(imModelChoice()==="moss"&&selected){
+    const node={...selected,profile:"workbench"};
+    delete node.tela; // MOSS uses standard CUDA on the same node, never H3 native weights.
+    return node;
+  }
+  return selected;
 }
 function imRemote(){return imProvider()!=="local"}
 function imH3LicenseNeeded(){return $("imSheet").checked&&$("imBackend").value==="h3"&&imProvider()==="hyperstack"}
@@ -450,6 +469,13 @@ function imComputeMessage(){
   return imRemote()?(imComputeConfig()?"云端图片生成 · 提交前确认上传和费用":"图片云端环境待配置 · 尚未提交"):"本机运行 · 不上传图片和提示词";
 }
 function imBlockReason(submission=true){
+  if(!imAllowedProvider(imProvider()))return "当前环境不支持所选模型，请选择兼容的运行环境。不会自动切换或提交。";
+  if(imModelChoice()==="moss"){
+    if(imState.refs.length||$("imSheet").checked||imState.resume)return "MOSS-Image 仅支持文生图，请清空参考图或切换模型。";
+    if(submission&&!imRemote()&&!imState.moss?.bytes)return "请连接 Data 盘或在模型路径选择完整的 MOSS-Image SFT MLX 8-bit 目录。";
+    if(submission&&!imRemote()&&!imState.moss?.runtime)return "缺少 MOSS-Image MLX 环境，请运行 setup_moss.sh";
+    if($("imNegative").value.trim()&&$("imGuidance").valueAsNumber<=1)return "使用负面提示词时请将 CFG 设为大于 1";
+  }
   if(imState.resume&&!$("imSheet").checked)return "请保持人物设定图模式或取消续用。";
   if($("imSheet").checked&&$("imBackend").value==="ideogram")return "Ideogram 不支持人物设定图，请选择 Qwen-Image 2.1 或 MiniMax H3 Image。";
   if($("imSheet").checked&&!["1152x864","1440x1088","1728x1280","2048x864","2048x640"].includes($("imSheetSize").value))return "请选择有效的设定图尺寸。";
@@ -485,7 +511,9 @@ function imControls() {
   $("imFormat").closest(".im-row").hidden=sheet;
   const h3 = $("imBackend").value === "h3";
   const ideo = $("imBackend").value==="ideogram";
-  const model = ideo ? imState.ideogram : h3 ? imState.h3 : imState.model;
+  const moss=imModelChoice()==="moss";
+  $("imWidth").step=$("imHeight").step=moss?"16":"32";
+  const model = moss ? imState.moss : ideo ? imState.ideogram : h3 ? imState.h3 : imState.model;
   if (model) {
     imState.ready = !!model.bytes;
     $("imLabel").textContent = h3 ? "MiniMax H3 Image" : model.label;
@@ -497,11 +525,11 @@ function imControls() {
   for(const option of $("imCompute").options)option.disabled=!imAllowedProvider(option.value);
   $("imCompute").value=provider;
   $("imBackend").querySelector('[value="qwen"]').textContent=provider==="deepinfra"?"Qwen Image 3.0 Pro · Hosted API":"Qwen-Image 2.1";
-  if(provider==="deepinfra"){
+  if(provider==="deepinfra"&&imModelChoice()==="qwen"){
     $("imLabel").textContent="Qwen Image 3.0 Pro · Hosted API";
     $("imPath").textContent=$("imPath").title="DeepInfra · Qwen/Qwen-Image-3.0-Pro";
   }
-  $("imComputeConfigure").hidden=!remote;
+  $("imComputeConfigure").hidden=!remote||!imAllowedProvider(provider);
   $("imComputeConfigure").textContent=remote&&!compute?"配置图片云端环境…":"配置云端环境…";
   $("imCompute").title="查看当前图片运行环境。不会更改视频计算资源。";
   $("imSteps").disabled = h3;
@@ -597,7 +625,8 @@ function imControls() {
   $("imRatio").disabled = !enough;
   if (!enough || !kv) $("imStepCache").checked = false;
   if (!enough) $("imRatio").value = "0";
-  $("imAuto").closest(".im-modes").hidden=ideo&&!sheet;
+  $("imAuto").closest(".im-modes").hidden=moss||ideo&&!sheet;
+  $("imLowRam").closest("label").hidden=moss;
   $("imMedia").disabled=ideo&&!remote;
   $("imSettings").disabled=busy||imState.loading;
   $("imSettings").textContent=ideo?"模型下载…":"切换模型…";
@@ -613,6 +642,23 @@ function imControls() {
     $("imEditControls").hidden=$("imBaseControls").hidden=true;
     $("imManual").hidden=!remote||!count||sheet;
   }
+  if(moss){
+    $("imComputeStatus").textContent=remote?"MOSS-Image SFT · CUDA BF16，首次约 27.22 GB。确认后节点下载并校验权重，仅发送提示词与生成参数。":"本机 MLX · 8-bit · 分阶段加载，不上传提示词。";
+    $("imLabel").textContent=remote?"MOSS-Image SFT · CUDA BF16":"MOSS-Image SFT · MLX 8-bit";
+    if(remote)$("imPath").textContent=$("imPath").title="OpenMOSS-Team/MOSS-Image-SFT";
+    $("imKind").textContent="文生图";
+    $("imCommand").textContent=$("imLabel").textContent;
+    $("imRun").textContent=remote?"生成图片（云端）":"生成图片";
+    $("imPrompt").placeholder=document.documentElement.lang==="en"?'Describe the image and put exact lettering in quotes…':'描述画面，把要出现在图中的文字放进引号，例如「星门」…';
+    $("imChoose").disabled=$("imMedia").disabled=true;
+    $("imRefHint").textContent="仅文生图 · 支持中文、英文及排版 JSON";
+    $("imQuantize").closest(".im-pair").hidden=$("imQuantHint").hidden=true;
+    $("imEditControls").hidden=$("imBaseControls").hidden=$("imManual").hidden=true;
+    $("imGenerateCache").hidden=$("imEditCache").hidden=true;
+    $("imCfgHint").textContent="MOSS-Image 使用 CFG 引导，负面提示词在 CFG 大于 1 时生效。";
+    $("imSummary").textContent="CFG "+$("imGuidance").value+(remote?" · CUDA BF16":" · MLX 8-bit");
+    return;
+  }
   $("imSummary").textContent = "CFG " + $("imGuidance").value +
     ($("imLowRam").checked ? (cuda?" · CPU offload":" · 低内存") : "");
 }
@@ -623,7 +669,7 @@ function imSetFormat(width, height) {
   if (!$("imFormat").value) $("imFormat").value = "custom";
 }
 function imApplyOptions(p) {
-  if (p.image_engine) $("imBackend").value = ["ideogram","h3"].includes(p.image_engine) ? p.image_engine : "qwen";
+  if (p.image_engine) $("imBackend").value = ["ideogram","h3","moss"].includes(p.image_engine) ? p.image_engine : "qwen";
   if (p.image_engine==="h3") p={...p,image_engine:p.image_strength!=null?"generate":"auto"};
   $(p.image_engine === "edit" ? "imEdit" : p.image_engine === "generate" ? "imGenerate" : "imAuto").checked = true;
   if(p.character_sheet) {
@@ -631,7 +677,7 @@ function imApplyOptions(p) {
     $("imSheetSize").value=(p.requested_width??p.width)+"x"+(p.requested_height??p.height);
     $("imSheetAutoFit").checked=p.sheet_auto_fit!==false;
   } else imSetFormat(p.width ?? 1024, p.height ?? 1024);
-  $("imSteps").value = p.steps ?? 40;
+  $("imSteps").value = p.steps ?? (imModelChoice()==="moss"?50:40);
   $("imSeed").value = p.seed ?? 42;
   if (!imState.batch) {
     $("imBatchCount").value = 1;
@@ -641,7 +687,7 @@ function imApplyOptions(p) {
   $("imQuantize").value = String(p.quantize ?? 4);
   $("imPrecision").value = p.compute_precision ?? "default";
   $("imLowRam").checked = p.low_ram ?? true;
-  $("imGuidance").value = p.guidance ?? 1;
+  $("imGuidance").value = p.guidance ?? (imModelChoice()==="moss"?3:1);
   $("imNegative").value = p.negative_prompt ?? "";
   $("imInfluence").value = p.image_strength ?? 0.6;
   $("imStrength").value = p.edit_strength ?? 1;
@@ -927,6 +973,14 @@ function imReadOptions() {
     $("imPrompt").focus();
     throw new Error("请先输入提示词");
   }
+  if(imModelChoice()==="moss"){
+    for(const id of ["imSteps","imSeed","imGuidance",...(custom?["imWidth","imHeight"]:[])]){
+      if(!$(id).checkValidity()){$(id).reportValidity();throw Error("请检查数值范围和步长")}
+    }
+    if(width*height>2400000)throw Error("画布最多 240 万像素，请降低宽度或高度");
+    return {mode:"image",image_engine:"moss",prompt:params.prompt,width,height,steps:params.steps,
+            seed:params.seed,guidance,negative_prompt:negative};
+  }
   if ($("imBackend").value==="ideogram"){
     if(sheet||count&&!imRemote())throw Error("本机 Ideogram 仅支持文生图");
     if(count>10)throw Error("最多 10 张参考图");
@@ -1041,7 +1095,7 @@ function selectPicture(pic) {
       (pic.sheet_manual_reviewed?" · "+(document.documentElement.lang==="en"?"Manually reviewed rear view":"经人工核对背面"):"")+
       (pic.sheet_layout_adapted?" · "+(document.documentElement.lang==="en"?"Auto-fitted layout":"自动适配尺寸"):"")+
       (pic.sheet_padding?" · "+(document.documentElement.lang==="en"?"Gray margins · no outpainting":"灰色留白 · 未补绘"):pic.sheet_full_frame?" · "+(document.documentElement.lang==="en"?"Full-frame fit":"完整画面适配"):"");
-    $("imMeta").title = pic.image_engine === "ideogram" ? "Ideogram 4.6 dev · MPS" : pic.image_engine === "h3" ? "MiniMax H3 Image · Metal" : [pic.image_label, pic.image_engine === "generate" ? "标准生成" : "指令编辑",
+    $("imMeta").title = pic.image_engine === "moss" ? pic.image_label+" · CFG "+pic.guidance : pic.image_engine === "ideogram" ? "Ideogram 4.6 dev · MPS" : pic.image_engine === "h3" ? "MiniMax H3 Image · Metal" : [pic.image_label, pic.image_engine === "generate" ? "标准生成" : "指令编辑",
       pic.quantize === "none" ? "不量化" : (pic.quantize ?? 4) + "-bit", "CFG " + (pic.guidance ?? 1)].join(" · ");
   } else $("imOutput").removeAttribute("src");
   imUpdateSheetPreview();
@@ -1099,6 +1153,7 @@ async function refreshImages(prefer = null) {
   if(revision!==imageRevision)return;
   const m = data.model;
   if (imState.model?.bits && !m.bits) $("imQuantize").value = "4";
+  imState.moss=data.moss;
   imState.ideogram=data.ideogram;
   imState.h3 = data.h3;
   imState.model = m;
@@ -1182,7 +1237,7 @@ $("imageStudioButton").onclick = window.showImageStudio;
 $("vgRefs")?.insertAdjacentHTML("afterend",'<div class="sgSheetTools"><button type="button" id="vgCreateSheet" class="text-btn">新建人物设定图</button><span class="sgMuted" id="vgDragHint" hidden>拖动缩略图排序，素材编号同步更新。</span></div>');
 $("vgCreateSheet")?.addEventListener("click",()=>{
   if (imageStudio.open || pathDialog.open) return;
-  if ($("imBackend").value==="ideogram") $("imBackend").value="qwen";
+  if (["ideogram","moss"].includes(imModelChoice())) $("imBackend").value="qwen";
   $("imSheet").checked=true;
   imControls();
   imageStudio.querySelector(".im-scroll").scrollTop=0;
@@ -1191,7 +1246,21 @@ $("vgCreateSheet")?.addEventListener("click",()=>{
 $("imH3LicenseRead").onclick=()=>window.videoModelStudio?.readLicense("model-license-h3-image.txt",$("imH3LicenseRead"));
 for(const id of ["imH3UserRegion","imH3NodeRegion"])$(id).onchange=()=>{$("imH3LicenseCheck").checked=false;imControls()};
 $("imBackend").onchange = () => {
-  if ($("imBackend").value==="ideogram") {
+  const previous=imState.previousEngine||"qwen";
+  if(previous==="moss"){
+    imState.mossSteps=$("imSteps").value;
+    imState.mossGuidance=$("imGuidance").value;
+    $("imGuidance").value=imState.beforeMossGuidance||"1";
+    $("imSteps").value=imState.qwenSteps||40;
+  }
+  if(imModelChoice()==="moss"){
+    if($("imSheet").checked && imState.sheetCompute)imState.preferredCompute=imState.sheetCompute;
+    if(previous==="qwen")imState.qwenSteps=$("imSteps").value;
+    imState.beforeMossGuidance=$("imGuidance").value;
+    $("imAuto").checked=true;
+    $("imSteps").value=imState.mossSteps||50;
+    $("imGuidance").value=imState.mossGuidance||3;
+  } else if ($("imBackend").value==="ideogram") {
     $("imAuto").checked=true;
     if (!$("imSteps").disabled) imState.qwenSteps=$("imSteps").value;
     $("imSteps").value=16;
@@ -1213,7 +1282,6 @@ $("imCompute").onchange=()=>{
   const choice=$("imCompute").value;
   if(!imProviders.includes(choice)||!imAllowedProvider(choice)){imControls();return}
   if(imSheetCloud())imState.sheetCompute=choice;
-  else if(imModelChoice()==="ideogram")imState.ideogramCompute=choice;
   else imState.preferredCompute=choice;
   window.stargateCompute?.chooseImage?.(choice,imSheetCloud(),imModelChoice());
   imNote(imComputeMessage());imControls();
@@ -1224,7 +1292,6 @@ $("imComputeConfigure").onclick=()=>{
 window.addEventListener("imagecomputechange",e=>{
   if(!imLocalOnly()&&!!e.detail?.sheet===imSheetCloud()&&(!e.detail?.model||e.detail.model===imModelChoice())&&imProviders.includes(e.detail?.provider)&&imAllowedProvider(e.detail.provider)){
     if(imSheetCloud())imState.sheetCompute=e.detail.provider;
-    else if(imModelChoice()==="ideogram")imState.ideogramCompute=e.detail.provider;
     else imState.preferredCompute=e.detail.provider;
     if(!imState.job&&!imState.batch)imNote(imComputeMessage());
     imControls();
@@ -1238,7 +1305,7 @@ imageStudio.addEventListener("close",()=>{
   $("imOutput").removeAttribute("src");
   imUpdateSheetPreview();
 });
-$("imSettings").onclick = () => window.showModelPaths($("imBackend").value==="ideogram"?"downloads":"image");
+$("imSettings").onclick = () => window.showModelPaths(imModelChoice()==="moss"?"moss":imModelChoice()==="ideogram"?"downloads":"image");
 $("imChoose").onclick = () => $("imFile").click();
 $("imClear").onclick = () => imReferences([]);
 $("imFile").onchange = () => {
@@ -1410,8 +1477,6 @@ function restoreImageSettings(p, recovery = false) {
   // job does not re-activate an old node or copy a stale target/credential.
   if(imSheetCloud()){
     imState.sheetCompute=p.compute_provider==="hyperstack"?"hyperstack":"local";
-  } else if(imModelChoice()==="ideogram"){
-    imState.ideogramCompute=imAllowedProvider(p.compute_provider)&&imProviders.includes(p.compute_provider)?p.compute_provider:"local";
   } else if(!imLocalOnly()&&imProviders.includes(p.compute_provider))imState.preferredCompute=p.compute_provider;
   if(!$("imSheet").checked&&!imLocalOnly()&&p.compute_provider==="unsupported")imState.preferredCompute="local";
   imSetManual(p.manual_mask && imState.refs.length ?
@@ -1419,7 +1484,7 @@ function restoreImageSettings(p, recovery = false) {
   imControls();
   imageStudio.querySelector(".im-scroll").scrollTop = 0;
   if (imState.job) return;
-  const changed = !imRemote()&&p.image_path && (p.image_engine==="h3" ? imState.h3 : p.image_engine==="ideogram"?imState.ideogram:imState.model)?.path !== p.image_path;
+  const changed = !imRemote()&&p.image_path && (p.image_engine==="moss"?imState.moss:p.image_engine==="h3" ? imState.h3 : p.image_engine==="ideogram"?imState.ideogram:imState.model)?.path !== p.image_path;
   imNote(imRemote()&&!imComputeConfig()?"已恢复参数 · 图片云端环境待配置，尚未提交":changed ? "已恢复提示词和参数。模型与上次不同，请检查模型路径。" :
     p.character_sheet?(imRemote()?"已恢复上次的云端设定图环境和参数 · 尚未提交":"已恢复上次的本机设定图参数 · 不会自动启动"):
     p.compute_provider==="unsupported"?"上次云端环境不支持当前图片工作台，请选择运行环境后再提交。已保留提示词和参数。":
@@ -1573,7 +1638,7 @@ $("imUseSheetSource").onclick=async()=>{
       throw Error("选定作品的尺寸与设定图不符，请使用手动分栏。");
     for(let i=1;i<=4;i++)created.push(await imCropFile(img,imSheetBounds(img.naturalWidth,img.naturalHeight,i),imSheetRoles[i-1]));
     if(!imageStudio.open||imState.selected!==picture)throw Error("选定作品已更改");
-    if($("imBackend").value==="ideogram")$("imBackend").value="qwen";
+    if(["ideogram","moss"].includes(imModelChoice()))$("imBackend").value="qwen";
     $("imSheet").checked=true;imState.refPick=created[0];
     imReferences(created);imNote("已添加四张单独视角，原作品保留。请描述要修改的服装或人物细节。");
   }catch(e){for(const r of created)if(!imState.refs.includes(r))URL.revokeObjectURL(r.url);imNote(e.message,true)}

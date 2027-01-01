@@ -503,7 +503,7 @@ const swapStudio = (() => {
       (native() || (!model.remix && model.format==="safetensors"));
   }
   function baseModel(){
-    const options=state.models.filter(m=>!m.remix&&!m.sulphur_bf16&&m.name!==window.precisionStudio?.model&&eligible(m));
+    const options=state.models.filter(m=>!m.remix&&!m.sulphur&&m.name!==window.precisionStudio?.model&&eligible(m));
     return options.find(m=>!m.preferred&&!m.scanned&&!m.name.startsWith("library_"))||
       options.find(m=>m.preferred)||options[0];
   }
@@ -546,7 +546,7 @@ const swapStudio = (() => {
   function refresh(){
     const active=native();
     $("swViggle").hidden=active;$("swNative").hidden=!active;
-    const cuda=["colab","deepinfra_ssh","hyperstack"].includes(window.stargateCompute?.provider());
+    const cuda=["colab","deepinfra_ssh","hyperstack","modal","runpod"].includes(window.stargateCompute?.provider());
     $("swEngine").options[0].textContent=cuda?"H3 · CUDA":"原生 Metal";
     $("swEngine").options[1].textContent=cuda?"Viggle · CUDA":"Viggle · MPS";
     $("swHint").textContent=cropEnabled()?"局部换脸每段最长 15 秒，长视频可使用分镜。":active?"选段最长 120 秒，长视频会自动分窗。":cuda?"Viggle · 3.75–41.29 s · CUDA":"Viggle 支持 3.75–41.29 秒，需要本机 MPS 运行环境。";

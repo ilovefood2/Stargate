@@ -81,12 +81,18 @@ const mode=m=>w.document.querySelector('.seg[data-mode="'+m+'"]').click();
   assert.equal($("modelSelect").querySelectorAll("[data-sulphur-pair]").length,1);
   change("modelSelect",bf16[0].name);await tick();
   assert.equal($("sulphurCompute").hidden,false);assert.ok($("btnGenerate").disabled);
-  assert.match(w.videoModelStudio.blockReason(),/Hyperstack/);
+  assert.match(w.videoModelStudio.blockReason(),/CUDA/);
   assert.equal(provider,"local");
   mode("ref2v");await tick();
   assert.equal($("modelSelect").value,bf16[1].name);
   assert.equal($("modelSelect").querySelector('option[value="'+sulfur.name+'"]').disabled,true);
   assert.match(paired().textContent,/Ref2VA/);
+  for (const node of ["colab","runpod","modal","deepinfra_ssh","hyperstack"]){
+    provider=node;selection=node;w.dispatchEvent(new w.Event("computechange"));
+    assert.equal($("sulphurCompute").hidden,true);
+    assert.equal($("modelSelect").value,bf16[1].name);
+    assert.ok($("btnGenerate").disabled,"still needs the licence");
+  }
   provider="hyperstack";selection="bf16";bf16.forEach(m=>m.available=true);
   w.dispatchEvent(new w.Event("computechange"));
   change("vmUserRegion","CA");change("vmNodeRegion","CA");$("vmLicenseCheck").checked=true;

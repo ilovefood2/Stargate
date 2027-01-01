@@ -305,7 +305,7 @@ def picture_settings(data):
         photo["compute_provider"]="local"
     elif photo.get("character_sheet"):
         photo["compute_provider"]="hyperstack" if provider=="hyperstack" and photo["image_engine"] in ("generate","edit","auto","h3") else "local"
-    elif provider in ("hyperstack","colab","deepinfra_ssh","deepinfra"):
+    elif provider in ("hyperstack","colab","deepinfra_ssh","runpod","modal","deepinfra"):
         photo["compute_provider"]=provider
     elif data.get("backend")=="cloud":
         photo["compute_provider"]="unsupported"

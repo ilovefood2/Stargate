@@ -109,7 +109,7 @@ function selectModelForMode(keepCurrent = true, requested = "") {
   if(pair){
     pair.value=matching?.name||"";
     pair.disabled=!matching;
-    pair.textContent="Sulphur-3 · BF16 · "+(variant==="ref2va"?"Ref2VA":"FL2VA")+" · Hyperstack";
+    pair.textContent="Sulphur-3 · BF16 · "+(variant==="ref2va"?"Ref2VA":"FL2VA")+" · CUDA";
     pair.title=matching?.path||"";
   }
   for (const opt of $("modelSelect").options) {
@@ -130,9 +130,9 @@ function selectModelForMode(keepCurrent = true, requested = "") {
     options.find(m=>m.name===requested) || current ||
     options.find((m) => m.preferred && m.available!==false) ||
     (state.mode==="viggle" && swapStudio.native() && options.find(m=>m.remix && m.available!==false)) ||
-    options.find((m) => m.family === "minimax-h3" && m.available!==false && !m.sulphur_bf16) ||
-    options.find(m=>m.available!==false && !m.sulphur_bf16) ||
-    options.find(m=>!m.sulphur_bf16);
+    options.find((m) => m.family === "minimax-h3" && m.available!==false && !m.sulphur) ||
+    options.find(m=>m.available!==false && !m.sulphur) ||
+    options.find(m=>!m.sulphur);
   $("modelSelect").value = choice?.name || "";
   if (state.currentModel !== choice || !choice || requested) updateModelMeta();
 }
@@ -277,6 +277,7 @@ const modelSections = [
         "Qwen-Image 2.1",
         "文生图和图片编辑。请选择含 transformer、text_encoder、vae、processor 的完整目录。恢复默认可切回原版。",
       ],
+      ["moss","MOSS-Image SFT · MLX 8-bit","选择包含 transformer、text_encoder、tokenizer 和 vae 的 MOSS-Image SFT MLX 8-bit 文件夹。"],
       ["h3image","H3-Image","可选 · 选择 H3-Image 目录，或包含同系列图片主模型和 VAE 的 ComfyUI models 目录。"],
     ],
   ],

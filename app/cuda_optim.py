@@ -10,6 +10,7 @@ def qwen_steps(s):
 
 def plan(s, params, weights, windows):
     """Use the resolved job, never arbitrary optimization arguments from a client."""
+    if "moss" in weights:return dict(kind="moss",dtype="BF16",offload=True)
     if "qwen" in weights:
         n = qwen_steps(s)
         edit = s["image_engine"] == "edit"
@@ -58,6 +59,7 @@ def describe(opt, steps, english=False):
     def tr(zh, en):
         return en if english else zh
     parts = []
+    if opt["kind"]=="moss":return tr("BF16 · 分阶段卸载到 CPU","BF16 · Component CPU offload")
     if opt["kind"]=="qwen":
         quant = opt["quant"]
         parts.append(opt["dtype"] + " · " + ("6-bit → " if opt["requested"]==6 else "") +

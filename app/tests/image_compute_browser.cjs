@@ -27,7 +27,7 @@ w.fetch=async(url,r)=>{
   const route=new URL(url).pathname.replace("/mock",""),body=JSON.parse(r?.body||"{}");calls.push({route,body});
   let response={};
   if(route==="/api/cloud")response=cloudState;
-  else if(route==="/api/images")response={model:{bytes:modelReady?1:0,label:"Qwen",path:"mock-Qwen"},h3:{bytes:1,label:"H3",path:"mock-H3"},ideogram:{bytes:1,label:"Ideogram"},items,unfinished,recoverable};
+  else if(route==="/api/images")response={moss:{bytes:1,label:"MOSS-Image SFT",path:"mock-MOSS",runtime:true},model:{bytes:modelReady?1:0,label:"Qwen",path:"mock-Qwen"},h3:{bytes:1,label:"H3",path:"mock-H3"},ideogram:{bytes:1,label:"Ideogram"},items,unfinished,recoverable};
   else if(route==="/api/generate")response={job_id:"local-job"};
   else if(route==="/api/cloud/prepare"){assert.equal(body.params.mode,"image");response={ticket:"cloud-ticket",cloud:body.cloud,workbench:true,photos:[],model:"Synthetic image",width:body.params.width,height:body.params.height,seed:body.params.seed,prompt:body.params.prompt,weights:{base:"fixture"},sheet_views:body.params.character_sheet?4:null,sheet_resume_count:body.params.sheet_resume?3:0}}
   else if(route==="/api/cloud/confirm")response={job_id:"cloud-job"};
@@ -349,6 +349,61 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   w.setInterfaceLanguage("zh-Hans");await tick();
   assert.match($("imComputeStatus").textContent,/支持本机或 Hyperstack/);
   assert.equal($("imRun").textContent,"生成设定图");
+  // Keep the selected node on model switches. No inferred uploads.
+  $("imAuto").checked=true;ex.imControls();change("imCompute","hyperstack");
+  ex.imReferences([{path:ref,url:"fixture"}]);
+  change("imBackend","moss");await tick();
+  assert.equal($("imCompute").value,"hyperstack");assert.equal($("imCompute").disabled,false);
+  assert.ok($("imChoose").disabled&&$("imMedia").disabled&&$("imRun").disabled);
+  assert.equal(im.refs.length,1);
+  $("imClear").click();await tick();
+  assert.equal($("imSteps").value,"50");assert.equal($("imGuidance").value,"3");
+  assert.equal($("imSheet").checked,false);
+  assert.ok($("imAuto").closest(".im-modes").hidden&&!$("imAdvanced").hidden);
+  $("imPrompt").value="Text layout fixture";$("imNegative").value="noise";
+  change("imFormat","512x512");$("imSeed").value=17;ex.imControls();
+  const mossParams=ex.imReadOptions();
+  assert.equal(mossParams.image_engine,"moss");assert.equal(mossParams.negative_prompt,"noise");
+  assert.equal(mossParams.width,512);assert.equal(mossParams.seed,17);
+  assert.ok(!("sources" in mossParams||"quantize" in mossParams||"lora_name" in mossParams));
+  assert.equal($("imRun").disabled,false);
+  const beforeLocal=count("/api/generate"),beforeRemote=count("/api/cloud/prepare");
+  im.moss.bytes=0;im.moss.runtime=false;ex.imControls();
+  assert.equal($("imRun").disabled,false);
+  const attempt=$("imRun").onclick();await tick();
+  assert.equal(count("/api/generate"),beforeLocal);
+  assert.equal(count("/api/cloud/prepare"),beforeRemote+1);
+  const plan=calls.filter(c=>c.route==="/api/cloud/prepare").at(-1).body;
+  assert.equal(plan.params.image_engine,"moss");
+  assert.equal(plan.cloud.provider,"hyperstack");
+  assert.equal($("computeReview").open,true);
+  $("reviewCancel").click();await attempt;
+  change("imCompute","local");assert.ok($("imRun").disabled);
+  im.moss.bytes=1;im.moss.runtime=true;ex.imControls();
+  await $("imRun").onclick();await tick();
+  assert.equal(count("/api/generate"),beforeLocal+1);assert.equal(count("/api/cloud/prepare"),beforeRemote+1);
+  assert.equal(calls.filter(c=>c.route==="/api/generate").at(-1).body.params.image_engine,"moss");
+  endMockJob();
+  change("imCompute","hyperstack");change("imBackend","qwen");assert.equal($("imCompute").value,"hyperstack");
+  assert.equal($("imLowRam").closest("label").hidden,false);
+  ex.restoreImageSettings({...mossParams,sources:[],compute_provider:"local"});
+  assert.equal($("imBackend").value,"moss");assert.equal($("imGuidance").value,"3");
+  im.moss.runtime=false;ex.imControls();assert.ok($("imRun").disabled);
+  assert.match($("imBlockedReason").textContent,/MLX/);
+  change("imBackend","qwen");
+  // Switching the model never changes the selected device. Incompatible
+  // hosted APIs stay selected and are blocked, with no silent Mac run.
+  const previousSubmissions=count("/api/generate")+count("/api/cloud/prepare");
+  for(const provider of ["colab","runpod","modal","hyperstack","deepinfra_ssh","deepinfra"]){
+    change("imBackend","qwen");change("imCompute",provider);
+    for(const model of ["moss","ideogram","h3","qwen"]){
+      change("imBackend",model);
+      assert.equal($("imCompute").value,provider,model+" changed "+provider);
+      if(model==="moss"&&provider==="deepinfra")assert.ok($("imRun").disabled);
+    }
+  }
+  assert.equal(count("/api/generate")+count("/api/cloud/prepare"),previousSubmissions);
+  change("imCompute","local");
   // MAGI idle/queued actions do not refer to reviewing an already completed job.
   $("computeButton").click();await tick();change("computeProvider","hyperstack");$("computeApply").click();
   const savedMagi=w.magiStudio;w.magiStudio={active:()=>true,blocked:()=>false};

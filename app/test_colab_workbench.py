@@ -107,7 +107,7 @@ class Workbench(unittest.TestCase):
             self.assertEqual(s["mode"],"ref2v" if ref else mode)
             with self.assertRaises(ValueError):wb.resolve(dict(q,model=vm.SULPHUR_CLOUD if ref else vm.SULPHUR_REF),cfg)
             with self.assertRaises(ValueError):wb.resolve(dict(q,params=dict(p,license_use_confirmed=False)),cfg)
-            with self.assertRaises(ValueError):wb.resolve(q,dict(cfg,provider="colab"))
+            with self.assertRaises(ValueError):wb.resolve(q,dict(cfg,provider="deepinfra"))
             with self.assertRaises(ValueError):wb.resolve(q,dict(cfg,tela={"enabled":True}))
             with self.assertRaises(ValueError):jobs.resolve(dict(model=q["model"],params=p))
         with self.assertRaisesRegex(ValueError,"H3"):wb.resolve(dict(q,params=dict(p,swap_engine="viggle")),cfg)
