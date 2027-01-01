@@ -8,7 +8,7 @@
 
 <p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.39.10">v2.39.10 · Build 75</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.40.0">v2.40.0 · Build 79</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 
 <p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
 
@@ -23,6 +23,8 @@
 | Guide MiniMax H3 with text, first and last frames, reference images or video. Continue a take, refine a shot or replace a character. | Generate and edit images with supported local models such as Qwen-Image 2.1 and H3 Image. Licensed Ideogram 4.6 dev supports local text-to-image and native CUDA on a preloaded verified SSH node. Build a linked four-view character sheet on this Mac or a verified Hyperstack CUDA node with stock Qwen-Image 2.1 or MiniMax H3 Image (subject to its separate model license). Full-body views are checked before and after framing. Use **Auto-fit wider panels** (default), or select wide/extra-wide panels for wings and broad costumes. Approved broad views retain the whole original frame with aspect-preserving scaling and neutral margins if needed; adaptive layout does not rerender approved views. Describe the character and outfit, not a multi-view layout. If a view fails, explicitly review the locally retained approved panels and candidates. Continue only missing views with new seeds and a fresh cloud review. For a rear candidate with uncertain landmarks and no known framing/person error, visibly confirm complete rear anatomy to assemble a new sheet locally; the result is marked manually reviewed. |
 | **Build a short film** | **Keep control of the workflow** |
 | Plan shots and presets, bulk-fill selected shots, confirm the frozen batch once on fixed SSH compute, continue from the actual previous frame and join/export clips. | Configure model paths, watch the queue, track actual sampling progress and inspect memory, disk and task logs. |
+
+**MOSS-Image SFT.** Choose Mac MLX 8-bit or a compatible CUDA node for text-to-image generation. The node downloads and verifies the official BF16 weights after you confirm. [Setup and supported environments](MODEL_ROUTES.md)
 
 **Independent video families.** [Wan 2.1 1.3B, LTX-Video 2B v0.9 (academic/research only), original HunyuanVideo 13B and Sulphur-3](VIDEO_MODELS.md) each have their own verified snapshot, compatible runtime and license limits. The app includes no model weights; availability of the Mac app does not authorize use of a restricted model.
 

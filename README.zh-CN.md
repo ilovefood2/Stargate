@@ -2,7 +2,7 @@
 
 **Built on a Mac. For Mac users.**  为 Mac 用户打造的本地优先 AI 视频与图片创作工作台。
 
-[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.39.10（Build 75）](https://github.com/ilovefood2/Stargate/releases/tag/v2.39.10) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
+[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.40.0（Build 79）](https://github.com/ilovefood2/Stargate/releases/tag/v2.40.0) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
 
 ![Stargate 2.37 Mac 工作台：示例画面、资源监控、生成参数与作品库](docs/workbench-v2.37.jpg)
 
@@ -10,6 +10,7 @@
 
 - **视频创作：** MiniMax H3 支持文字、首尾帧、参考素材、人物替换及镜头续拍。通过分镜、预设、素材库和作品库组织短片。
 - **图片创作：** 可为 Qwen-Image 2.1、H3 Image 等支持的本机模型配置路径，执行生成、多图编辑与四视角人物设定图；原版 Qwen-Image 2.1 与 MiniMax H3 Image 设定图还可选择已验证的 Hyperstack 标准 CUDA；H3 Image 使用其独立模型许可。
+- **MOSS-Image SFT** 支持中英文文生图与排版。可选 Mac MLX 8-bit 或兼容的 CUDA 节点，确认提交后由节点下载并校验官方 BF16 权重。[安装与运行环境](MODEL_ROUTES.md)
 - **本机优先：** 使用 Apple Silicon 的 Metal / MLX 等本机推理路径。可选云端 GPU 和远程服务需要单独配置，可能产生服务商费用。
 
 ### 快速上手
