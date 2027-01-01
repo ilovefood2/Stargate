@@ -3,6 +3,8 @@
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
 ## 2.46.1 · Build 90
+- 作品库新增「外部视频 2×」。选择文件后，RelayVSR 按当前运行环境放大，原文件保持不变。分镜底部新增「批量改参数」，可修改选中镜头的时长、种子和衔接方式。
+- Choose **External video 2×** in the gallery to upscale a file with RelayVSR in the selected environment. The original stays unchanged. Use **Edit selected** in the storyboard footer to set duration, seed and continuation for selected shots.
 - 分镜确认页新增「已核对本批全部镜头」，可整批或逐镜勾选，实时显示已核对数量。每次核对从未勾选开始，仍需单独确认上传和使用付费算力。
 - Review model licences for all required shots in one step or adjust individual shots. Split segments count once per original shot. Selections reset on every review and never submit a job.
 
