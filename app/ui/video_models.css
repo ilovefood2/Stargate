@@ -1,4 +1,4 @@
-#sulphurCompute[hidden],#sulphurVariant[hidden],#vmVace[hidden],#vmRefHint[hidden],#videoFamilyPanel[hidden],#videoLicense[hidden]{display:none!important}
+#sulphurCompute[hidden],#sulphurVariant[hidden],#vmVace[hidden],#vmLtx25[hidden],#vmLtxAccess[hidden],#vmRefHint[hidden],#videoFamilyPanel[hidden],#videoLicense[hidden]{display:none!important}
 body.video-family-active #secParams > :not(.section-head):not(#videoFamilyPanel),
 body.video-family-active :is(#btnAdvToggle,#advBody,#remixPreset,#h3Precision,#macExport,.output-setting,#rmBox,#woFaceRow){display:none!important}
 #videoFamilyPanel .vm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}

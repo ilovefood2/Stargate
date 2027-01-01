@@ -2,6 +2,11 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.44.1 · Build 84
+- Make imported full-generation settings explicitly pending in both video and image workbenches. The original model, prompt and media remain unchanged until the user selects **Apply full settings** and confirms; the preview can be discarded without changing the existing draft.
+- Block new render submission from a pending preview, including MCP and storyboard paths derived from the current video form. The active queue and existing jobs are unaffected. Hide LTX 2.5-specific controls when a different model is selected.
+- 参数导入后清楚标记「尚未应用」；应用完整参数或放弃预览后才可生成，取消不改变原工作台。不自动切换节点、不上传素材、不接受许可或费用确认。修复旧 LTX 模型中误显示 2.5 专属参数的问题。
+
 ## 2.44.0 · Build 83
 - Integrate official LTX 2.5 22B Distilled native pipeline, fixed BF16 8+3 denoise, 24 fps, text/first image/first-last/timeline keyframes, two-stage native 1920×1088 with exact crop-only 1920×1080. Standard existing Hyperstack CUDA only, guarded disk/CPU offload. SHA-pinned 71.12 GB licensed checkpoint is preloaded by authorized users; no automatic gated download.
 - Official Hugging Face license and token-setting links, interactive node login/preload guidance, explicit read-only gated metadata access and preloaded-size check. The app never accepts terms or stores/transmits authentication tokens. Paid submission still requires the ordinary explicit upload/cost confirmation; MCP can only stage and request it for the exact node/model. Universal portable presets include LTX parameters without media or consent.

@@ -189,24 +189,28 @@ window.stargatePreset=(()=>{
       toast(tr("已导出完整参数；不含参考素材、节点地址与密钥。","Full preset exported; no media, node address or keys."),"success");return true;
     }catch(e){toast(e.message,"error");return false}
   }
-  let imPending=null;
+  let imPending=null,imImportRevision=0,imReading=false;
+  const imagePendingReason=()=>imReading?tr("正在读取图片导入文件，请稍候。","Reading imported image settings; please wait."):tr("图片导入参数尚未应用，请先应用完整参数或放弃预览。","Image settings not applied. Apply full settings or discard the preview first.");
   $("imPresetImport").onclick=()=>$("imPresetFile").click();
   $("imPresetExport").onclick=()=>exportPreset("image");
   $("imPresetFile").onchange=async e=>{
     const file=e.target.files[0];e.target.value="";
     if(!file)return;
+    const revision=++imImportRevision;imReading=true;imControls();
     try{
       const data=await sgComposerData.readMetadata(file);
+      if(revision!==imImportRevision)return;
+      imReading=false;
       if(data?.preset?.version!==2||data.preset.kind!=="image")throw Error(tr("请选择图片完整参数 JSON。","Choose an image full-settings JSON."));
-      imPending=data.preset;$("imPresetSummary").textContent=summary(imPending);$("imPresetReview").hidden=false;
-    }catch(e){imNote(e.message,true)}
+      imPending=data.preset;$("imPresetSummary").textContent=summary(imPending);$("imPresetReview").hidden=false;imControls();$("imPresetApply").scrollIntoView?.({block:"nearest"});$("imPresetApply").focus();
+    }catch(e){if(revision===imImportRevision){imReading=false;imControls();imNote(e.message,true)}}
   };
-  $("imPresetClose").onclick=()=>{imPending=null;$("imPresetReview").hidden=true};
+  $("imPresetClose").onclick=()=>{++imImportRevision;imPending=null;imReading=false;$("imPresetReview").hidden=true;imControls()};
   $("imPresetApply").onclick=()=>{
-    if(!imPending||!studioLocale.confirm(tr("应用图片模型、模式和参数？不会上传或生成。","Apply image model, mode and settings? No upload or render.")))return;
+    if(!imPending||imReading||!studioLocale.confirm(tr("应用图片模型、模式和参数？不会上传或生成。","Apply image model, mode and settings? No upload or render.")))return;
     try{imNote(apply(imPending));$("imPresetClose").click()}
     catch(e){imNote(e.message,true)}
   };
-  Object.assign(studioEnglish,{"导出完整参数…":"Export full settings…","应用完整参数":"Apply full settings"});
-  return {parse,capture,apply,summary,exportPreset};
+  Object.assign(studioEnglish,{"导出完整参数…":"Export full settings…","应用完整参数":"Apply full settings","应用完整参数或放弃预览后才可生成。原图片设置尚未改动。":"Apply full settings or discard the preview before rendering. Original image settings remain unchanged."});
+  return {parse,capture,apply,summary,exportPreset,imagePending:()=>!!imPending||imReading,imageReading:()=>imReading,imagePendingReason};
 })();

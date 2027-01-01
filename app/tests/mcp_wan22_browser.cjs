@@ -57,8 +57,23 @@ async function relay(name,args){
   // Apply click selects I2V + exact model while remaining local and unsubmitted.
   const raw=Buffer.from(JSON.stringify(preset)),f={name:"fixture.json",size:raw.length,slice:(a,b)=>({arrayBuffer:async()=>Uint8Array.from(raw.subarray(a,b)).buffer})};
   Object.defineProperty($("scmFile"),"files",{value:[f],configurable:true});
+  const oldModel=$("modelSelect").value,oldMode=ui.state.mode;
+  $("prompt").value="Original unmodified workbench draft";
+  $("scmFile").dispatchEvent(new w.Event("change"));assert.equal($("btnGenerate").disabled,true);await tick();
+  assert.equal($("scmPreset").hidden,false);assert.equal(w.videoPresetPreview.pending(),true);
+  assert.equal($("scmPendingJump").hidden,false);assert.equal($("btnGenerate").disabled,true);
+  assert.equal($("prompt").value,"Original unmodified workbench draft");assert.equal($("modelSelect").value,oldModel);
+  await w.generate();assert.equal(count("/api/generate"),0);assert.equal(count("/api/cloud/prepare"),0);
+  assert.equal($("scmReplace").disabled,true);assert.equal($("scmRead").disabled,true);
+  w.confirm=()=>false;$("scmApplyVideoPreset").click();await tick();assert.equal(w.videoPresetPreview.pending(),true);
+  assert.equal($("modelSelect").value,oldModel);assert.equal($("prompt").value,"Original unmodified workbench draft");
+  $("scmDiscardVideoPreset").click();await tick();
+  assert.equal(w.videoPresetPreview.pending(),false);assert.equal($("scmPreset").hidden,true);
+  assert.equal($("prompt").value,"Original unmodified workbench draft");assert.equal($("modelSelect").value,oldModel);assert.equal(ui.state.mode,oldMode);
   $("scmFile").dispatchEvent(new w.Event("change"));await tick();
-  assert.equal($("scmPreset").hidden,false);$("scmApplyVideoPreset").click();await tick();
+  w.confirm=()=>true;$("scmApplyVideoPreset").click();await tick();
+  assert.equal($("scmPreset").hidden,true);assert.equal(w.videoPresetPreview.pending(),false);
+  assert.equal($("prompt").value,preset.version===2?preset.controls.prompt:preset.params.prompt);
   assert.equal(ui.state.mode,"i2v");assert.equal($("modelSelect").value,preset.model);
   assert.equal(w.stargateCompute.provider(),"local");assert.equal(count("/api/cloud/prepare"),0);
   assert.equal($("vmSec").value,"2");assert.equal($("vmSteps").value,"30");assert.equal($("vmSeed").value,"42");
@@ -120,5 +135,22 @@ async function relay(name,args){
     assert.equal(p.model,model);assert.equal(p.mode,mode);assert.ok(w.stargatePreset.parse(p));
     change("imSeed","9");w.stargatePreset.apply(p);assert.equal($("imSeed").value,"27");assert.equal($("imBackend").value,model);
   }
+  // Image imports have the same pending guard, including custom model CTAs.
+  change("imBackend","qwen");w.document.querySelector('input[name=imMode][value="auto"]').click();
+  $("imPrompt").value="Imported image prompt";const imagePreset=w.stargatePreset.capture("image");
+  const imageRaw=Buffer.from(JSON.stringify(imagePreset)),imageFile={name:"image.json",size:imageRaw.length,slice:(a,b)=>({arrayBuffer:async()=>Uint8Array.from(imageRaw.subarray(a,b)).buffer})};
+  Object.defineProperty($("imPresetFile"),"files",{value:[imageFile],configurable:true});
+  for(const model of ["qwen","h3","ideogram","moss"]){
+    change("imBackend",model);$("imPrompt").value="Original image draft";
+    $("imPresetFile").dispatchEvent(new w.Event("change"));await tick();
+    assert.equal(w.stargatePreset.imagePending(),true);assert.equal($("imPresetReview").hidden,false);
+    assert.equal($("imRun").disabled,true);assert.match($("imRun").textContent,/应用|Apply/);
+    assert.equal($("imPrompt").value,"Original image draft");assert.equal($("imBackend").value,model);
+    await $("imRun").onclick();assert.equal(count("/api/generate"),0);assert.equal(count("/api/cloud/confirm"),1);
+    w.confirm=()=>false;$("imPresetApply").click();await tick();assert.equal(w.stargatePreset.imagePending(),true);
+    $("imPresetClose").click();assert.equal(w.stargatePreset.imagePending(),false);assert.equal($("imPrompt").value,"Original image draft");assert.equal($("imBackend").value,model);
+  }
+  $("imPresetFile").dispatchEvent(new w.Event("change"));await tick();w.confirm=()=>true;$("imPresetApply").click();await tick();
+  assert.equal(w.stargatePreset.imagePending(),false);assert.equal($("imBackend").value,"qwen");assert.equal($("imPrompt").value,"Imported image prompt");
   console.log("PASS universal video and image preset roundtrips, legacy HD preset, approved MCP staging, A6000-only scope, cancelled review, explicit cloud confirmation");
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>w.close());

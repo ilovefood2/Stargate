@@ -226,6 +226,7 @@ window.magiStudio=(()=>{
       return {model:refine?"minimax_h3_fl2va_pruned_int8_convrot.safetensors":model(),params};
     }
     async function submit(){
+      if(inline&&window.videoPresetPreview?.pending?.()){window.videoPresetPreview.reveal();return toast(window.videoPresetPreview.reason(),"error");}
       if(busy||state.submitting||state.catalogLoading||state.activeJobs.length>=8)return;
       refresh();
       if(blocked){if(inline)toast(el("Error").textContent||"正在准备…","error");return;}

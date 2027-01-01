@@ -8,6 +8,10 @@
 .sgToolBox{margin:12px 0;font-size:12px}
 .sgToolBox details{border-block:1px solid var(--border);padding:12px 0;margin:8px 0}
 .sgLine{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:9px 0}
+#scmPreset[hidden],#imPresetReview[hidden],#scmPendingJump[hidden]{display:none!important}
+#scmPreset,#imPresetReview{border:1px solid var(--accent-text);border-radius:9px;padding:10px;margin:8px 0;overflow-wrap:anywhere}
+.preset-pending{color:var(--accent-text);font-size:13px;font-weight:650;margin:0 0 6px;line-height:1.4}
+#scmPendingJump{display:block;text-align:left;max-width:100%;margin:3px 0 7px;white-space:normal}
 .sgLine>select{flex:1;min-width:90px;width:0}
 .sgLine>span{flex:1;min-width:85px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sgLine input[type=number]{width:74px;padding-inline:6px}

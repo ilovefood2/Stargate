@@ -1124,6 +1124,7 @@ const stargateBoard = (() => {
   }
   async function run() {
     if (batch) return;
+    if(window.videoPresetPreview?.pending?.())throw Error(window.videoPresetPreview.reason());
     const chosen=rows.filter(r=>r.checked);
     if (!chosen.length) return;
     const base=videoDraft(true);

@@ -88,12 +88,14 @@
     if(videoCloud.active()){
       const d=()=>videoDraft();
       if(name==="preview_generation"){
+        require(!window.videoPresetPreview?.pending?.(),window.videoPresetPreview?.reason?.()||"Apply or discard the preview first");
         require(!a.storyboard&&!imageStudio.open,"Only the current video draft is available in cloud MCP");
         return {...d(),compute:videoCloud.publicTarget()};
       }
       // Never select a GPU, pass a confirmation ticket, or simulate clicking
       // Approve. The normal app's review is the sole paid submission gate.
       if(name==="generate"){
+        require(!window.videoPresetPreview?.pending?.(),window.videoPresetPreview?.reason?.()||"Apply or discard the preview first");
         const target=videoCloud.publicTarget();
         require(!a.storyboard&&!stargateBoard.status().open&&!imageStudio.open&&!state.submitting&&!state.catalogLoading,
           "Close any storyboard/image modal or pending submission first");
@@ -143,6 +145,7 @@
     if(name==="storyboard_md_set"){stargateBoard.configure({on:a.on,join:a.merge,chain:a.chain});return stargateBoard.status()}
     if(name==="storyboard_md_exit"){stargateBoard.exit();return stargateBoard.status()}
     if(name==="preview_generation"){
+      require(imageStudio.open?!window.stargatePreset?.imagePending?.():!window.videoPresetPreview?.pending?.(),"Apply or discard the imported settings preview first");
       if(a.storyboard)return stargateBoard.previewShots();
       if(imageStudio.open)return {...imReadOptions(),sources:imState.refs.map(x=>x.path),compute_provider:imProvider()};
       return videoDraft();
@@ -152,6 +155,7 @@
       patch(normal,{prompt:parts.join(" || ")});return {count:parts.length};
     }
     if(name==="generate"){
+      require(imageStudio.open?!window.stargatePreset?.imagePending?.():!window.videoPresetPreview?.pending?.(),"Apply or discard the imported settings preview first");
       if(a.storyboard){stargateBoard.review();return {status:"review_in_window"}}
       require(!stargateBoard.status().open,"Set storyboard=true or close the storyboard");
       if(imageStudio.open){

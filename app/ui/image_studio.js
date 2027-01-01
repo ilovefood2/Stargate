@@ -239,8 +239,8 @@ imageStudio.innerHTML = `
           <button type="button" id="imPresetExport">导出完整参数…</button>
           <input type="file" id="imPresetFile" accept=".json,application/json" hidden>
         </div>
-        <div id="imPresetReview" hidden><p class="im-help" id="imPresetSummary"></p>
-          <div class="im-row"><button type="button" id="imPresetApply">应用完整参数</button><button type="button" id="imPresetClose">取消</button></div>
+        <div id="imPresetReview" hidden><p class="preset-pending" role="status">导入参数已读取 · 尚未应用</p><p class="im-help" id="imPresetSummary"></p>
+          <p class="im-help">应用完整参数或放弃预览后才可生成。原图片设置尚未改动。</p><div class="im-row"><button type="button" id="imPresetApply">应用完整参数</button><button type="button" id="imPresetClose">放弃预览</button></div>
         </div>
         <div class="im-row">
           <button id="imChoose">添加参考图…</button>
@@ -477,6 +477,7 @@ function imComputeMessage(){
   return imRemote()?(imComputeConfig()?"云端图片生成 · 提交前确认上传和费用":"图片云端环境待配置 · 尚未提交"):"本机运行 · 不上传图片和提示词";
 }
 function imBlockReason(submission=true){
+  if(submission&&window.stargatePreset?.imagePending?.())return window.stargatePreset.imagePendingReason();
   if(!imAllowedProvider(imProvider()))return "当前环境不支持所选模型，请选择兼容的运行环境。不会自动切换或提交。";
   if(imModelChoice()==="moss"){
     if(imState.refs.length||$("imSheet").checked||imState.resume)return "MOSS-Image 仅支持文生图，请清空参考图或切换模型。";
@@ -552,6 +553,8 @@ function imControls() {
   $("imBatchSeeds").disabled = !multi || busy;
   $("imBatchCount").disabled = busy||!!imState.resume;
   for(const id of ["imPresetImport","imPresetExport","imPresetApply"])$(id).disabled=busy||imState.loading;
+  $("imPresetExport").disabled ||= !!window.stargatePreset?.imagePending?.();
+  $("imPresetApply").disabled ||= !!window.stargatePreset?.imageReading?.();
   $("imStop").textContent = imState.batch?.seeds.length > 1 ? "停止本批" : "停止任务";
   const edit = imEngine() === "edit";
   const count = imState.refs.length;
@@ -570,9 +573,11 @@ function imControls() {
   $("imRun").hidden = busy;
   imH3LicenseUpdate();
   const blocked=imBlockReason();
+  const pendingPreset=!!window.stargatePreset?.imagePending?.();
+  const pendingUI=()=>{if(pendingPreset){$("imRun").disabled=true;$("imRun").textContent=window.stargatePreset.imageReading()?document.documentElement.lang==="en"?"Reading imported settings…":"正在读取导入参数…":document.documentElement.lang==="en"?"Apply or discard imported settings":"请应用或放弃导入参数";$("imBlockedReason").textContent=window.stargatePreset.imagePendingReason();$("imBlockedReason").hidden=false;}};
   $("imRun").disabled = imState.loading || !imState.ready || !!blocked;
   $("imRun").title=blocked;
-  $("imRun").textContent = sheet ? (imState.resume?(remote?"续生成剩余视角（云端）":"续生成剩余视角"):(remote?"生成设定图（云端）":"生成设定图")) : !count ? (remote?"生成图片（云端）":"生成图片") :
+  $("imRun").textContent = window.stargatePreset?.imagePending?.()?(document.documentElement.lang==="en"?"Apply or discard imported settings":"请应用或放弃导入参数"):sheet ? (imState.resume?(remote?"续生成剩余视角（云端）":"续生成剩余视角"):(remote?"生成设定图（云端）":"生成设定图")) : !count ? (remote?"生成图片（云端）":"生成图片") :
     edit ? (remote?"按指令编辑（云端）":"按指令编辑") : (remote?"根据底图生成（云端）":"根据底图生成");
   $("imComputeStatus").textContent=sheet?
     imSheetCloud()?(remote?"Hyperstack：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。" :"Qwen 与 H3 Image 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。"):
@@ -666,10 +671,11 @@ function imControls() {
     $("imGenerateCache").hidden=$("imEditCache").hidden=true;
     $("imCfgHint").textContent="MOSS-Image 使用 CFG 引导，负面提示词在 CFG 大于 1 时生效。";
     $("imSummary").textContent="CFG "+$("imGuidance").value+(remote?" · CUDA BF16":" · MLX 8-bit");
-    return;
+    pendingUI();return;
   }
   $("imSummary").textContent = "CFG " + $("imGuidance").value +
     ($("imLowRam").checked ? (cuda?" · CPU offload":" · 低内存") : "");
+  pendingUI();
 }
 function imSetFormat(width, height) {
   $("imWidth").value = width;

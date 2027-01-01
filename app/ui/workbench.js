@@ -84,6 +84,10 @@ function syncGenerateButton() {
     if(reason){e.disabled=true;e.title=reason;}
     if(window.videoModelStudio?.active?.()&&!mediaImports.size&&!state.submitting&&!t) $("genLabel").textContent=window.videoModelStudio.actionLabel();
   }
+  if(window.videoPresetPreview?.pending?.()){
+    e.disabled=true;e.title=window.videoPresetPreview.reason();
+    $("genLabel").textContent=window.videoPresetPreview.reading()?document.documentElement.lang==="en"?"Reading imported settings…":"正在读取导入参数…":document.documentElement.lang==="en"?"Apply or discard imported settings":"请应用或放弃导入参数";
+  }
   window.updateWorkflowSummary?.();
 }
 async function checkService() {
@@ -1060,6 +1064,7 @@ function videoDraft(forBoard=false) {
   return {model:state.currentModel?.name || "",params:r};
 }
 async function generate() {
+  if(window.videoPresetPreview?.pending?.()){window.videoPresetPreview.reveal();return toast(window.videoPresetPreview.reason(),"error");}
   if(state.submitting||state.catalogLoading)return;
   if (!state.serviceReady) return void toast("服务尚未就绪，请稍候…", "error");
   if(window.magiStudio?.active?.())return window.magiStudio.submit();

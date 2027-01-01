@@ -60,8 +60,23 @@ async function relay(name,args){
   // Apply click selects I2V + exact model while remaining local and unsubmitted.
   const raw=Buffer.from(JSON.stringify(preset)),f={name:"fixture.json",size:raw.length,slice:(a,b)=>({arrayBuffer:async()=>Uint8Array.from(raw.subarray(a,b)).buffer})};
   Object.defineProperty($("scmFile"),"files",{value:[f],configurable:true});
+  const oldModel=$("modelSelect").value,oldMode=ui.state.mode;
+  $("prompt").value="Original unmodified workbench draft";
+  $("scmFile").dispatchEvent(new w.Event("change"));assert.equal($("btnGenerate").disabled,true);await tick();
+  assert.equal($("scmPreset").hidden,false);assert.equal(w.videoPresetPreview.pending(),true);
+  assert.equal($("scmPendingJump").hidden,false);assert.equal($("btnGenerate").disabled,true);
+  assert.equal($("prompt").value,"Original unmodified workbench draft");assert.equal($("modelSelect").value,oldModel);
+  await w.generate();assert.equal(count("/api/generate"),0);assert.equal(count("/api/cloud/prepare"),0);
+  assert.equal($("scmReplace").disabled,true);assert.equal($("scmRead").disabled,true);
+  w.confirm=()=>false;$("scmApplyVideoPreset").click();await tick();assert.equal(w.videoPresetPreview.pending(),true);
+  assert.equal($("modelSelect").value,oldModel);assert.equal($("prompt").value,"Original unmodified workbench draft");
+  $("scmDiscardVideoPreset").click();await tick();
+  assert.equal(w.videoPresetPreview.pending(),false);assert.equal($("scmPreset").hidden,true);
+  assert.equal($("prompt").value,"Original unmodified workbench draft");assert.equal($("modelSelect").value,oldModel);assert.equal(ui.state.mode,oldMode);
   $("scmFile").dispatchEvent(new w.Event("change"));await tick();
-  assert.equal($("scmPreset").hidden,false);$("scmApplyVideoPreset").click();await tick();
+  w.confirm=()=>true;$("scmApplyVideoPreset").click();await tick();
+  assert.equal($("scmPreset").hidden,true);assert.equal(w.videoPresetPreview.pending(),false);
+  assert.equal($("prompt").value,preset.version===2?preset.controls.prompt:preset.params.prompt);
   assert.equal(ui.state.mode,"i2v");assert.equal($("modelSelect").value,preset.model);
   assert.equal(w.stargateCompute.provider(),"local");assert.equal(count("/api/cloud/prepare"),0);
   assert.equal($("vmSec").value,"2");assert.equal($("vmSteps").value,"11");assert.equal($("vmSeed").value,"42");

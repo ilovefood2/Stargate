@@ -85,6 +85,7 @@
     else if(state.submitting){message=tr("正在核对并提交任务…","Reviewing and submitting…")}
     else if(!state.serviceReady){message=tr("等待本地服务连接","Waiting for the local service")}
     else if(mediaImports.size){message=tr("素材导入中…","Importing media…")}
+    else if(window.videoPresetPreview?.pending?.()){message=window.videoPresetPreview.reason();kind="warn"}
     else if(!magi&&window.videoModelStudio?.blockReason?.()){message=window.videoModelStudio.blockReason();kind="warn"}
     else if(!magi&&req.missing.length){message=tr("请先设置当前模式需要的模型","Set up the models for this mode");kind="warn"}
     else if(!magi&&req.unknown){message=tr("请核对模型路径","Check model paths");kind="warn"}

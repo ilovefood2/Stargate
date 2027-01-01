@@ -206,7 +206,7 @@ const sgComposerData = (() => {
       <button type="button" class="text-btn" id="scmImport">导入参数</button>
       <button type="button" class="text-btn" id="scmExportVideoPreset">导出完整参数…</button>
       <input id="scmFile" type="file" accept=".mp4,.png,.json,video/mp4,image/png,application/json" hidden></div>
-    <div id="scmPreset" hidden><p id="scmPresetSummary" class="sgMuted"></p><p class="sgMuted">将切换模型、模式、提示词及采样参数；单独选择首帧和已验证的 GPU。不会更改云端连接或开始生成。</p><button type="button" class="text-btn" id="scmApplyVideoPreset">应用完整参数</button></div>
+    <div id="scmPreset" hidden><p class="preset-pending" role="status">导入参数已读取 · 尚未应用</p><p id="scmPresetSummary" class="sgMuted"></p><p class="sgMuted">当前工作台仍使用原模型和提示词。应用完整参数或放弃预览后才可生成。应用不会更改云端连接、上传素材或开始任务。</p><div class="sgLine"><button type="button" class="inspiration-btn" id="scmApplyVideoPreset">应用完整参数</button><button type="button" class="text-btn" id="scmDiscardVideoPreset">放弃预览</button></div></div>
     <div class="sgMuted">将 MP4、PNG 或 JSON 拖到提示词框也可预览参数。仅本机读取，不上传文件。</div>
     <div class="sgLine"><select class="select sm" id="scmList" aria-label="选择本地模板"></select>
       <button type="button" class="text-btn" id="scmLoad">载入草稿</button>
@@ -222,7 +222,24 @@ const sgComposerData = (() => {
   $("prompt").closest("section").append(box);
   const {readMetadata,compose,save,valid}=sgComposerData;
   const draft=$("scmDraft"),list=$("scmList"),name=$("scmName"),field=$("prompt");
-  let settings={},items=[],busy=false,loaded=false,preset=null;
+  let settings={},items=[],busy=false,loaded=false,preset=null,reading=false;
+  const tr=(zh,en)=>document.documentElement.lang==="en"?en:zh;
+  const reason=()=>reading?tr("正在读取导入文件，请稍候。","Reading imported settings; please wait."):tr("导入参数尚未应用，请先应用完整参数或放弃预览。","Imported settings are not applied. Apply full settings or discard the preview first.");
+  const jump=document.createElement("button");
+  jump.type="button";jump.className="text-btn";jump.id="scmPendingJump";jump.hidden=true;
+  jump.textContent="查看待应用的导入参数";$("workflowReady").after(jump);
+  function reveal(){box.open=true;if(preset){$("scmApplyVideoPreset").scrollIntoView?.({block:"nearest"});$("scmApplyVideoPreset").focus();}}
+  jump.onclick=reveal;
+  function pendingChanged(){
+    const on=!!preset||reading;
+    $("scmPreset").hidden=!preset;jump.hidden=!preset;
+    $("scmApplyVideoPreset").disabled=reading;
+    for(const id of ["scmAppend","scmReplace","scmBuild","scmRead","scmExportVideoPreset"])$(id).disabled=on;
+    sync();syncGenerateButton();
+  }
+  function clearPending(){preset=null;reading=false;pendingChanged();}
+  window.videoPresetPreview={pending:()=>!!preset||reading,reading:()=>reading,reason,reveal};
+
   function stage(prompt,meta={},title="",native=null) {
     if (!native&&!valid(prompt)) return toast("请填写草稿，最多 8000 字","error");
     draft.value=prompt;
@@ -234,22 +251,25 @@ const sgComposerData = (() => {
       preset.compute.provider+" · "+preset.compute.gpu+" · Standard CUDA",preset.params.quality==="720"?"1280×720 crop (no upscale)":preset.params.quality].join(" · "):"";
     $("scmSummary").textContent=Object.entries(meta).map(([k,v])=>k+" "+v).join(" · ");
     $("scmMeta").hidden=!Object.keys(meta).length;
-    $("scmApply").checked=false;
+    $("scmApply").checked=false;pendingChanged();
   }
   $("scmBuild").onclick=()=>stage(compose([...box.querySelectorAll("[data-composer-field]")].map(el=>el.value)));
   $("scmRead").onclick=()=>stage(field.value);
   $("scmImport").onclick=()=>$("scmFile").click();
   $("scmExportVideoPreset").onclick=()=>window.stargatePreset.exportPreset("video");
   let importRevision=0;
+  $("scmDiscardVideoPreset").onclick=()=>{++importRevision;clearPending();toast(tr("已放弃完整参数预览；原工作台未改动。","Preset preview discarded; original form unchanged."),"success")};
   async function previewFile(file) {
     if (!file) return;
-    const revision=++importRevision;
-    const data=await readMetadata(file);
+    const revision=++importRevision;reading=true;pendingChanged();
+    let data;try{data=await readMetadata(file)}catch{}
     if (revision!==importRevision) return;
+    reading=false;pendingChanged();
     if (!data) return toast("没有可读取的提示词。请选择含生成参数的 MP4、PNG 或 JSON，参数上限 1 MiB。","error");
+    if(data.preset?.version===2&&data.preset.kind!=="video")return toast(tr("请在图片生成工作台导入这份图片参数。","Open Image Studio to import this image preset."),"error");
     stage(data.prompt,data.settings,"",data.preset||null);
     box.open=true;
-    draft.focus();
+    if(preset)reveal();else draft.focus();
   }
   $("scmFile").onchange=e=>{
     const file=e.target.files[0]; e.target.value="";
@@ -283,6 +303,7 @@ const sgComposerData = (() => {
       toast("当前模式或加速设置不支持部分参数，已跳过","");
   }
   function insert(append) {
+    if(preset||reading)return toast(reason(),"error");
     const text=compose([append?field.value:"",draft.value]);
     if (!valid(draft.value)||!valid(text)) return toast("请填写草稿，最多 8000 字","error");
     field.value=text; field.dispatchEvent(new Event("input",{bubbles:true}));
@@ -291,13 +312,14 @@ const sgComposerData = (() => {
     field.focus();
   }
   $("scmApplyVideoPreset").onclick=()=>{
-    if(!preset||state.submitting||state.catalogLoading)return;
+    if(!preset||reading)return;
+    if(state.submitting||state.catalogLoading)return toast(tr("当前模型列表或任务正在准备，请稍候再应用。","Wait for the current model refresh or submission before applying."),"error");
     if(preset.version===2){
       if(!studioLocale.confirm("将切换模型、模式、提示词及采样参数；单独选择首帧和已验证的 GPU。不会更改云端连接或开始生成。"))return;
       try{
         if(preset.kind!=="video")throw Error(document.documentElement.lang==="en"?"Open Image Studio to import this image preset.":"请在图片生成工作台导入这份图片参数。");
         const p={...preset,controls:{...preset.controls,prompt:draft.value}};
-        toast(window.stargatePreset.apply(p),"success");
+        const message=window.stargatePreset.apply(p);clearPending();toast(message,"success");
       }catch(e){toast(e.message,"error")}
       return;
     }
@@ -308,12 +330,12 @@ const sgComposerData = (() => {
     const p=preset;
     reuseSettings({...p.params,prompt:draft.value.trim(),mode:"diffusers_video",model:p.model,preset_mode:p.mode});
     if($("modelSelect").value!==p.model||state.mode!==p.mode)return toast("Wan 2.2 模型不可用，请先更新模型目录。","error");
-    toast("Wan 2.2 参数已载入。请单独选择首帧（如适用），并核对计算资源、上传和费用。","success");
+    clearPending();toast("Wan 2.2 参数已载入。请单独选择首帧（如适用），并核对计算资源、上传和费用。","success");
   };
   $("scmAppend").onclick=()=>insert(true);
   $("scmReplace").onclick=()=>insert(false);
   function sync() {
-    $("scmLoad").disabled=$("scmDelete").disabled=busy||!loaded||list.value==="";
+    $("scmLoad").disabled=!!preset||reading||busy||!loaded||list.value==="";$("scmDelete").disabled=busy||!loaded||list.value==="";
     $("scmSave").disabled=busy||!loaded;
   }
   async function templates(next) {
@@ -336,10 +358,11 @@ const sgComposerData = (() => {
     if (!next) return toast("请填写模板名和草稿。上限 100 份，共 128 KiB。","error");
     if (next.length!==items.length||studioLocale.confirm("要覆盖同名模板吗？")) templates(next);
   };
-  $("scmLoad").onclick=()=>{const item=items[list.value]; if(item) stage(item.prompt,{},item.name)};
+  $("scmLoad").onclick=()=>{if(preset||reading)return toast(reason(),"error");const item=items[list.value]; if(item) stage(item.prompt,{},item.name)};
   $("scmDelete").onclick=()=>{
     if (list.value!=="" && studioLocale.confirm("要删除所选模板吗？")) templates(items.filter((_,i)=>String(i)!==list.value));
   };
   box.addEventListener("toggle",()=>{if(box.open) templates()});
+  Object.assign(studioEnglish,{"导入参数已读取 · 尚未应用":"Imported settings · not applied","当前工作台仍使用原模型和提示词。应用完整参数或放弃预览后才可生成。应用不会更改云端连接、上传素材或开始任务。":"The workbench still uses its original model and prompt. Apply full settings or discard this preview before rendering. Applying does not change cloud connections, upload media or start tasks.","放弃预览":"Discard preview","查看待应用的导入参数":"Review pending imported settings"});
   sync();
 })();
