@@ -209,6 +209,7 @@ function syncModelToMode() {
   selectModelForMode();
 }
 function updateModelMeta() {
+  if($("modelSelect").value&&state.models.some(m=>m.name===$("modelSelect").value))state.catalogMissingSelection=null;
   const video=window.videoModelStudio;
   if(window.magiStudio?.sync?.()){video?.hide?.();return;}
   if(video?.sync?.())return;

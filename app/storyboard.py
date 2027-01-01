@@ -42,6 +42,26 @@ def _library(body, assets):
                             0 <= row["prompt"] < len(board["prompts"]) and type(row.get("checked")) is bool and
                             (not row.get("source") or content_type(row["source"]).startswith("video/"))
                             for row in board["rows"]), "分镜项目无效")
+                if "portable_preset" in board:
+                    import storyboard_bundle
+                    portable=board["portable_preset"]
+                    anchored=[row for row in board["rows"] if row.get("exact")]
+                    require(bool(anchored) and all(type(row["exact"]) is dict and set(row["exact"])=={"fps","frames"} and
+                            type(row["exact"]["fps"]) is int and type(row["exact"]["frames"]) is int and
+                            2<=row["exact"]["frames"]<=360 for row in anchored),"便携分镜帧数无效")
+                    fps=anchored[0]["exact"]["fps"];family=storyboard_bundle.preset(portable,fps)
+                    require(data["model"]==portable["model"] and data["mode"]==("flf2v" if family=="h3" else "diffusers_video"),"保存分镜项目之前请恢复原始模型和模式")
+                    require(all(row.get("bundleModel")==portable["model"] and row.get("bundleFamily")==family and
+                            row["exact"]["fps"]==fps and row.get("carry")=="off" and type(row.get("anchorFrames")) is list and
+                            2<=len(row["anchorFrames"])<=(5 if family=="ltx25" else 2) and
+                            all(type(k) is dict and type(k.get("frame")) is int and type(k.get("path")) is str and
+                                content_type(k["path"])=="image/png" for k in row["anchorFrames"]) for row in anchored),
+                            "便携分镜的原始模型、时序或关键帧无效")
+                    for row in anchored:
+                        keys=row["anchorFrames"];frames=[k["frame"] for k in keys]
+                        require(frames==sorted(set(frames)) and frames[0]==0 and frames[-1]==row["exact"]["frames"]-1 and
+                                len({k["path"] for k in keys})==len(keys),"分镜时序锚点无效")
+                    require(not board.get("relay"),"便携关键帧不允许全局跨镜接尾")
             # Presets restore creative settings, never the previous use/region approval.
             data={key:value for key,value in data.items() if not key.startswith("license_") and key not in ("cloud","cloud_render")}
             payload = json.dumps(data, ensure_ascii=False, allow_nan=False)

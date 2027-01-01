@@ -2,7 +2,7 @@
 
 **Built on a Mac. For Mac users.**  为 Mac 用户打造的本地优先 AI 视频与图片创作工作台。
 
-[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.45.1（Build 87）](https://github.com/ilovefood2/Stargate/releases/tag/v2.45.1) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
+[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.45.2（Build 88）](https://github.com/ilovefood2/Stargate/releases/tag/v2.45.2) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
 
 ![Stargate 2.37 Mac 工作台：示例画面、资源监控、生成参数与作品库](docs/workbench-v2.37.jpg)
 

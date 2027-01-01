@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 import materials
 import storyboard_bundle as sb
+import storyboard
 import asset_trash
 
 
@@ -59,6 +60,26 @@ class PortableBundle(unittest.TestCase):
         for name,ident in actual["assets"].items():self.assertEqual((self.folder/ident).read_bytes(),self.files[name])
         self.assertEqual(actual,self.receive(b,h))
         self.assertEqual(asset_trash.ids(list(actual["assets"].values())),set(actual["assets"].values()))
+    def test_saved_portable_project_retains_original_model_and_parameters(self):
+        b=archive(self.m,self.files);result=self.receive(b,hashlib.sha256(b).hexdigest())
+        rows=[]
+        for shot in self.m["shots"]:
+            rows.append(dict(prompt=0,checked=True,carry="off",exact=dict(frames=shot["frames"],fps=24),
+                             bundleModel=self.m["preset"]["model"],bundleFamily="ltx25",
+                             anchorFrames=[dict(frame=k["frame"],path=result["assets"][k["file"]]) for k in shot["keyframes"]]))
+        data=dict(mode="diffusers_video",model=self.m["preset"]["model"],prompt="Synthetic workbench",board=dict(
+            prompts=["Synthetic landscape"],rows=rows,merge=True,relay=False,vary=False,portable_preset=copy.deepcopy(self.m["preset"])))
+        saved=storyboard.handle(dict(op="save",title="Synthetic portable",data=data),self.library)
+        stored=saved["presets"][0]["data"]
+        self.assertEqual(stored["board"]["portable_preset"],self.m["preset"])
+        self.assertEqual(asset_trash.ids(stored["board"]),set(result["assets"].values()))
+        self.assertNotIn("node_id",json.dumps(stored["board"]["portable_preset"]))
+        for alter in (lambda d:d.update(model="another-model"),lambda d:d["board"].update(relay=True),
+                      lambda d:d["board"]["rows"][1]["anchorFrames"][2].update(frame=17),
+                      lambda d:d["board"]["portable_preset"]["compute"].update(node_id="forbidden")):
+            bad=copy.deepcopy(data);alter(bad)
+            with self.assertRaises(ValueError):storyboard.handle(dict(op="save",title="Invalid",data=bad),self.library)
+        self.assertEqual(len(storyboard.handle(dict(op="list"),self.library)["presets"]),1)
     def test_strict_zip_and_unchanged_library(self):
         def symlink(z):
             info=zipfile.ZipInfo("anchors/link.png");info.create_system=3;info.external_attr=(stat.S_IFLNK|0o777)<<16;z.writestr(info,b"target")

@@ -136,7 +136,7 @@ window.stargatePreset=(()=>{
       if(p.mode==="viggle"&&Object.hasOwn(p.controls,"swEngine")){
         $("swEngine").value=p.controls.swEngine;$("swEngine").dispatchEvent(new Event("change",{bubbles:true}));
       }
-      selectModelForMode(false,p.model);updateModelMeta();
+      selectModelForMode(false,p.model,true);updateModelMeta();
       if($("modelSelect").value!==p.model||state.mode!==p.mode)throw Error(tr("无法选择确切模型；没有切换到替代模型。","Could not select exact model; no substitute may be used."));
     }
   }

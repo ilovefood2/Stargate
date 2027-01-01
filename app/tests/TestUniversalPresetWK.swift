@@ -12,17 +12,24 @@ for line in html.components(separatedBy:"\n") where line.contains("rel=\"stylesh
  html=html.replacingOccurrences(of:line,with:"<style>"+read("ui/"+name)+"</style>")
 }
 let scripts=read("webui.py").components(separatedBy:"SCRIPTS = (")[1].components(separatedBy:")")[0].components(separatedBy:", ").map{$0.trimmingCharacters(in:CharacterSet(charactersIn:"\""))}.filter{$0 != "start.js"}
+let externalFixture=CommandLine.arguments.count>2 ? (try! String(contentsOfFile:CommandLine.arguments[2],encoding:.utf8)) : "null"
 let setup="""
 window.onerror=(msg,src,line,col)=>{window.result=String(msg)+" @"+line+":"+col};
 window.addEventListener("unhandledrejection",e=>{window.result=String(e.reason)});
 window.studioPreferences={theme:"dark",language:"zh-Hans",expert:"1"};
+window.externalPortableFixture=\(externalFixture);
 window.fetch=async(url,req)=>({ok:true,json:async()=>{
  const route=url.split("/api/").pop();if(["generate","cloud/prepare","cloud/confirm"].includes(route)){window.renderRequests=(window.renderRequests||0)+1;throw Error("No fixture render permitted");}
- if(route==="models")return {models:[
+ if(route==="models"||route==="catalog"){if(window.deferCatalog&&route==="catalog"){await new Promise(r=>window.releaseCatalog=r);window.deferCatalog=false;}const modelRows=[
  {name:"mock",variant:"fl2va",family:"minimax-h3",format:"gguf",available:true,label:"Mock H3",path:"fixture"},
  {name:"wan22_ti2v_5b",variant:"t2v",family:"video-diffusers",format:"diffusers",available:false,label:"Wan 2.2",local:false,modes:["t2v","i2v"],fps:24,steps:50,path:"fixture",size_gb:31.85},
  {name:"ltx",variant:"t2v",family:"video-diffusers",format:"diffusers",available:true,label:"LTX 0.9",local:true,modes:["t2v","i2v"],fps:24,steps:30,path:"fixture",size_gb:26},
- {name:"ltx25_distilled_22b",variant:"t2v",family:"video-diffusers",format:"native LTX",available:false,label:"LTX 2.5",local:false,modes:["t2v","i2v","flf2v","ref2v"],fps:24,steps:11,path:"fixture",size_gb:66.23,gated:true}],paths:{}};
+ {name:"wan_vace_14b",variant:"t2v",family:"video-diffusers",format:"diffusers",available:true,label:"VACE",local:true,modes:["t2v","i2v","flf2v","ref2v"],fps:16,steps:30,path:"fixture",size_gb:70},
+ {name:"ltx25_distilled_22b",variant:"t2v",family:"video-diffusers",format:"native LTX",available:false,label:"LTX 2.5",local:false,modes:["t2v","i2v","flf2v","ref2v"],fps:24,steps:11,path:"fixture",size_gb:66.23,gated:true}];
+ return {models:modelRows.filter(m=>!window.omitLtx||m.name!=="ltx25_distilled_22b"),paths:{},loras:[],text_encoders:["clip"],vae:["video","audio"]};}
+ if(route==="storyboard"){const p=JSON.parse(req.body);window.fixturePresets=window.fixturePresets||[];
+   if(p.op==="save"){window.fixturePresets=window.fixturePresets.filter(x=>x.title!==p.title);window.fixturePresets.push({title:p.title,data:JSON.parse(JSON.stringify(p.data))});}
+   return {presets:window.fixturePresets,stars:[],folders:{},timings:{}}}
  if(route==="storyboard-bundle-preview"){window.bundlePreviews=(window.bundlePreviews||0)+1;return window.bundleFixture}
  if(route.startsWith("storyboard-bundle-import?digest=")){window.bundleImports=(window.bundleImports||0)+1;return {digest:window.bundleFixture.digest,manifest:window.bundleFixture.manifest,assets:window.bundleAssets}}
  if(route==="storyboard-batch"){const p=JSON.parse(req.body);if(p.op==="status")return {batch:null,other_batches:window.fixtureForeign?[{id:"f".repeat(32),provider:"hyperstack",gpu:"H100",count:4,status:"running",owner_local:false,shots:[{status:"running",job:"foreign",job_local:false},{status:"queued"},{status:"queued"},{status:"queued"}]}]:[],conflict:window.fixtureScopeConflict||""};window.renderRequests=(window.renderRequests||0)+1;throw Error("No fixture queue permitted");}
@@ -93,6 +100,10 @@ let test="""
      anchors.push({file,width:16,height:16,bytes:32,thumbnail:"/9j/2Q=="});return {frame,file};
    })}));
    window.bundleFixture={digest:"a".repeat(64),manifest:{stargate_storyboard:"timeline",version:1,title:"Synthetic portable board",fps:24,preset:portable,shots},anchors,total_frames:241,total_bytes:320};
+   if(window.externalPortableFixture&&!window.externalFixtureUsed){
+     window.externalFixtureUsed=true;window.bundleFixture=externalPortableFixture.preview;window.bundleAssets=externalPortableFixture.assets;
+   }
+
    const oldModel=$("modelSelect").value,oldMode=state.mode,before=window.bundleImports||0;
    window.fixtureForeign=true;window.testStage="opening-board";const oldFile=$("sbFile");$("sgBoardOpen").click();
    for(let i=0;i<100&&(!$("sgBoard").open||$("sbFile")===oldFile||!$("sbFile"));i++)await new Promise(r=>setTimeout(r,20));
@@ -123,6 +134,52 @@ let test="""
    check(!$("sbRead").disabled&&$("sbSubmit").disabled,"Same node must block submission only, not local import");
    window.fixtureScopeConflict="";window.fixtureForeign=false;await stargateBoard.recover();
    check(document.querySelectorAll(".sbImportedAnchors figure").length===10,"Foreign completion displaced portable draft");
+   check(!$("sbRelay")&&$("sbAnchorChain")&&!stargateBoard.status().relay,"Timed anchors cannot chain hard cuts");
+   const originalAnchors=[...document.querySelectorAll(".sbImportedAnchors img")].map(x=>x.src);
+   const originalPrompts=[...document.querySelectorAll("#sbList textarea")].map(x=>x.value);
+   $("sbClose").click();pick("mock","flf2v");$("prompt").value="Independent workbench draft";
+   await window.openStoryboard("shots");
+   check($("modelSelect").value==="mock"&&$("sbSubmit").disabled&&$("sbRestorePortable")&&!$("sbRestorePortable").disabled,"Wrong model must block queue with recovery action");
+   window.confirm=()=>false;$("sbRestorePortable").click();await new Promise(r=>setTimeout(r,20));
+   check($("modelSelect").value==="mock","Cancel restore changed workbench");
+   window.confirm=()=>true;$("sbRestorePortable").click();await new Promise(r=>setTimeout(r,20));
+   check($("modelSelect").value==="ltx25_distilled_22b"&&state.mode==="flf2v"&&$("vmRes").value==="720"&&$("vmSteps").value==="11"&&$("vmQuality").value==="720"&&$("prompt").value==="Independent workbench draft","Restore did not apply exact portable settings or overwrote prompt");
+   check(JSON.stringify([...document.querySelectorAll(".sbImportedAnchors img")].map(x=>x.src))===JSON.stringify(originalAnchors),"Restore changed anchor identities");
+   check(JSON.stringify([...document.querySelectorAll("#sbList textarea")].map(x=>x.value))===JSON.stringify(originalPrompts),"Restore changed per-shot prompts");
+   check((window.bundleImports||0)===before+1&&!window.renderRequests,"Restore reimported or submitted tasks");
+   const restoreRect=$("sbRestorePortable").getBoundingClientRect();
+   check(restoreRect.width>0&&restoreRect.left>=-1&&restoreRect.right<=innerWidth+1,"Restore button clipped");
+   // Real stale asynchronous catalog response: current user selection wins,
+   // not the H3 selection that existed when the request began.
+   $("sbClose").click();pick("mock","flf2v");window.deferCatalog=true;
+   const reloading=refreshComputeCatalog();
+   for(let i=0;i<100&&!window.releaseCatalog;i++)await new Promise(r=>setTimeout(r,20));
+   check(window.releaseCatalog,"Fixture catalog not pending");
+   pick("ltx25_distilled_22b","flf2v");change("vmRes","720");change("vmQuality","720");
+   change("vmSteps","11");change("vmSeed","42");change("vmLtxOffload","disk");change("vmLtxStrength","0.8");
+   window.releaseCatalog();window.releaseCatalog=null;await reloading;
+   check($("modelSelect").value==="ltx25_distilled_22b"&&$("vmRes").value==="720"&&$("vmQuality").value==="720","Catalog refresh replaced newer LTX selection");
+   await window.openStoryboard("shots");
+   window.confirm=()=>true;$("sbRestorePortable").click();check(!$("sbRelay"),"Restore re-enabled cross-shot chaining");
+   check(stargateBoard.previewShots()[1].model_mode==="ref2v","Restored portable plan wrong");
+   $("sbClose").click();
+   window.omitLtx=true;await refreshComputeCatalog();
+   check($("modelSelect").value===""&&state.catalogMissingSelection==="ltx25_distilled_22b","Unavailable selected model silently fell back");
+   window.omitLtx=false;await refreshComputeCatalog();
+   check($("modelSelect").value==="ltx25_distilled_22b","Exact model did not recover after catalog restored");
+   await window.openStoryboard("shots");$("sbRestorePortable").click();
+   check(stargateBoard.previewShots().length===3&&!window.renderRequests,"Missing-model recovery lost exact shots or submitted");
+   $("sgBoard").querySelector('[data-tab="presets"]').click();$("sbTitleField").value="Portable fixture "+lang+theme;$("sbSaveBoard").click();
+   for(let i=0;i<100&&!window.fixturePresets?.some(p=>p.title==="Portable fixture "+lang+theme);i++)await new Promise(r=>setTimeout(r,20));
+   const stored=window.fixturePresets.find(p=>p.title==="Portable fixture "+lang+theme)?.data;
+   check(stored?.board.portable_preset.model==="ltx25_distilled_22b"&&stored.board.rows.length===3&&!stored.board.relay,"Saved portable project lost independent preset");
+   $("sbClose").click();pick("mock","flf2v");
+   await window.openStoryboard("presets");
+   const index=window.fixturePresets.findIndex(p=>p.title==="Portable fixture "+lang+theme);
+   $("sgBoard").querySelector('[data-use="'+index+'"]').click();
+   check($("modelSelect").value==="ltx25_distilled_22b"&&stargateBoard.previewShots().length===3,"Loading the saved project did not restore its model");
+   check(JSON.stringify([...document.querySelectorAll(".sbImportedAnchors img")].map(x=>x.src))===JSON.stringify(originalAnchors),"Saved project changed anchors");
+   check((window.bundleImports||0)===before+1&&!window.renderRequests,"Saved project import or render duplicated");
    window.testStage="portable-done";$("sbClose").click();
 
    $("vmLtxAccess").open=true;
@@ -147,13 +204,57 @@ let test="""
    $("imClose").click();
   }
  }
+ // Restore is model-agnostic for every supported portable first/last route.
+ for(const family of ["h3","vace"]){
+   window.testStage="universal-"+family;
+   const model=family==="h3"?"mock":"wan_vace_14b",fps=family==="h3"?24:16,frames=2*fps;
+   pick(model,"flf2v");$("prompt").value="Synthetic portable "+family;
+   if(family==="vace"){change("vmRes","480");change("vmQuality","native");change("vmSeed","42");change("vmSteps","30")}
+   const preset=stargatePreset.capture("video");
+   const files=["anchors/first.png","anchors/last.png"];
+   window.bundleAssets={[files[0]]:"a".repeat(32)+".png",[files[1]]:"b".repeat(32)+".png"};
+   window.bundleFixture={digest:"b".repeat(64),total_frames:frames,total_bytes:64,
+      manifest:{stargate_storyboard:"timeline",version:1,title:"First and last fixture",fps,preset,shots:[
+          {title:"Synthetic",frames,seed:42,prompt:"Single shot",keyframes:[{frame:0,file:files[0]},{frame:frames-1,file:files[1]}]}]},
+      anchors:files.map(file=>({file,width:16,height:16,bytes:32,thumbnail:"/9j/2Q=="}))};
+   // The VACE import deliberately lands during another active catalog
+   // request. The local refs and saved settings must survive until restore.
+   pick(family==="h3"?"wan_vace_14b":"mock","flf2v");
+   let inflight=null;
+   if(family==="vace"){
+      window.deferCatalog=true;inflight=refreshComputeCatalog();
+      for(let i=0;i<100&&!window.releaseCatalog;i++)await new Promise(r=>setTimeout(r,20));
+      check(window.releaseCatalog,"No delayed catalog fixture");
+   }
+   await window.openStoryboard("shots");
+   const beforeImports=window.bundleImports,dt=new DataTransfer();
+   dt.items.add(new File(["fixture"],"portable.zip",{type:"application/zip"}));
+   $("sbFile").files=dt.files;$("sbFile").dispatchEvent(new Event("change"));
+   for(let i=0;i<100&&!$("sbBundleReview")?.open;i++)await new Promise(r=>setTimeout(r,20));
+   check($("sbBundleReview")?.open,"Universal import preview missing");
+   $("sbBundleYes").click();
+   for(let i=0;i<100&&((window.bundleImports||0)!==beforeImports+1||document.querySelectorAll(".sbImportedAnchors figure").length!==2);i++)await new Promise(r=>setTimeout(r,20));
+   check(document.querySelectorAll(".sbImportedAnchors figure").length===2,"Universal import lost anchors");
+   if(inflight){
+     check($("sbSubmit").disabled&&$("sbRestorePortable").disabled,"In-flight catalog did not block mismatched render");
+     window.releaseCatalog();window.releaseCatalog=null;await inflight;
+   }else{
+     $("sbClose").click();pick("wan_vace_14b","flf2v");await window.openStoryboard("shots");
+   }
+   check($("sbSubmit").disabled&&!$("sbRestorePortable").disabled,"Universal restore not available after model drift");
+   window.confirm=()=>true;$("sbRestorePortable").click();
+   const plan=stargateBoard.previewShots();
+   check(plan.length===1&&plan[0].model===model&&plan[0].exact.frames===frames&&plan[0].exact.fps===fps,"Universal exact restored mode/timing mismatch");
+   check(document.querySelectorAll(".sbImportedAnchors figure").length===2&&!$("sbRelay")&&!window.renderRequests,"Restore altered anchored structure or submitted");
+   $("sbClose").click();
+ }
  window.result="PASS";
 })().catch(e=>window.result=String(e));
 """
 let script=setup+"\nconst studioEnglish="+read("ui/en.json")+";\n"+scripts.map{read("ui/"+$0)}.joined(separator:"\n;\n")+"\n;"+test
 html=html.replacingOccurrences(of:"<script src=\"app.js\"></script>",with:"<script>"+script.replacingOccurrences(of:"</script>",with:"<\\/script>")+"</script>")
 view.loadHTMLString(html,baseURL:URL(string:"http://127.0.0.1")!)
-let deadline=Date().addingTimeInterval(30)
+let deadline=Date().addingTimeInterval(60)
 let timer=Timer.scheduledTimer(withTimeInterval:0.2,repeats:true){_ in
  if Date()>deadline{view.evaluateJavaScript("JSON.stringify({stage:window.testStage,note:document.getElementById('sbNote')?.textContent,opened:document.getElementById('sgBoard')?.open,file:!!document.getElementById('sbFile'),preview:document.getElementById('sbBundleReview')?.open,previews:window.bundlePreviews,imports:window.bundleImports,ready:document.readyState})"){v,e in print("WK preset timeout",v ?? "",e ?? "");exit(1)};return}
  view.evaluateJavaScript("window.result||''"){value,error in

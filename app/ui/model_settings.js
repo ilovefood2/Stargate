@@ -1,7 +1,8 @@
 // The settings service owns the paths. Generation sends only catalog IDs.
-async function loadModels(snapshot) {
+async function loadModels(snapshot,requestedOverride=null) {
   try {
     const data = snapshot || await api("/api/models");
+    const requested=requestedOverride??catalogPreferredModel();
     state.models = data.models;
     state.paths = data.paths;
     state.encoderPaths = data.encoder_paths || {};
@@ -37,13 +38,46 @@ async function loadModels(snapshot) {
     }
     if (!state.models.length) select.appendChild(new Option("未找到模型", ""));
     window.magiStudio?.addOption?.(select);
-    selectModelForMode(false);
+    selectModelForMode(false,state.expertMode?requested:"",!!(state.expertMode&&requested));
   } catch (e) {
     state.catalogError = e.message;
     toast("加载模型失败 · " + e.message, "error");
   }
 }
 let catalogRevision=0;
+const catalogFields=["sampler","steps","loraSelect","loraStrength","clipSelect","vaeVideo","vaeAudio","swPreset","swExtra","swStrength",
+  "vmRes","vmAspect","vmSec","vmSteps","vmSeed","vmQuality","vmCfg","vmControl","vmNegative","vmLtxOffload","vmLtxStrength"];
+function catalogPreferredModel(){
+  const selected=$("modelSelect").value;
+  if(window.magiStudio?.isModel?.(selected)&&window.magiStudio.supports(state.mode))return selected;
+  if(acceptsModel(state.models.find(m=>m.name===selected)))return selected;
+  // A disabled stale option is not an explicit valid selection. Retain the
+  // last compatible model instead. A genuinely missing exact selection
+  // stays missing until the user picks a replacement or the model returns.
+  if(acceptsModel(state.currentModel))return state.currentModel.name;
+  return state.catalogMissingSelection||"";
+}
+function catalogForm(){
+  return {model:catalogPreferredModel(),mode:state.mode,expert:state.expertMode,
+    values:Object.fromEntries(catalogFields.filter(k=>$(k)).map(k=>[k,$(k).value]))};
+}
+function restoreCatalogForm(before){
+  if(!before.expert||!before.model||before.model!==$("modelSelect").value||before.mode!==state.mode||state.catalogMissingSelection)return;
+  const valid=(el,v)=>!el.options||[...el.options].some(o=>o.value===v&&!o.disabled);
+  const old=before.values,lora=$("loraSelect");
+  if(!lora.disabled&&valid(lora,old.loraSelect))lora.value=old.loraSelect;
+  const sameAdapter=lora.value===old.loraSelect;
+  for(const [id,v] of Object.entries(old)){
+    if(id==="loraSelect"||id==="clipSelect"&&state.paths?.clip?.custom||["steps","sampler","loraStrength"].includes(id)&&!sameAdapter)continue;
+    const el=$(id);if(!el.disabled&&valid(el,v))el.value=v;
+  }
+  if(!sameAdapter&&!window.videoModelStudio?.active?.())toast("原加速 LoRA 不可用，已采用当前模型的默认采样，请核对参数","error");
+  $("stepsVal").textContent=$("steps").value;
+  $("loraStrengthVal").textContent=Number($("loraStrength").value).toFixed(2);
+  if(window.videoModelStudio?.active?.())window.videoModelStudio.sync();
+  else updateAdapters();
+  updatePathLabel(state.currentModel);
+}
 async function loadCatalog() {
   const revision=++catalogRevision;
   const provider=window.stargateCompute?.provider?.()||"local";
@@ -64,9 +98,15 @@ async function loadCatalog() {
       data={...model,...lora,...encoders,...vae};
     }
     if(!current())return false;
-    await loadLoras(data);
-    await loadSelects(data);
-    await loadModels(data);
+    // Snapshot at commit, not at request start. All three installers are
+    // synchronous when given a catalog snapshot, so no user event or older
+    // response can interleave a default model selection with the restoration.
+    const before=catalogForm();
+    loadLoras(data);
+    loadSelects(data);
+    loadModels(data,before.model);
+    showConfiguredNames();
+    restoreCatalogForm(before);
     return current();
   }catch(err){
     if(current()){state.catalogError=err.message;toast("加载模型失败 · "+err.message,"error");modelCheckup()}
@@ -100,7 +140,7 @@ function acceptsModel(m) {
   return m?.variant === variant && (state.mode !== "viggle" ||
     (m.family === "minimax-h3" && (swapStudio.native() || (!m.remix && m.format === "safetensors"))));
 }
-function selectModelForMode(keepCurrent = true, requested = "") {
+function selectModelForMode(keepCurrent = true, requested = "", exact = false) {
   const magi=window.magiStudio;
   const selected=requested||(keepCurrent?$("modelSelect").value:"");
   const pair=$("modelSelect").querySelector("[data-sulphur-pair]");
@@ -118,12 +158,20 @@ function selectModelForMode(keepCurrent = true, requested = "") {
     else if(magi?.isModel?.(opt.value))opt.disabled=!magi.supports(state.mode);
   }
   if(state.expertMode && magi?.isModel?.(selected) && magi.supports(state.mode)){
+    state.catalogMissingSelection=null;
     $("modelSelect").value=selected;
     updateModelMeta();
     return;
   }
   if(magi?.active?.()&&!magi.supports(state.mode))toast("此模式不支持 MAGI-2，已切回 H3");
   const options = state.models.filter(acceptsModel);
+  if(exact&&selected&&!options.some(m=>m.name===selected)){
+    state.catalogMissingSelection=selected;
+    $("modelSelect").value="";state.currentModel=null;updateModelMeta();
+    toast(document.documentElement.lang==="en"?"Selected model unavailable. No replacement selected. Review settings.":"原选模型当前不可用，未自动换成其他模型。请重新核对。","error");
+    return;
+  }
+  state.catalogMissingSelection=null;
   const current = keepCurrent && state.expertMode && options.find((m) =>
     m.name === state.currentModel?.name || (state.currentModel?.sulphur_bf16 && m.sulphur_bf16));
   const choice =
@@ -139,6 +187,7 @@ function selectModelForMode(keepCurrent = true, requested = "") {
 function currentModeModel() {
   if(window.magiStudio?.active?.())return null;
   const picked=state.models.find(m=>m.name===$("modelSelect").value);
+  if(!picked&&state.catalogMissingSelection)return null;
   if(!acceptsModel(picked) || picked!==state.currentModel) {
     selectModelForMode(true, acceptsModel(picked)?picked.name:"");
     updateAdapters();
@@ -181,48 +230,16 @@ function showConfiguredNames() {
   }
 }
 async function refreshConfiguredModels() {
-  const previous = state.currentModel;
-  const requested = $("modelSelect").value;
-  const magi=window.magiStudio?.active?.()?requested:"";
-  const old = {};
-  for (const k of ["sampler", "steps", "loraSelect", "loraStrength", "clipSelect"]) old[k] = $(k).value;
   state.catalogLoading=(state.catalogLoading||0)+1;syncGenerateButton();
   try {
     if(!await loadCatalog())return;
-    showConfiguredNames();
-    selectModelForMode(false,magi || (state.expertMode && state.models.some(m=>m.name===requested && acceptsModel(m)) ? requested : ""));
-    updateModelMeta();
-    if(previous?.sulphur&&previous.name!==state.currentModel?.name)toast("原 Sulphur 模型不支持当前环境，请重新选择适用模型","error");
-    if (
-      state.expertMode &&
-      previous &&
-      state.currentModel &&
-      previous.name === state.currentModel.name &&
-      !magi
-    ) {
-      // Keep the user's explicit model and its parameters after a catalog reload.
-      // Do not carry sampling settings across to a different model silently.
-      const lora=$("loraSelect");
-      if (!lora.disabled && [...lora.options].some(o=>o.value===old.loraSelect && !o.disabled))
-        lora.value=old.loraSelect;
-      const sameAdapter=old.loraSelect===lora.value;
-      // Sampling settings belong to the selected adapter, not just its base.
-      // If an adapter went offline, keep the new valid defaults (native 20).
-      for (const k of ["sampler","steps","loraStrength","clipSelect"]) {
-        const el = $(k);
-        if (k === "clipSelect" && state.paths?.clip?.custom) continue;
-        if (k !== "clipSelect" && !sameAdapter)continue;
-        if (!el.disabled && (!el.options || [...el.options].some((o) => o.value === old[k] && !o.disabled))) el.value = old[k];
-      }
-      if(!sameAdapter)toast("原加速 LoRA 不可用，已采用当前模型的默认采样，请核对参数","error");
-      $("stepsVal").textContent = $("steps").value;
-      $("loraStrengthVal").textContent = Number($("loraStrength").value).toFixed(2);
-    } else if (!state.expertMode) pickLoraSteps(readActiveMP() <= 0.35 ? 4 : 8);
-    updateAdapters();
-    updatePathLabel(state.currentModel);
-    await modelCheckup();
-    await loadHistory();
-  } finally {state.catalogLoading--;syncGenerateButton()}
+    if(!state.expertMode)pickLoraSteps(readActiveMP()<=0.35?4:8);
+    updateAdapters();updatePathLabel(state.currentModel);
+    await modelCheckup();await loadHistory();
+  }finally{
+    state.catalogLoading--;syncGenerateButton();
+    if(!state.catalogLoading)window.dispatchEvent(new Event("catalogchange"));
+  }
 }
 const modelSections = [
   [
@@ -647,30 +664,15 @@ window.reopenVideo = async function () {
 
 // Switching transport must keep the current model, acceleration and swap controls.
 async function refreshComputeCatalog(){
-  const oldMode=state.mode;
-  const ids=["modelSelect","sampler","steps","clipSelect","loraSelect","loraStrength","swPreset","swExtra","swStrength"];
-  const before=Object.fromEntries(ids.filter(k=>$(k)).map(k=>[k,$(k).value]));
-  const button=$("btnGenerate");
-  state.catalogLoading=(state.catalogLoading||0)+1;
-  button.disabled=true;
-  try {
+  state.catalogLoading=(state.catalogLoading||0)+1;syncGenerateButton();
+  try{
     if(!await loadCatalog())return;
-    showConfiguredNames();
-    for(const [id,value] of Object.entries(before)){
-      const el=$(id);
-      if(state.mode!==oldMode) break;
-      if(el.options && !Array.from(el.options).some(o=>o.value===value&&!o.disabled)){
-        if(value)toast("该模型在所选平台不可用，请核对参数","error");
-        continue;
-      }
-      el.value=value;
-      if(id==="modelSelect")updateModelMeta();
-    }
     currentModeModel();
-    $("stepsVal").textContent=$("steps").value;
-    updateAdapters();
-    swapStudio.refresh();
+    updateAdapters();swapStudio.refresh();
     if(window.stargateCompute.usesWorkbench())$("checkupBanner").style.display="none";
     else await modelCheckup();
-  } finally {state.catalogLoading--;syncGenerateButton()}
+  }finally{
+    state.catalogLoading--;syncGenerateButton();
+    if(!state.catalogLoading)window.dispatchEvent(new Event("catalogchange"));
+  }
 }

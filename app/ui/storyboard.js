@@ -536,6 +536,7 @@ const stargateBoard = (() => {
   let merge = true, relay = false, vary = false, batch = null, working = false, result = "";
   let lastBatch=null,viewingBatch=false,batchTimer=0,pollingBatch=false,boardRows=null;
   let foreignBatches=[],scopeConflict="",batchRevision=0,unresolved=null;
+  let portablePreset=null; // Exact approved imported settings, independent of workbench drift.
   const live=b=>b&&["queued","running","stopping"].includes(b.status);
   const message = (text,bad=false) => {
     const status = $("sbNote");
@@ -558,23 +559,80 @@ const stargateBoard = (() => {
     player.src = API+"/api/output/"+encodeURIComponent(name);
     player.style.display="block"; $("emptyState").style.display="none";
   };
+  const hasPortable=()=>rows.some(r=>r.exact);
+  const hasSelectedPortable=()=>rows.some(r=>r.checked&&r.exact);
+  const perShotFields=new Set(["prompt","seed","vmSeed","duration","vmSec"]);
+  const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+  function portableIssue(selectedOnly=true){
+    if(selectedOnly?!hasSelectedPortable():!hasPortable())return "";
+    if(!portablePreset)return tr("旧版分镜缺少原始完整参数。请重新导入原 ZIP；已导入关键帧保留在本机素材库。","This older project has no original full preset. Reimport its ZIP; existing anchors remain in the local library.");
+    if(state.catalogLoading)return tr("正在同步模型目录，请稍候。","Synchronizing the model catalog.");
+    if(rows.some(r=>r.exact&&(r.bundleModel!==portablePreset.model||r.bundleFamily!==portablePreset.family)))
+      return tr("分镜模型与保存的原始参数不一致，请重新导入。","Shot model differs from its saved preset. Reimport the package.");
+    let current;
+    try{current=window.stargatePreset.capture("video")}catch{}
+    if(!current||current.model!==portablePreset.model||current.mode!==portablePreset.mode||current.family!==portablePreset.family)
+      return tr("当前工作台模型或模式已改变。点击「恢复分镜导入参数」，不会替换或重新导入关键帧。","The workbench model or mode changed. Restore imported shot settings; the anchors stay unchanged.");
+    const changed=Object.keys(portablePreset.controls).filter(k=>!perShotFields.has(k)&&current.controls[k]!==portablePreset.controls[k]);
+    if(changed.length||JSON.stringify(canonical(current.extensions))!==JSON.stringify(canonical(portablePreset.extensions)))
+      return tr("当前采样参数与导入参数不一致。请恢复分镜导入参数。","Sampling settings differ from the imported preset. Restore imported shot settings.");
+    return "";
+  }
+  function updatePortableNotice(){
+    const card=$("sbPortableCard");
+    if(!card)return;
+    card.hidden=!hasPortable();
+    if(card.hidden)return;
+    const model=portablePreset?.model||rows.find(r=>r.exact)?.bundleModel||"";
+    $("sbPortableExpected").textContent=portablePreset
+      ?window.stargatePreset.summary(portablePreset)
+      :model+" · "+tr("缺少原始完整参数","Original full settings missing");
+    const issue=portableIssue(false);
+    $("sbPortableState").textContent=issue||tr("当前模型、模式与原导入采样参数匹配。逐镜提示词、种子、原生时长独立。","Model, mode and sampling match the import. Each shot retains its own prompt, seed and exact timing.");
+    $("sbPortableState").classList.toggle("bad",!!issue);
+    if($("sbRestorePortable"))$("sbRestorePortable").disabled=!portablePreset||!!batch||checking||!!state.catalogLoading;
+  }
+  function restorePortable(){
+    if(!portablePreset||batch||checking)return;
+    if(window.videoPresetPreview?.pending?.())throw Error(window.videoPresetPreview.reason());
+    if(!confirm(tr("恢复此分镜包原来的模型、模式和采样参数？当前工作台提示词、逐镜提示词、种子、关键帧和云端连接保持不变。需要重新核对模型许可；不会生成。","Restore this storyboard's original model, mode and sampling settings? Current and per-shot prompts, shot seeds, anchors and cloud connection stay unchanged. Review license again; no render.")))return;
+    const restored=JSON.parse(JSON.stringify(portablePreset));
+    // Global prompt is unrelated to timed shots (each has its own). A
+    // settings-only restore must not discard later edits to that draft.
+    restored.controls.prompt=$("prompt").value;
+    window.stargatePreset.apply(restored);
+    relay=false;edit();
+    message(tr("已恢复导入参数，关键帧与云端连接未改动。请核对模型许可及运行环境。","Imported settings restored; anchors and cloud connection unchanged. Review model licence and runtime."));
+  }
   function pick(data) {
     const selectable=window.magiStudio?.isModel?.(data.model)||state.models.some(m=>m.name===data.model &&
       (m.available||m.family==="video-diffusers"||m.sulphur_bf16));
-    if (!selectable ||
-        data.lora_name && !state.loras.some(l=>l.name===data.lora_name))
+    const portable=data.board?.rows?.some(r=>r.exact);
+    if (!portable&&(!selectable ||
+        data.lora_name && !state.loras.some(l=>l.name===data.lora_name)))
       fail("原来的模型或 LoRA 不可用，请先检查模型路径", "Check the original model and LoRA paths first");
     if (data.board && (batch || checking)) fail("请等待当前分镜结束","Wait for the active storyboard");
     if (data.board && !confirm(tr("加载此项目并替换当前分镜和参数？","Load this project and replace the current shots and settings?"))) return;
-    reuseSettings(data);
-    if (data.mode === "ref2v") renderRefs();
-    if (data.duration_mode === "auto" && !data.seconds) {
+    if(!portable)reuseSettings(data);
+    if (!portable&&data.mode === "ref2v") renderRefs();
+    if (!portable&&data.duration_mode === "auto" && !data.seconds) {
       $("duration").value = "auto"; scheduleTiming();
     }
     if (data.board) {
       const copy=JSON.parse(JSON.stringify(data.board));
       rows=copy.rows.map(r=>({...r,prompt:copy.prompts[r.prompt]}));relay=!!copy.relay;merge=!!copy.merge;vary=!!copy.vary;
+      portablePreset=portable&&copy.portable_preset?window.stargatePreset.parse(copy.portable_preset):null;
       result="";warning=copy.warning||"";
+      if(portable){
+        relay=false;
+        // Opening a saved anchored project is explicit consent to restore
+        // its original creative settings, not any runtime or paid approval.
+        if(portablePreset)try{
+          if(copy.rows.some(r=>!r.exact))reuseSettings(data);
+          window.stargatePreset.apply(portablePreset)
+        }
+        catch(e){warning=tr("已加载分镜与关键帧；尚未应用原始参数。","Shots and anchors loaded; original settings not yet applied.")+" "+e.message}
+      }
       show("shots");
     } else dialog.close();
   }
@@ -638,6 +696,7 @@ const stargateBoard = (() => {
       const title = $("sbTitleField").value.trim();
       if (!title) return message(tr("请输入名称","Enter a name"),true);
       if (presets.some(p=>p.title===title) && !confirm(tr("替换同名预设？","Replace this preset?"))) return;
+      if(saveProject&&hasPortable()&&portableIssue(false))fail("请先恢复分镜导入参数再保存项目。","Restore imported shot settings before saving the project.");
       const {model,params} = videoDraft(saveProject);
       if (!model) fail("请选择模型","Select a model");
       if (params.mode==="ref2v" && !params.refs) params.refs={images:[],videos:[],audios:[]};
@@ -647,7 +706,7 @@ const stargateBoard = (() => {
         if (rows.some(r=>r.start!==null && !Number.isFinite(r.start))) fail("请先修正入点","Correct invalid in points first");
         // Keep repeated long prompts once on disk and on the wire.
         const prompts=[...new Set(rows.map(r=>r.prompt))];
-        data.board={merge,relay,vary,warning,prompts,rows:rows.map(({prompt,note,...r})=>({...r,prompt:prompts.indexOf(prompt)}))};
+        data.board={merge,relay:hasPortable()?false:relay,vary,warning,prompts,rows:rows.map(({prompt,note,...r})=>({...r,prompt:prompts.indexOf(prompt)})),...(hasPortable()?{portable_preset:portablePreset}:{})};
       }
       const payload={op:"save",title,data};
       if (new Blob([JSON.stringify(payload)]).size>=120*1024) fail("分镜项目超过 120 KiB，请拆分保存","Project exceeds 120 KiB. Save smaller groups.");
@@ -915,7 +974,7 @@ const stargateBoard = (() => {
         const shots=sourceShots(cuts,prompt,source);
         if ((rows.length>1 || rows[0]?.prompt && rows[0].prompt!==prompt) &&
             !confirm(tr("用 "+shots.length+" 镜替换当前分镜？","Replace this storyboard with "+shots.length+" shots?"))) return;
-        result="";warning="";rows=shots;relay=false;merge=true;
+        result="";warning="";rows=shots;portablePreset=null;relay=false;merge=true;
         edit();$("sbList").scrollTop=0;
       } finally {detect.disabled=false;}
     });
@@ -968,12 +1027,13 @@ const stargateBoard = (() => {
     hint.textContent=busy?tr("当前批次已锁定，结束后可导入。","Batch locked. Import after it ends."):tr("MD / TXT / ZIP","MD / TXT / ZIP");
     const history=$("sbBatchHistory");
     if(history)history.hidden=!lastBatch||busy||viewingBatch;
-    updateForeignNotice();
-    const submit=$("sbSubmit");if(submit)submit.disabled=!draft||!rows.some(r=>r.checked)||busy||blockedByScope();
+    updateForeignNotice();updatePortableNotice();
+    const submit=$("sbSubmit");if(submit)submit.disabled=!draft||!rows.some(r=>r.checked)||busy||blockedByScope()||!!portableIssue();
   }
   function edit() {
     if(batch){drawBatch();return;}
     viewingBatch=false;
+    if(hasPortable())relay=false;else portablePreset=null;
     syncImport();
     let summary; draft=null;
     try {
@@ -988,12 +1048,16 @@ const stargateBoard = (() => {
       '</p><p>'+tr("按 24 fps 从第 0 帧计数。@keyframes 0=1,24=2 使用工作台第 1、2 张图，覆盖全局指定帧。下一镜可用 @carry auto 自动承接实际上一镜末帧，@carry off 关闭；@carry 39 使用约 1.63 秒的固定尾段画面与声音，仅保存新增部分。","Use @keyframes 0=1,24=2 for initial and one-second poses at 24 fps using original picture numbers. @carry auto uses the actual last frame of the prior shot, @carry off disables it; @carry 39 conditions on a fixed 1.63 s video/audio tail. Only new footage is saved.")+
       '</p><pre>===== FEIHOU_SHOT 1 =====\n@range 00:00–00:03\n@pictures 1,2\n@video off\n'+
       tr("让 @图片1 的人物走进 @图片2 的场景。","Move the actor in @Picture1 into the setting of @Picture2.")+'</pre></details>'+
-      '<p>'+escapeHtml(summary)+'</p><video id="sbWatch" hidden controls playsinline></video>'+
-      '<strong id="sbWarning"></strong>';
+      '<p>'+escapeHtml(tr("当前工作台 · ","Current workbench · ")+summary)+'</p>'+
+      '<section id="sbPortableCard" hidden aria-labelledby="sbPortableLabel"><div><strong id="sbPortableLabel">'+tr("分镜包原始参数","Imported shot settings")+'</strong>'+
+      button("sbRestorePortable","恢复分镜导入参数","Restore imported settings",true)+'</div><p id="sbPortableExpected"></p><p id="sbPortableState" role="status"></p></section>'+
+      '<video id="sbWatch" hidden controls playsinline></video><strong id="sbWarning"></strong>';
     sourceTools();
+    $("sbRestorePortable").onclick=safe(restorePortable);updatePortableNotice();
     $("sbWarning").textContent=warning;
     $("sbActions").innerHTML=check("sbVary",vary,"种子递增","Increment seeds")+
-      (supportsFrame(draft)&&["ref2v","i2v","flf2v"].includes(state.mode) ? check("sbRelay",relay,"接上镜尾帧","Chain last frame") : "") +
+      (hasPortable()?'<span class="sb-anchor-chain" id="sbAnchorChain">'+tr("独立关键帧 · 不跨镜接尾","Independent anchors · no cross-shot chaining")+'</span>':
+      supportsFrame(draft)&&["ref2v","i2v","flf2v"].includes(state.mode)?check("sbRelay",relay,"接上镜尾帧","Chain last frame"):"") +
       check("sbJoin",merge,"自动合并","Auto-join")+
       button("sbSubmit","加入队列","Queue shots",true);
     $("sbVary").onchange=e=>vary=e.target.checked;
@@ -1003,11 +1067,11 @@ const stargateBoard = (() => {
     } else relay=false;
     $("sbJoin").onchange=e=>merge=e.target.checked;
     $("sbSubmit").onclick=safe(async()=>{
-      if (batch || checking || blockedByScope()) return;
+      if (batch || checking || blockedByScope() || portableIssue()) return;
       checking=true;syncImport();$("sbSubmit").disabled=true;
       try { await run(); } finally {
         checking=false;syncImport();
-        if(tab==="shots"&&$("sbSubmit"))$("sbSubmit").disabled=!draft||!rows.some(r=>r.checked)||!!batch||blockedByScope();
+        if(tab==="shots"&&$("sbSubmit"))$("sbSubmit").disabled=!draft||!rows.some(r=>r.checked)||!!batch||blockedByScope()||!!portableIssue();
       }
     });
     $("sbCopy").onclick=safe(async()=>{
@@ -1030,7 +1094,7 @@ const stargateBoard = (() => {
       if (parts.length<2 || parts.some(s=>!s))
         fail("用 || 或 [Shot 1] 和 [Shot 2] 分隔工作台提示词","Separate workbench prompts with || or [Shot 1] and [Shot 2]");
       if (!confirm(tr("按提示词拆成 "+parts.length+" 镜，替换当前列表？","Replace the list with "+parts.length+" prompts?"))) return;
-      rows=parts.map(shot);warning="";result="";edit();
+      rows=parts.map(shot);portablePreset=null;warning="";result="";edit();
     });
     $("sbCapture").onclick=()=>append(shot(currentPrompt()));
     $("sbBulk").onclick=safe(openBulkSettings);
@@ -1127,21 +1191,29 @@ const stargateBoard = (() => {
       message(tr("本机验证分镜包…","Validating portable storyboard locally…"));
       const p=await api("/api/storyboard-bundle-preview",opts);
       if(!dialog.open||tab!=="shots"||batch||!tools.isConnected)return;
-      window.stargatePreset.validate(p.manifest.preset);
+      if(!window.stargatePreset.parse(p.manifest.preset))fail("分镜包完整参数无效","Invalid portable full settings");
       if(!await approveBundle(p)){message(tr("已取消，分镜与素材未改动","Cancelled. Shots and media unchanged."));return}
       if(!dialog.open||tab!=="shots"||batch||!tools.isConnected)return;
-      window.stargatePreset.validate(p.manifest.preset);
       const data=await api("/api/storyboard-bundle-import?digest="+encodeURIComponent(p.digest),opts);
       if(data.digest!==p.digest||JSON.stringify(data.manifest)!==JSON.stringify(p.manifest))fail("导入内容与预览不一致","Imported manifest does not match preview");
       const imported=bundleRows(data.manifest,data.assets);
       if(!dialog.open||tab!=="shots"||batch||!tools.isConnected)return;
-      window.stargatePreset.apply(data.manifest.preset);
-      rows=imported;merge=true;relay=false;vary=false;result="";viewingBatch=false;
-      warning=tr("已导入独立时序锚点，时长按帧锁定。请核对运行环境与模型许可，再一次确认批量生成。未提交任务。","Imported timed shot anchors. Duration is frame-locked. Review runtime and model licence, then confirm the batch once. Nothing submitted.");
+      const preset=window.stargatePreset.parse(data.manifest.preset);
+      if(!preset)fail("分镜包完整参数无效","Invalid portable full settings");
+      // The confirmed local import owns its rows and independent full
+      // preset even if a model catalog refresh prevents immediate apply.
+      // Never silently discard the imported anchors or select a substitute.
+      rows=imported;portablePreset=preset;merge=true;relay=false;vary=false;result="";viewingBatch=false;
+      try{
+        window.stargatePreset.apply(portablePreset);
+        warning=tr("已导入独立时序锚点，时长按帧锁定。请核对运行环境与模型许可，再一次确认批量生成。未提交任务。","Imported timed shot anchors. Duration is frame-locked. Review runtime and model licence, then confirm the batch once. Nothing submitted.");
+      }catch(e){
+        warning=tr("分镜和关键帧已经导入本机，但原始参数尚未应用。请点击恢复分镜导入参数。未提交任务。","Shots and anchors were imported locally; original settings have not been applied. Restore imported settings. Nothing submitted.")+" "+e.message;
+      }
       edit();$("sbList").scrollTop=0;
     }finally{
       checking=false;tools.inert=list.inert=false;syncImport();
-      if(dialog.open&&tab==="shots"&&$("sbSubmit"))$("sbSubmit").disabled=!draft||!rows.some(r=>r.checked)||!!batch||blockedByScope();
+      if(dialog.open&&tab==="shots"&&$("sbSubmit"))$("sbSubmit").disabled=!draft||!rows.some(r=>r.checked)||!!batch||blockedByScope()||!!portableIssue();
     }
   }
   async function readFile(file) {
@@ -1154,7 +1226,7 @@ const stargateBoard = (() => {
     const completed=viewingBatch&&lastBatch;
     if ((completed||rows.length>1||rows[0]?.prompt.trim()) &&
         !confirm(tr("导入并替换当前分镜草稿？原工作台、已生成作品和批量任务记录会保留。","Import and replace the current storyboard draft? Workbench, rendered media and batch record stay intact."))) return;
-    rows=data.rows;result="";relay=false;vary=false;
+    rows=data.rows;portablePreset=null;result="";relay=false;vary=false;
     // Return to the new draft and preserve the persisted last batch.
     viewingBatch=false;
     warning=[data.sharedContext?tr("公共说明已加入每个生成分镜，不另作为镜头排队。","Shared context is included in each generated shot, not queued separately."):"",data.warnings.length?tr("将忽略未支持的指令 · ","Unsupported directives ignored · ")+data.warnings.join(", "):""].filter(Boolean).join(" ");
@@ -1168,11 +1240,12 @@ const stargateBoard = (() => {
   function updateCount() {
     const picked=rows.filter(r=>r.checked);
     const total=picked.every(r=>Number(r.duration)>0) ? " · "+(+picked.reduce((n,r)=>n+Number(r.duration),0).toFixed(2))+"s" : "";
-    const eta=draft && estimate(picked,draft,state.history,timings);
-    message(tr("已选 ","Selected ")+picked.length+" / "+rows.length+total+
+    const issue=portableIssue(),eta=!issue&&draft&&estimate(picked,draft,state.history,timings);
+    message(issue||tr("已选 ","Selected ")+picked.length+" / "+rows.length+total+
       (eta?tr(" · 按历史估算约 "+eta+" 分钟"," · Est. "+eta+" min based on history"):"")+
-      (result?" · "+result:" · "+tr("留空沿用工作台设置","Leave fields blank to inherit current settings")));
-    $("sbSubmit").disabled=!draft||!picked.length||!!batch||checking||blockedByScope();
+      (result?" · "+result:hasPortable()?" · "+tr("独立时序关键帧，按帧锁定","Independent frame-locked anchors"):" · "+tr("留空沿用工作台设置","Leave fields blank to inherit current settings")),!!issue);
+    updatePortableNotice();
+    $("sbSubmit").disabled=!draft||!picked.length||!!batch||checking||blockedByScope()||!!portableIssue();
     if($("sbBulk"))$("sbBulk").disabled=!draft||!picked.length||!!batch||checking;
   }
   function drawRows() {
@@ -1244,7 +1317,7 @@ const stargateBoard = (() => {
       field("[data-up]").disabled=!i;
       field("[data-down]").disabled=i===rows.length-1;
       field("[data-up]").onclick=()=>move(-1); field("[data-down]").onclick=()=>move(1);
-      field("[data-drop]").onclick=()=>{rows.splice(i,1); if (!rows.length) rows.push(shot());drawRows();};
+      field("[data-drop]").onclick=()=>{rows.splice(i,1); if (!rows.length) rows.push(shot());if(r.exact&&!hasPortable())edit();else drawRows();};
       field("[data-copy]").onclick=()=>{rows.splice(i+1,0,{...r,title:"",note:""});drawRows();};
     });
     $("sbList").inert=$("sbTools").inert=!!batch;
@@ -1262,6 +1335,7 @@ const stargateBoard = (() => {
   }
   async function run() {
     if (batch||blockedByScope()) return;
+    const issue=portableIssue();if(issue)throw Error(issue);
     if(window.videoPresetPreview?.pending?.())throw Error(window.videoPresetPreview.reason());
     const chosen=rows.filter(r=>r.checked);
     if (!chosen.length) return;
@@ -1292,7 +1366,7 @@ const stargateBoard = (() => {
     cameraStop();
     const entries=jobs.map((j,i)=>({...j,index:rows.indexOf(chosen[i]),title:chosen[i].title||tr("分镜 ","Shot ")+(rows.indexOf(chosen[i])+1),carry:j.carry||0}));
     message(tr("核对全部分镜、素材及计算资源…","Reviewing all shots, references and compute…"));
-    return reviewEntries(entries,chosen,merge,relay);
+    return reviewEntries(entries,chosen,merge,relay&&!entries.some(e=>e.exact));
   }
   async function queueLong(body){
     if(batch||checking||unresolved)fail("已有分镜批次正在运行或核对","A batch is running or under review");
@@ -1517,11 +1591,12 @@ const stargateBoard = (() => {
     }
   }
   window.addEventListener("computechange",()=>{scopeConflict="";syncImport();recoverBatch()});
+  window.addEventListener("catalogchange",()=>{if(dialog.open&&tab==="shots"&&!batch&&!checking&&!viewingBatch)edit()});
   async function loadText(text) {
     if(batch || checking) fail("请等待当前分镜结束","Wait for the active storyboard");
     const data=parse(text);
     if(rows.some(r=>r.prompt.trim()) && !confirm(tr("替换当前分镜列表？","Replace current shots?"))) return false;
-    rows=data.rows; result=""; relay=false; vary=false;
+    rows=data.rows;portablePreset=null; result=""; relay=false; vary=false;
     warning=[data.sharedContext?tr("公共说明已加入每个生成分镜，不另作为镜头排队。","Shared context is included in each generated shot, not queued separately."):"",data.warnings.length?tr("未支持的指令 · ","Unsupported · ")+data.warnings.join(", "):""].filter(Boolean).join(" ");
     viewingBatch=false;
     await open("shots");
@@ -1529,13 +1604,14 @@ const stargateBoard = (() => {
   }
   function configure({on,join,chain}) {
     if(batch || checking || !dialog.open || tab!=="shots") fail("请先打开分镜","Open the storyboard first");
+    if(chain===true&&hasPortable())fail("独立关键帧分镜不允许全局接尾跨镜","Portable anchored shots do not allow global chaining across cuts");
     if(on!==undefined){
       if(!Array.isArray(on)||!on.every(i=>Number.isInteger(i)&&i>=1&&i<=rows.length))
         fail("无效的分镜编号","Invalid shot number");
       rows.forEach((r,i)=>r.checked=on.includes(i+1));
     }
     if(typeof join==="boolean") merge=join;
-    if(typeof chain==="boolean") relay=chain;
+    if(typeof chain==="boolean")relay=chain;
     edit();
   }
   function status(){
@@ -1544,6 +1620,7 @@ const stargateBoard = (() => {
   }
   function previewShots(){
     if(!dialog.open||tab!=="shots")fail("请先打开分镜","Open the storyboard first");
+    const issue=portableIssue();if(issue)throw Error(issue);
     const base=videoDraft(true);
     return rows.filter(r=>r.checked).map((r,i)=>{
       const j=plan(r,base,vary?i:0);

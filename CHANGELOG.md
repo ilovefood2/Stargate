@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.45.2 · Build 88
+- Portable storyboard retains its original full generation preset, separately from the current model and runtime. Show the imported model and settings, block mismatched submission, and offer explicit **Restore imported settings** without altering any shot prompt, seed, anchor or cloud connection. Saved portable storyboard projects carry the original preset; legacy projects without it can reimport their original ZIP without duplicating media.
+- If a catalog refresh delays applying the approved import, retain the imported local shots and anchors and let the user restore the exact preset. Catalog reloads preserve the most recent compatible selected model and its controls; an unavailable exact selection is not silently switched to another model.
+- For independently timed imported anchors, replace the global chain-last-frame checkbox with an explicit no-cross-cut note. Each shot's existing endpoint/timed references remain untouched; regular storyboard carry functionality is retained.
+- 修复便携分镜参数与工作台漂移问题，显示原始模型和完整参数，一键恢复，不重导关键帧、不切换节点、不生成。模型目录异步刷新保留用户最新合法选择，缺失的精确模型不会偷偷退回其他模型。独立锚点分镜不自动接前一镜末帧，保留硬切。
+
 ## 2.45.1 · Build 87
 - Independent storyboard queues for verified physical SSH nodes. A foreign H100/A6000 batch no longer locks another window's local import/editor. A shared node remains serialized by pinned host/GPU identity and the existing remote cache/render lock.
 - Private per-workbench verified SSH profile snapshots; probing a different node no longer overwrites another window's profile. The initial compute selection remains local and the exact approved target is rechecked.
