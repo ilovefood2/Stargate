@@ -366,9 +366,13 @@ def describe(cfg):
                            total=v.total(v.MODELS[slot]))
     # The pinned download becomes selectable only after an exact-length file.
     if items["sulphur3"]["bytes"]!=v.SULPHUR_LOCAL["size"]:items["sulphur3"]["bytes"]=0
+    for slot in ("relay","decoder"):
+        if items[slot]["bytes"]:
+            try:inspect(slot,path(cfg,slot))
+            except (OSError,ValueError):items[slot]["bytes"]=0
     for slot in VR_FOLDERS:
         items[slot]["folder"]=True
-        try:items[slot]["bytes"]=vr_folder(slot,path(cfg,slot))
+        try:items[slot]["bytes"]=vr_folder(slot,path(cfg,slot),verify=True)
         except (OSError,ValueError):items[slot]["bytes"]=0
     items["models"]["dials"]=list(dial_options(cfg).values())
     items["depth"]["folder"]=True

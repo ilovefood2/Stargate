@@ -586,7 +586,7 @@ const studioTools = (() => {
   window.addEventListener("computechange",()=>{computeVersion++;cost();pairOptions()});
   async function enqueue(source,body,label){
     const p=body.params;
-    if(p.mode==="metal_scale")p.source_video=source;
+    if(p.mode==="metal_scale"||p.mode==="viggle_2x")p.source_video=source;
     else{
       p.finish_source=source;
       if(p.finish_op==="dub"){

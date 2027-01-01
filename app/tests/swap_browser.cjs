@@ -319,6 +319,7 @@ $("rmBox").open=true;$("rmBox").ontoggle().then(()=>{
     assert.deepEqual(queued[0].params,{mode:"metal_scale",scale_model:"seedvr2",factor:1.5,scale_window:17,source_video:pair.name});
     w.clearInterval(state.pollTimer);state.pollTimer=null;
     await $("sgFinish").onclick();await selectWork();
+    $("sxModel").value="relay";$("sxModel").onchange();
     state.models.push({name:"extend",available:true,variant:"fl2va",family:"minimax-h3"});
     $("sfPairAI").click();$("sfPairScale").click();
     $("sfPrompt").value="next shot";$("sfOverlap").value="22";$("sfSeconds").value="2";
@@ -333,6 +334,7 @@ $("rmBox").open=true;$("rmBox").ontoggle().then(()=>{
     await w.ex.studioTools.onJobSettled("post2",done);
     assert.equal(queued.length,3);
     assert.equal(queued[2].params.source_video,"extended.mp4");
+    assert.equal(queued[2].params.mode,"viggle_2x");
     w.clearInterval(state.pollTimer);state.pollTimer=null;
     await $("sgFinish").onclick();await selectWork();
     $("sfRate").value="2";

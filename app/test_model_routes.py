@@ -21,6 +21,15 @@ ROOT = Path(__file__).parent
 
 
 class ModelRoutes(unittest.TestCase):
+    def test_invalid_relay_decoder_is_not_advertised(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            defaults={k:root/k for k in mp.DEFAULTS}
+            defaults["decoder"]=root/"decoder.safetensors"
+            defaults["decoder"].write_bytes(b"not a valid decoder")
+            with patch.dict(mp.DEFAULTS,defaults):
+                self.assertEqual(mp.describe({})["decoder"]["bytes"],0)
+
     def test_external_relay_route(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(jobs,"UPLOADS",Path(tmp)), \
              patch.object(mp,"read",return_value={}),patch.dict(mp.DEFAULTS,{k:Path(tmp)/k for k in ("relay","decoder")}):
