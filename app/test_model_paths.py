@@ -38,6 +38,17 @@ class ModelSettings(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return patcher.start()
 
+    def test_seed_mlx_null_metadata_still_checks_tensor_offsets(self):
+        config,*weights=mp.VR_FOLDERS["seedvr2"]
+        (self.work/config).write_text("{}")
+        header=json.dumps({"__metadata__":None,"t":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}}).encode()
+        data=len(header).to_bytes(8,"little")+header+b"00"
+        for name in weights:(self.work/name).write_bytes(data)
+        self.assertGreater(mp.vr_folder("seedvr2",self.work,True),0)
+        with self.assertRaises(ValueError):mp.safe_header(self.work/weights[0])
+        (self.work/weights[0]).write_bytes(data[:-1])
+        with self.assertRaises(ValueError):mp.vr_folder("seedvr2",self.work,True)
+
     def job(self, mode, sampler="euler"):
         ref=mode in ("viggle","ref2v")
         variant="ref2va" if ref else "fl2va"

@@ -85,13 +85,15 @@ def custom_id(slot, item):
     return "stargate_"+slot+("_hyperflow_" if item["flash"] else "_")+token+Path(item["path"]).suffix.lower()
 
 
-def safe_header(p):
+def safe_header(p, *, mlx=False):
     with p.open("rb") as f:
         n = struct.unpack("<Q", f.read(8))[0]
         require(2 < n <= 16*1024**2, "无效的 Safetensors 文件头")
         rows = json.loads(f.read(n))
     require(isinstance(rows,dict), "无效的 Safetensors 文件头")
     meta = rows.pop("__metadata__", {})
+    # The MLX SeedVR2 export serializes absent metadata as JSON null.
+    if mlx and meta is None:meta={}
     end = p.stat().st_size - 8 - n
     require(isinstance(meta,dict) and end > 0 and rows, "无效的 Safetensors 文件头")
     previous = 0
@@ -284,7 +286,7 @@ def vr_folder(slot,p,verify=False):
             config=p/files[0]
             require(config.stat().st_size<1048576 and isinstance(json.loads(config.read_text()),dict),reason)
             for weight in files[1:]:
-                safe_header(p/weight)
+                safe_header(p/weight,mlx=slot=="seedvr2")
         except (KeyError,IndexError,AttributeError,TypeError,ValueError,struct.error) as exc:
             raise ValueError(reason) from exc
     return sum((p/f).stat().st_size for f in files)
