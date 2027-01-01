@@ -63,6 +63,24 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   assert.equal(im.selected.name,items[0].name);
   assert.equal(w.imageLogID(),items[0].name.replace(/\.png$/,""));
   ex.selectPicture(null);
+  // The global video connection does not implicitly become the image connection
+  // when restoring saved cloud settings after launching a new session.
+  ex.restoreImageSettings({...sheet,compute_provider:"hyperstack"},true);
+  assert.equal($("imCompute").value,"hyperstack");
+  assert.equal(ex.videoCloud.imageConfig("hyperstack",true,"qwen"),null);
+  assert.equal($("imRun").disabled,true);
+  assert.match($("imBlockedReason").textContent,/配置图片云端环境/);
+  assert.match($("imStatus").textContent,/已恢复参数.*待配置/);
+  assert.equal($("imComputeConfigure").textContent,"配置图片云端环境…");
+  assert.equal($("imPrompt").value,sheet.prompt);assert.equal(im.refs[0].path,ref);
+  assert.equal(count("/api/cloud/prepare"),0);assert.equal(count("/api/generate"),0);
+  $("imComputeConfigure").click();await tick();
+  assert.equal($("computeDialog").open,true);
+  assert.match($("computeTitle").textContent,/图片运行环境/);
+  $("computeDialog").close();
+  assert.equal(ex.videoCloud.provider(),"hyperstack");
+  assert.equal(ex.videoCloud.imageConfig("hyperstack",true,"qwen"),null);
+  assert.equal($("imRun").disabled,true);
   $("imRecovery").click();
   assert.equal($("imCompute").value,"local");
   const size=$("imSheetSize"),fit=$("imSheetAutoFit");
@@ -269,8 +287,14 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
     candidates:[{index:3,file:"candidate-3-"+"b".repeat(24)+".png",reason:"画面有多个人物",seed:49},
       {index:3,file:"candidate-3-"+"c".repeat(24)+".png",reason:"无法确认全身姿势",seed:53}],remaining:1,layout:[2048,864]};
   recoverable={...sheet,compute_provider:"hyperstack",sheet_recovery:checkpoint};
+  unfinished=recoverable;
+  await ex.refreshImages();
+  assert.equal($("imRecovery").hidden,false);assert.equal($("imReviewRecovery").hidden,false);
+  assert.equal($("imRecovery").parentElement.className,"im-footer");
+  assert.equal($("imReviewRecovery").parentElement,$("imRecovery").parentElement);
   unfinished=null;
-  await ex.refreshImages();assert.equal($("imReviewRecovery").hidden,false);assert.equal($("imRecoveryDialog").open,false);
+  await ex.refreshImages();assert.equal($("imRecovery").hidden,true);
+  assert.equal($("imReviewRecovery").hidden,false);assert.equal($("imRecoveryDialog").open,false);
   $("imReviewRecovery").click();assert.equal($("imRecoveryDialog").open,true);
   const tiles=$("imRecoveryGrid").querySelectorAll("button");assert.equal(tiles.length,5);
   tiles[3].click();assert.equal($("imManualRearReview").hidden,true,"known multi-person failure not manually adoptable");

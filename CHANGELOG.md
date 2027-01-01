@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.39.10 · Build 75
+- Restore Last Settings and Review unfinished panels are independent, full-width responsive rows in the Image workspace. Either action can appear without changing the other action's width; resume remains explicitly cancelable.
+- Restoring prior cloud image parameters does not restore a stale node, credentials or paid consent. Clearly identify the missing image-mode runtime and point to its configuration, retaining the prompt, references and settings without changing video compute or submitting any job.
+- 图片生成的「恢复上次任务参数」及「查看未完成分栏」各自恢复完整宽度，适配紧凑窗口、双语及深浅主题。恢复云端图片参数后若当前模式尚未配置环境，明确指引配置独立的图片运行环境，保留任务参数，不改变视频计算资源或自动提交。
+- Verified with offline browser and real WebKit layout tests; no paid inference.
+
 ## 2.39.9 · Build 74
 - For uncertain rear-view pose landmarks, check a separate Vision person-instance count and two differently sized full-height inspection crops. Only use independently agreeing, mapped complete limb landmarks consistent with available original joints; preserve existing orientation, person count, foot, edge and actual-output acceptance. Retry prompts improve visibility of the back, legs and heels without removing character traits.
 - Privately retain the approved original and framed panels, current failed candidates, integrity receipts and attempted seeds for unfinished sheets on the Mac. Explicitly review them, restore unchanged settings and continue only remaining views with new seeds and a fresh cost/upload review. No prior view is silently rerendered; no history opens automatically. Completed tasks remove their own recovery copies; older retained checkpoints can be explicitly reviewed or removed.

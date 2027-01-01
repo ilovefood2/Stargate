@@ -2867,9 +2867,12 @@ html:lang(en) .vg-skel { flex-wrap: wrap; }
 .im-recovery-tile img{height:120px;width:100%;object-fit:contain;background:var(--bg)}
 .im-recovery-tile span{font-size:11px;overflow-wrap:anywhere}
 #imRecoveryPreview{width:100%;max-height:48vh;object-fit:contain;margin-top:10px;background:var(--bg)}
-#imRecoveryPreview[hidden],#imResumeRow[hidden],#imRecoveryActions[hidden]{display:none!important}
-#imRecoveryActions,#imResumeRow{flex-wrap:wrap;font-size:12px}
-#imResumeSummary{color:var(--accent-text)}
+#imRecoveryPreview[hidden],#imResumeRow[hidden]{display:none!important}
+/* Each recovery action is its own full-width grid row, regardless of what is available. */
+#imageStudio .im-footer > :is(#imRecovery,#imReviewRecovery){width:100%;min-width:0;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}
+#imResumeRow{flex-wrap:wrap;font-size:12px;min-width:0}
+#imResumeSummary{color:var(--accent-text);min-width:0;flex:1 1 10em;overflow-wrap:anywhere}
+#imClearResume{margin-left:auto}
 #imManualRearReview{padding:10px;border:1px solid var(--border-light);border-radius:8px;margin:10px 0}
 #imManualRearReview[hidden]{display:none!important}
 #imManualRearReview label{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.5}

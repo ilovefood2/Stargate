@@ -84,7 +84,7 @@ Object.assign(studioEnglish,{
   "超过人物设定图生成次数限制":"The character sheet reached its render-attempt limit.",
   "缺少人物视角检查工具，请检查 Stargate 安装":"The view checker is missing. Check your Stargate installation.",
   "运行环境":"Runtime","本机 Mac · Apple Silicon":"Local Mac · Apple Silicon",
-  "配置云端环境…":"Configure cloud runtime…","模型下载…":"Model downloads…",
+  "配置云端环境…":"Configure cloud runtime…","配置图片云端环境…":"Configure image cloud runtime…","模型下载…":"Model downloads…",
   "图片与视频的运行环境独立。云端任务提交前确认上传和费用。":"Image and video runtimes are independent. Confirm uploads and costs before cloud submission.",
   "Qwen 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。":"Qwen sheets support Local Mac or standard Hyperstack CUDA. Other cloud backends are unsupported; regular image and video settings are unchanged.",
   "Hyperstack：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。":"Hyperstack: 4 views, up to 12 renders; the Mac checks and assembles them. Review all uploads and the total timeout before submitting.",
@@ -93,7 +93,9 @@ Object.assign(studioEnglish,{
   "生成设定图（云端）":"Generate sheet (cloud)",
   "已恢复上次的云端设定图环境和参数 · 尚未提交":"Restored cloud sheet runtime and settings · Not submitted",
   "Ideogram 本机文生图，不上传图片和提示词。普通图片的环境选择保持不变。":"Local Ideogram text-to-image does not upload images or prompts. Your regular image runtime choice is preserved.",
-  "请先配置所选图片云端环境。不会切换视频环境，也不会启动任务。":"Configure the selected image cloud runtime first. This does not switch the video runtime or start a job.",
+  "请点击「配置图片云端环境…」，为当前图片模式选择并应用运行环境；不会切换视频环境，也不会启动任务。":"Choose Configure image cloud runtime… and apply a runtime for this image mode. The video runtime stays unchanged; no job starts.",
+  "已恢复参数 · 图片云端环境待配置，尚未提交":"Settings restored · configure the image cloud runtime before submitting.",
+  "图片云端环境待配置 · 尚未提交":"Image cloud runtime needs configuration · Not submitted",
   "本机图片模型不可用，请配置模型路径。":"Local image model unavailable. Set its model path.",
   "Ideogram 本机文生图或已验证 SSH 节点的原生 CUDA；云端支持参考编辑，需先预置已授权权重，确认非商业许可或另获授权。":"Ideogram runs text-to-image locally or via native CUDA on verified SSH nodes. Cloud reference editing requires preloaded licensed weights and non-commercial permitted use or separate authorization.",
   "云端 Ideogram 需要 Hyperstack 或 DeepInfra SSH、原生 tela、缓存及授权权重。请配置图片运行环境。":"Cloud Ideogram needs Hyperstack or DeepInfra SSH, native tela, caching and licensed weights. Configure the image runtime.",
@@ -327,10 +329,8 @@ imageStudio.innerHTML = `
         <p id="imStatus" role="status"></p>
         <button type="button" id="imageTaskLog" title="查看当前图片的任务日志">查看日志</button>
       </div>
-      <div class="im-row" id="imRecoveryActions" hidden>
-        <button type="button" id="imRecovery" title="恢复提示词、参数和参考图，不会自动提交" hidden>恢复上次任务参数</button>
-        <button type="button" id="imReviewRecovery" hidden>查看未完成分栏</button>
-      </div>
+      <button type="button" id="imRecovery" title="恢复提示词、参数和参考图，不会自动提交" hidden>恢复上次任务参数</button>
+      <button type="button" id="imReviewRecovery" hidden>查看未完成分栏</button>
       <div class="im-row" id="imResumeRow" role="status" hidden><span id="imResumeSummary"></span><button type="button" id="imClearResume">取消续用</button></div>
       <progress id="imProgress" aria-label="图片采样进度" hidden></progress>
       <p id="imTiming" hidden></p>
@@ -447,7 +447,7 @@ function imH3LicenseFields(){
     license_user_region:$("imH3UserRegion").value,license_node_region:$("imH3NodeRegion").value}:{};
 }
 function imComputeMessage(){
-  return imRemote()?"云端图片生成 · 提交前确认上传和费用":"本机运行 · 不上传图片和提示词";
+  return imRemote()?(imComputeConfig()?"云端图片生成 · 提交前确认上传和费用":"图片云端环境待配置 · 尚未提交"):"本机运行 · 不上传图片和提示词";
 }
 function imBlockReason(submission=true){
   if(imState.resume&&!$("imSheet").checked)return "请保持人物设定图模式或取消续用。";
@@ -461,7 +461,7 @@ function imBlockReason(submission=true){
     const roles=imState.refs.map(imSheetRole);
     if(imSheetRoles.some(r=>r!=="wardrobe"&&roles.filter(x=>x===r).length>1))return "脸部、正面、左侧和背面各只能指定一张参考图";
   }
-  if(submission&&imRemote()&&!imComputeConfig())return "请先配置所选图片云端环境。不会切换视频环境，也不会启动任务。";
+  if(submission&&imRemote()&&!imComputeConfig())return "请点击「配置图片云端环境…」，为当前图片模式选择并应用运行环境；不会切换视频环境，也不会启动任务。";
   if(submission&&imRemote()){
     const c=imComputeConfig(),model=imModelChoice();
     if(model==="ideogram"&&(!c.tela||c.tela.image!=="ideogram"||c.tela.licensed!=="yes"||!c.cache))
@@ -502,6 +502,7 @@ function imControls() {
     $("imPath").textContent=$("imPath").title="DeepInfra · Qwen/Qwen-Image-3.0-Pro";
   }
   $("imComputeConfigure").hidden=!remote;
+  $("imComputeConfigure").textContent=remote&&!compute?"配置图片云端环境…":"配置云端环境…";
   $("imCompute").title="查看当前图片运行环境。不会更改视频计算资源。";
   $("imSteps").disabled = h3;
   $("imQuantize").closest(".im-pair").hidden = $("imAdvanced").hidden = h3;
@@ -523,7 +524,6 @@ function imControls() {
   const kv = $("imKV").checked;
   $("imRecovery").hidden = busy || imState.loading || !imState.unfinished;
   $("imReviewRecovery").hidden=busy||imState.loading||!imState.recoverable?.sheet_recovery;
-  $("imRecoveryActions").hidden=$("imRecovery").hidden&&$("imReviewRecovery").hidden;
   $("imResumeRow").hidden=!imState.resume||busy||imState.loading;
   if(imState.resume)$("imResumeSummary").textContent=document.documentElement.lang==="en"?
     `Reuse ${imState.resume.accepted.length}/4 approved views`:`续用已通过 ${imState.resume.accepted.length}/4 栏`;
@@ -1420,10 +1420,10 @@ function restoreImageSettings(p, recovery = false) {
   imageStudio.querySelector(".im-scroll").scrollTop = 0;
   if (imState.job) return;
   const changed = !imRemote()&&p.image_path && (p.image_engine==="h3" ? imState.h3 : p.image_engine==="ideogram"?imState.ideogram:imState.model)?.path !== p.image_path;
-  imNote(changed ? "已恢复提示词和参数。模型与上次不同，请检查模型路径。" :
+  imNote(imRemote()&&!imComputeConfig()?"已恢复参数 · 图片云端环境待配置，尚未提交":changed ? "已恢复提示词和参数。模型与上次不同，请检查模型路径。" :
     p.character_sheet?(imRemote()?"已恢复上次的云端设定图环境和参数 · 尚未提交":"已恢复上次的本机设定图参数 · 不会自动启动"):
     p.compute_provider==="unsupported"?"上次云端环境不支持当前图片工作台，请选择运行环境后再提交。已保留提示词和参数。":
-    "已恢复上次的图片环境和参数 · 尚未提交", !!changed||p.compute_provider==="unsupported");
+    "已恢复上次的图片环境和参数 · 尚未提交", (imRemote()&&!imComputeConfig())||!!changed||p.compute_provider==="unsupported");
   return true;
 }
 $("imReuse").onclick = () => restoreImageSettings(imState.selected);
@@ -1516,7 +1516,7 @@ $("imResumeRecovery").onclick=()=>{
   imState.resume=rec.sheet_recovery;
   $("imBatchCount").value="1";
   imControls();imRecoveryDialog.close();
-  imNote("只生成缺失视角 · 不重复已通过分栏");
+  imNote(imRemote()&&!imComputeConfig()?"已恢复参数 · 图片云端环境待配置，尚未提交":"只生成缺失视角 · 不重复已通过分栏",imRemote()&&!imComputeConfig());
 };
 $("imDiscardRecovery").onclick=async()=>{
   const rec=imReviewRecord;

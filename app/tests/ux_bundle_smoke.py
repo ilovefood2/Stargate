@@ -39,7 +39,13 @@ with tempfile.TemporaryDirectory(prefix="stargate-ux-smoke-") as tmp:
             assert api("tasks")["items"]==[] and api("history")["items"]==[]
             assert api("system")["ok"]
             assert b'workbench_ux.css' in get("index.html")
-            assert b'workspaceTools' in get("app.js") and b'loadCatalog' in get("app.js")
+            script=get("app.js").decode()
+            assert 'workspaceTools' in script and 'loadCatalog' in script
+            assert 'id="imRecoveryActions"' not in script
+            assert 'id="imRecovery"' in script and 'id="imReviewRecovery"' in script
+            assert "配置图片云端环境…" in script
+            css=get("style.css").decode()
+            assert ".im-footer > :is(#imRecovery,#imReviewRecovery){width:100%" in css
             assert b'#workflowSummary' in get("workbench_ux.css")
             print("PASS · actual bundled server, empty project setup, unified catalog, task/history, system and UI resources")
         finally:
