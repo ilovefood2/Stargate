@@ -16,6 +16,11 @@ LTX Video 0.9, Lightricks Ltd., 2B official Diffusers conversion, merged
 December 11, 2024. See LTX-Video-2B-v0.9-RAIL-M.txt. This checkpoint is for
 academic or research purposes only, not commercial use.
 
+LTX 2.5 22B Distilled, Lightricks Ltd., gated original BF16 split files.
+The inference code is Apache-2.0; model files are under LTX-2.x Community
+License Agreement (LTX-2.x-Community.txt). Users obtain legitimate access
+and preplace the five exact files themselves; no bundled model or token.
+
 MiniMax H3 is licensed under the MiniMax H3 Community License Agreement, Copyright © 2026 MiniMax. All Rights Reserved.
 Sulphur-3 is a derivative by SulphurAI (FusionCow); source
 https://huggingface.co/SulphurAI/Sulphur-3.

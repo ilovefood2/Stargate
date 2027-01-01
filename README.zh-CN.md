@@ -2,7 +2,7 @@
 
 **Built on a Mac. For Mac users.**  为 Mac 用户打造的本地优先 AI 视频与图片创作工作台。
 
-[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.43.0（Build 82）](https://github.com/ilovefood2/Stargate/releases/tag/v2.43.0) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
+[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.44.0（Build 83）](https://github.com/ilovefood2/Stargate/releases/tag/v2.44.0) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
 
 ![Stargate 2.37 Mac 工作台：示例画面、资源监控、生成参数与作品库](docs/workbench-v2.37.jpg)
 
@@ -568,6 +568,7 @@ StargateRender 使用 H3 引擎加载模型、应用 LoRA 并在 Metal 上生成
 
 - **MiniMax H3 FL2VA / Ref2VA、Remix、Singularity、HyperFlow：** 对应固定权重的标准 CUDA。自定义模型须有兼容且 SHA-256 固定的云端数据来源，不会冒用其他模型。Ref2VA BF16 为 80GB 级 Hyperstack 高清路线。
 - **Sulphur-3：** 本机 Q4，云端 Hyperstack BF16，遵守模型许可及地域限制。
+- **LTX 2.5 · 22B Distilled：** 现有 Hyperstack 标准 CUDA、48GB 级 BF16、71.12 GB 官方授权预置权重；专家模式文生、首帧、首尾帧、2–5张时序关键帧。双阶段 8+3、原生 1920×1088→1920×1080 无放大裁剪、24fps 无音轨，磁盘/CPU offload；[授权与配置](VIDEO_MODELS.md#ltx-25-22b-distilled)，实际推理性能待验证。
 - **Wan 2.1 / LTX-Video 2B：** Hyperstack 标准 CUDA（最低 24GB 级显存）；LTX v0.9 仅限学术/研究。
 - **HunyuanVideo / MAGI-2：** 受支持的 80GB 级 Hyperstack GPU，另有模型许可/临时盘容量及任务限制。
 - **Qwen-Image 2.1 / H3 Image：** 标准 CUDA；Hyperstack 支持自动四视角设定图（模型缓存必选，H3 Image 有独立许可）。

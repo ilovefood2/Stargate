@@ -30,6 +30,8 @@ SULPHUR_BF16={
 SULPHUR_MODELS=(SULPHUR,*SULPHUR_BF16)
 VACE="wan_vace_14b"
 WAN22="wan22_ti2v_5b"
+LTX25="ltx25_distilled_22b"
+LTX25_SIZES={"preview":(320,192),"480":(832,512),"720":(1280,768),"1080":(1920,1088)}
 LOCAL_MODELS=tuple(k for k,m in MODELS.items() if m["local"])
 DEFAULTS={k:BASE/MODELS[k]["slug"] for k in LOCAL_MODELS}
 DEFAULTS["sulphur3"]=BASE/"Sulphur-3"/SULPHUR_LOCAL["file"]
@@ -40,13 +42,15 @@ COUNTRIES=frozenset("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE
 EU=frozenset("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE AX GF GP MQ RE YT MF".split())
 US=frozenset("US AS GU MP PR UM VI".split())
 REGION_DENIED={"hunyuan":EU|{"GB","KR"},"sulphur":EU|US|{"GB","KR"},"h3image":EU|US|{"GB","KR"}}
-LICENSE_SCOPE={"hunyuan":"hunyuan-community-permitted-use","sulphur":"minimax-h3-community-permitted-use","ltx":"ltx-0.9-rail-m-academic-research","h3image":"minimax-h3-image-community-permitted-use"}
+LICENSE_SCOPE={"hunyuan":"hunyuan-community-permitted-use","sulphur":"minimax-h3-community-permitted-use","ltx":"ltx-0.9-rail-m-academic-research","h3image":"minimax-h3-image-community-permitted-use",LTX25:"ltx-2-x-community-permitted-use"}
 LICENSE_FIELDS=frozenset(("license_region_confirmed","license_use_confirmed","license_user_region","license_node_region","license_use"))
 
 def license_scope(p,key,remote):
     if key not in LICENSE_SCOPE:return None
     require(p.get("license_use_confirmed") is True,"请先阅读并确认此模型完整许可条款")
-    if key=="ltx":
+    if key==LTX25:
+        require(p.get("license_use")=="license_permitted","请确认 LTX-2.x 完整许可及合法用途（含商业条件）")
+    elif key=="ltx":
         require(p.get("license_use")=="academic_research","LTX-Video 2B v0.9 仅限学术或研究用途，不可商用")
     else:
         permitted=COUNTRIES-REGION_DENIED[key]
@@ -173,17 +177,19 @@ def catalog(cfg=None,remote=False):
     for key,m in MODELS.items():
         s=states[key]
         models.append(dict(name=key,label=m["label"],family="video-diffusers",variant="t2v",
-                           modes=["t2v","i2v","flf2v","ref2v"] if key==VACE else ["t2v","i2v"] if key in ("ltx",WAN22) else ["t2v"],
-                           format="diffusers",path="CUDA (on demand)" if remote else s["path"],
+                           modes=["t2v","i2v","flf2v","ref2v"] if key in (VACE,LTX25) else ["t2v","i2v"] if key in ("ltx",WAN22) else ["t2v"],
+                           format="native LTX" if key==LTX25 else "diffusers",path=("CUDA · licensed weights" if key==LTX25 else "CUDA (on demand)") if remote else s["path"],
                            available=remote or s["ready"],local=s["local"],local_ready=s["ready"],
                            verified=s["verified"],present=s["present"],bytes=total(m),size_gb=round(total(m)/g.GIB,2),
-                           fps=m["fps"],license=m["license"],steps=m["steps"]))
+                           fps=m["fps"],license=m["license"],steps=m["steps"],gated=bool(m.get("gated"))))
     return models
 
 
 def check_cloud(cfg,key):
     import ssh_node
     require(not cfg.get("tela"),"请选择标准 CUDA 节点")
+    if key==LTX25:
+        require(cfg["provider"]=="hyperstack" and cfg.get("cache") is True,"LTX 2.5 需要 Hyperstack 标准 CUDA、独立磁盘和授权预置权重，不自动下载")
     if cfg["provider"] not in ssh_node.PROVIDERS:
         require(cfg["provider"] in ("colab","modal","runpod") and "node_id" not in cfg and cfg["gpu"]!="T4",
                 "请选择已支持的标准 CUDA 节点")
@@ -195,7 +201,9 @@ def check_cloud(cfg,key):
     node=ssh_node.saved(cfg["provider"])
     card=next((c for c in (node or {}).get("cards",[]) if c["uuid"]==link["uuid"] and c["gpu"]==cfg["gpu"]),None)
     require(card is not None and cfg["gpu"]!="T4","请使用经验证、支持 BF16 的 CUDA GPU")
-    if key in ("hunyuan","sulphur_bf16"):
+    if key==LTX25:
+        require(card["total"]>=44*1024 and card["driver"]>=570,"LTX 2.5 需要至少 48GB 级 BF16 CUDA GPU 和 570+ 驱动")
+    elif key in ("hunyuan","sulphur_bf16"):
         require(card["total"]>=76*1024 and cfg["gpu"] in ("A100","H100","H200"),
                 "HunyuanVideo / Sulphur BF16 需要已验证的 80GB 级 A100/H100/H200")
     else:
@@ -204,11 +212,34 @@ def check_cloud(cfg,key):
 
 def weights(key):
     m=MODELS[key]
-    return dict(video_diffusers=dict(repo=m["repo"],revision=m["revision"],size=total(m),
-                 files={n:digest for n,(_,digest) in m["files"].items()},exact_files=True))
+    row=dict(repo=m["repo"],revision=m["revision"],size=total(m),files={n:digest for n,(_,digest) in m["files"].items()},exact_files=True)
+    if key==LTX25:row.update(gated=True,file_sizes={n:size for n,(size,_) in m["files"].items()})
+    return dict(video_diffusers=row)
 
 
 VACE_FIELDS={"vace_mode","last_image_path","refs","negative_prompt","guidance","conditioning_scale"}
+LTX25_FIELDS={"ltx25_mode","ltx25_offload","ltx25_strength","last_image_path","refs"}
+
+def ltx25_inputs(p,media):
+    mode=p.get("ltx25_mode","i2v" if p.get("image_path") else "t2v")
+    require(mode in ("t2v","i2v","flf2v","ref2v"),"LTX 2.5 模式无效")
+    first,last=p.get("image_path"),p.get("last_image_path")
+    require(bool(first)==(mode in ("i2v","flf2v")) and bool(last)==(mode=="flf2v"),"请核对首尾关键帧")
+    refs=p.get("refs")
+    if mode=="ref2v":
+        require(type(refs) is dict and set(refs)<={"images","videos","audios"} and not refs.get("videos") and not refs.get("audios"),"LTX 2.5 时序关键帧仅接收图片")
+        pics=refs.get("images")
+        require(type(pics) is list and 2<=len(pics)<=5,"请选择按时间排序的 2–5 张关键帧图片")
+    else:
+        require(not refs,"当前模式不接收额外参考素材")
+        pics=[x for x in (first,last) if x]
+    require(all(type(x) is str and Path(x).suffix.lower() in (".jpg",".jpeg",".webp",".png") for x in pics),"关键帧图片格式无效")
+    require(len(set(pics))==len(pics),"关键帧不可重复")
+    paths=[str(media(x)) for x in pics]
+    require(all(0<Path(x).stat().st_size<=64*1024**2 for x in paths),"关键帧图片超过 64 MiB 或不可用")
+    strength=p.get("ltx25_strength",0.8);offload=p.get("ltx25_offload","disk")
+    require(type(strength) in (float,int) and .1<=strength<=1 and offload in ("disk","cpu"),"LTX 2.5 关键帧强度或 offload 无效")
+    return dict(ltx25_mode=mode,ltx25_strength=strength,ltx25_offload=offload,images=paths)
 
 
 def vace_inputs(p,media,seconds):
@@ -258,31 +289,36 @@ def resolve(data,media,cloud=None):
     require(isinstance(key,str) and key in MODELS and p.get("mode")=="diffusers_video","视频模型无效")
     m=MODELS[key]
     require(set(p)<=({"mode","prompt","seed","resolution","portrait","seconds","steps","image_path",
-                     "duration_mode","quality","width","height","length","sampler_name","output_width","output_height"}|LICENSE_FIELDS|(VACE_FIELDS if key==VACE else set()))
+                     "duration_mode","quality","width","height","length","sampler_name","output_width","output_height"}|LICENSE_FIELDS|(VACE_FIELDS if key==VACE else LTX25_FIELDS if key==LTX25 else set()))
             and p.get("duration_mode","manual")=="manual" and not data.get("auto_face") and not data.get("auto_relay"),
             "此模型不能使用 H3 专属参数")
     text=p.get("prompt")
     require(type(text) is str and 0<len(text.strip())<=4000 and "\0" not in text,"请输入提示词，最多 4000 字")
     steps,seconds,seed=p.get("steps"),p.get("seconds"),p.get("seed",-1)
     require(type(steps) is int and 4<=steps<=60 and type(seconds) in (int,float) and 0<seconds<=5,"单次采样时长需大于零且不超过 5 秒，采样 4–60 步")
+    if key==LTX25:require(steps==11,"LTX 2.5 Distilled 固定 8+3 次去噪")
     require(type(seed) is int and -1<=seed<2**31,"种子无效")
     if seed<0:seed=secrets.randbelow(2**31)
     res=p.get("resolution");portrait=p.get("portrait",False)
-    require(type(res) is str and res in SIZES and type(portrait) is bool,"尺寸无效")
+    require(type(res) is str and res in (LTX25_SIZES if key==LTX25 else SIZES) and type(portrait) is bool,"尺寸无效")
     require(key!="wan21" or res!="720","Wan 2.1 1.3B 使用 480p 或预览")
     quality=p.get("quality","native")
-    require(quality in ("native","1080") or key==WAN22 and res=="720" and quality=="720","请选择原始尺寸、适用的 720p 无缩放裁剪或 1080p")
-    w,h=(1280,720 if key==VACE else 736) if key in (VACE,WAN22) and res=="720" else SIZES[res];w,h=(h,w) if portrait else (w,h)
+    require(quality in ("native","1080") or key in (WAN22,LTX25) and res=="720" and quality=="720","请选择原始尺寸、适用的 720p 无缩放裁剪或 1080p")
+    if key==LTX25:
+        require(seconds<=(3 if res=="1080" else 5),"LTX 2.5 1080p 验证阶段单次最多 3 秒")
+        require(quality=="native" or quality==res and res in ("720","1080"),"LTX 2.5 仅输出原始尺寸或同级无放大裁剪")
+    w,h=LTX25_SIZES[res] if key==LTX25 else (1280,720 if key==VACE else 736) if key in (VACE,WAN22) and res=="720" else SIZES[res];w,h=(h,w) if portrait else (w,h)
     vace=vace_inputs(p,media,seconds) if key==VACE else None
-    image=None if vace else p.get("image_path")
+    ltx25=ltx25_inputs(p,media) if key==LTX25 else None
+    image=None if vace or ltx25 is not None else p.get("image_path")
     require(not image or key in ("ltx",WAN22) and type(image) is str and Path(image).suffix.lower() in (".jpg",".jpeg",".webp",".png"),
             "此系列仅 LTX-Video 与 Wan 2.2 TI2V 支持首帧")
-    images=[str(media(image))] if image else []
+    images=ltx25["images"] if ltx25 is not None else [str(media(image))] if image else []
     if images:require(Path(images[0]).stat().st_size<=64*1024**2,"首帧图片不能超过 64 MiB")
     accepted=license_scope(p,key,bool(cloud))
     if cloud:check_cloud(cloud,key)
     else:
-        require(m["local"],"Wan 2.2 TI2V 5B 请选择标准 CUDA 云端 GPU" if key==WAN22 else "HunyuanVideo 原版仅支持指定的 80GB 云端 GPU")
+        require(m["local"],"LTX 2.5 请选择 Hyperstack 标准 CUDA" if key==LTX25 else "Wan 2.2 TI2V 5B 请选择标准 CUDA 云端 GPU" if key==WAN22 else "HunyuanVideo 原版仅支持指定的 80GB 云端 GPU")
         require(res!="720" and seconds<=3,"本机支持预览或 480p，最多 3 秒")
         status=local_status()[key]
         require(status["ready"],"请确认模型目录完整校验且本机 video-mps 环境已安装")
@@ -305,6 +341,10 @@ def resolve(data,media,cloud=None):
         elif quality=="1080":out=(1080,1920) if portrait else (1920,1080)
         spec.update(sampler="UniPC",output_width=out[0],output_height=out[1])
         p.update(sampler_name="UniPC",output_width=out[0],output_height=out[1])
+    if ltx25 is not None:
+        out=(w,h) if quality=="native" else ((720,1280) if portrait else (1280,720)) if quality=="720" else ((1080,1920) if portrait else (1920,1080))
+        spec.update(ltx25,sampler="LTX Distilled 8+3",output_width=out[0],output_height=out[1])
+        p.update(sampler_name="LTX Distilled 8+3",output_width=out[0],output_height=out[1],**{k:ltx25[k] for k in ("ltx25_mode","ltx25_strength","ltx25_offload")})
     if vace:
         spec.update(vace,sampler="UniPC")
         p.update(sampler_name="UniPC",**{k:vace[k] for k in ("vace_mode","guidance","conditioning_scale","negative_prompt")})
@@ -316,7 +356,7 @@ def resolve(data,media,cloud=None):
 
 def review(s):
     m=MODELS[s["family"]]
-    gb=round(total(m)/1e9,2)
+    gb=0 if s["family"]==LTX25 else round(total(m)/1e9,2)
     notes=[f"{m['repo']} · {gb} GB · {s['fps']} fps · silent video / 无内置音轨",
            "确认后节点按需下载并校验固定版本权重。首次安装和校验计入任务时限，缓存取决于当前环境设置。 / The node fetches verified weights. Cache life depends on the environment."]
     if s["family"]==WAN22:
@@ -327,6 +367,11 @@ def review(s):
     if s["family"]=="ltx":
         notes.append("LTX-Video 2B v0.9 · RAIL-M · 仅学术/研究用途 · 不可商用。 / Academic or research use only, not commercial.")
     uploads=["首帧 / First frame"] if s["images"] else []
+    if s["family"]==LTX25:
+        notes=[f"{m['repo']} · 71.115 GB · 官方许可预置权重（不自动下载） / Gated, preloaded only",
+               f"两阶段 8+3 · BF16 · {s['ltx25_offload']} offload · 24 fps · {s['width']}×{s['height']} → {s['output_width']}×{s['output_height']} (crop only/no upscale) · 无音轨 / no audio",
+               "LTX 2.x Community License：已确认合法用途，模型本身需在 Hugging Face 本人接受条款并预置。48GB GPU 实测性能待验证；首次隔离环境安装和权重 SHA-256 校验计入任务时限。 / Gated license; preloaded weights, first setup and SHA verification count toward timeout. 48GB performance not yet live-validated."]
+        uploads=[f"时序关键帧 / Timeline keyframes × {len(s['images'])} · {s['ltx25_strength']}"] if s["images"] else []
     if s["family"]==VACE:
         uploads=[]
         if s["images"]:uploads.append(("参考图 / References" if s["vace_mode"]=="ref2v" else "关键帧 / Keyframes")+f" × {len(s['images'])}")
@@ -346,6 +391,10 @@ def part(s,batch):
         data.update({k:s[k] for k in ("vace_mode","guidance","conditioning_scale","negative_prompt")})
         data["pictures"]=[batch.asset(image,"image") for image in s["images"]]
         data["clips"]=[batch.asset(path,"vace",s["frames"]) for path,_ in s["videos"]]
+    elif s["family"]==LTX25:
+        names=[batch.asset(image,"image") for image in s["images"]]
+        n=len(names);indices=[0] if n==1 else [round(i*(s["frames"]-1)/(n-1)) for i in range(n)] if n else []
+        data.update(ltx25_offload=s["ltx25_offload"],ltx25_mode=s["ltx25_mode"],keyframes=[dict(image=name,index=i,strength=s["ltx25_strength"]) for name,i in zip(names,indices)])
     elif s["images"]:data["image"]=batch.asset(s["images"][0],"image")
     return data
 
@@ -388,12 +437,14 @@ def render(s,dest,expected=None):
         # Diffusion requires 4n+1 frames. Keep both generated endpoints in
         # the exact-duration 4n-frame export when the user supplied a tail.
         output_frames=round(s["seconds"]*s["fps"])
-        if s.get("vace_mode")=="flf2v":
+        if s.get("vace_mode")=="flf2v" or s.get("ltx25_mode") in ("flf2v","ref2v"):
             filters += [f"select='lt(n,{output_frames-1})+eq(n,{s['frames']-1})'",f"setpts=N/({s['fps']}*TB)"]
         if s["quality"]=="720":
-            require(s["family"]==WAN22,"无效的 720p 裁剪")
+            require(s["family"] in (WAN22,LTX25),"无效的 720p 裁剪")
             filters.append(f"crop={s['output_width']}:{s['output_height']},setsar=1")
-        if s["quality"]=="1080":
+        if s["quality"]=="1080" and s["family"]==LTX25:
+            filters.append(f"crop={s['output_width']}:{s['output_height']},setsar=1")
+        elif s["quality"]=="1080":
             w,h=(1920,1080) if s["width"]>=s["height"] else (1080,1920)
             filters.append(f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1")
         args=["-vf",",".join(filters)] if filters else []
@@ -402,7 +453,7 @@ def render(s,dest,expected=None):
         g.ff("-i",native,"-an",*args,"-frames:v",str(output_frames),"-c:v","libx264","-pix_fmt","yuv420p","-crf","14","-movflags","+faststart",movie)
         info,duration,audio=g.probe(movie)
         require(not audio and abs(duration-s["seconds"])<.065 and Fraction(info["avg_frame_rate"])==s["fps"],"成片时长或帧率不符")
-        if s["family"]==WAN22:require((info["width"],info["height"])==(s["output_width"],s["output_height"]),"Wan 2.2 成片尺寸不符")
+        if s["family"] in (WAN22,LTX25):require((info["width"],info["height"])==(s["output_width"],s["output_height"]),"成片尺寸不符")
         g.check_stop();movie.replace(dest/"video.mp4");g.say("RESULT "+str(dest/"video.mp4"))
 
 

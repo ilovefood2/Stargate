@@ -165,19 +165,40 @@ def probe(body):
     return dict(node=node)
 
 
+def ltx25_access(body):
+    import cloud
+    require(type(body) is dict and set(body)=={"node_id","index","gpu"} and
+            type(body["node_id"]) is str and type(body["index"]) is int and type(body["gpu"]) is str,
+            "请选择已确认的 Hyperstack 节点")
+    target=lookup(dict(body,provider="hyperstack"))["target"]
+    try:
+        p=subprocess.run([cloud.BIN/"python","-IB",Path(__file__).with_name("deepinfra_ssh.py"),
+                          "storage","hyperstack"],input=json.dumps(dict(target=target,plan={"kind":"ltx25_access"})),
+                         text=True,env=g.CLEAN,capture_output=True,timeout=45)
+        data=json.loads(p.stdout)
+    except (OSError,subprocess.TimeoutExpired,ValueError):raise ValueError("无法核对官方权重访问权限") from None
+    require(type(data) is dict,"授权状态无效")
+    if data.get("error"):raise ValueError(data["error"])
+    require(set(data)=={"access","preloaded"} and data["access"] in
+            ("verified","unverified","no_session","gated","unavailable","cli_missing","storage_unavailable")
+            and type(data["preloaded"]) is bool,"授权状态无效")
+    return data
+
 def licensed_preflight(cfg,spec):
     import cloud,ssh_runner
     target=lookup(cfg)["target"]
     rows=ssh_runner.licensed_manifest(spec["weights"])
-    require(rows and cfg["cache"],"Ideogram 云端需要已授权预置权重及模型缓存")
-    payload=dict(target=target,plan=dict(kind="licensed_tela",weights=rows))
+    native=spec.get("family")=="ltx25_distilled_22b"
+    require(rows and cfg["cache"],"授权模型需要预置权重及模型缓存")
+    payload=dict(target=target,plan=dict(kind="licensed_ltx25" if native else "licensed_tela",weights=rows))
+    if native:payload["plan"]["offload"]=spec["ltx25_offload"]
     try:
         p=subprocess.run([cloud.BIN/"python","-IB",Path(__file__).with_name("deepinfra_ssh.py"),
                           "storage",cfg["provider"]],input=json.dumps(payload),text=True,env=g.CLEAN,
                          capture_output=True,timeout=45)
         data=json.loads(p.stdout)
     except (OSError,subprocess.TimeoutExpired,ValueError):
-        raise ValueError("无法核对节点上授权的 Ideogram 权重；未提交任务") from None
+        raise ValueError("无法核对节点上的授权模型权重；未提交任务") from None
     require(isinstance(data,dict),"远端许可权重状态无效")
     if data.get("error"):raise ValueError(data["error"])
     require(data.get("ready") is True and type(data.get("free")) is int and data["free"]>=0,"远端许可权重状态无效")

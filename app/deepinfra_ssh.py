@@ -47,6 +47,9 @@ ERRORS={
     "workspace_space":"独立临时盘剩余空间不足，未开始生成。查看日志中的实际需要和剩余 GiB；请选择更大临时盘或较小模型。",
     "weight_storage":"模型缓存剩余空间不足。查看日志中的实际需要和剩余 GiB；保留已下载文件。",
     "weight_access":"模型来源拒绝匿名访问或需要许可。请核对官方模型许可与公开访问状态；不会绕过访问限制。",
+    "ltx25_missing":"LTX 2.5 官方许可权重尚未预置于独立临时盘：/ephemeral/data/stargate-ssh-v1/models/69ecadd4932572caf956135d41cbcdbd697aa442/。请由持有官方授权的用户下载指定五份文件；不会自动下载或上传受限权重。未提交任务。",
+    "ltx25_gpu":"LTX 2.5 需要 48GB 级 GPU、570+ 驱动，且实际空闲显存至少 40 GiB；未上传素材。",
+    "ltx25_ram":"当前可用系统内存不足。磁盘 offload 需至少 24 GiB，CPU offload 需至少 64 GiB；请改为磁盘 offload 或具备更多 RAM 的已授权节点。",
     "licensed_missing":"已授权的 Ideogram 三份固定版本权重尚未在该 SSH 节点私有缓存中完整预置。请按官方许可自行取得并放入 ~/.cache/stargate-ssh-v1/models/tela/ 对应版本及文件路径；不会自动上传本机权重或下载受限文件。未提交任务。",
     "weight_source":"固定版本模型文件不存在或来源已变更。请核对公开来源，不会自动改用其他模型。",
     "weight_network":"模型来源连接失败、超时或网络中断；已下载的缓存保留，可在网络恢复后重试。",
@@ -174,6 +177,10 @@ class Connection:
                 line=message(stream.readline(4096))
                 if not line.startswith(b"SG_STORAGE "):raise Error("无法验证节点临时盘")
                 info=json.loads(line[11:])
+                if (plan or {}).get("kind")=="ltx25_access":
+                    if type(info) is not dict or set(info)!={"access","preloaded"} or info["access"] not in ("verified","unverified","no_session","gated","unavailable","cli_missing","storage_unavailable") or type(info["preloaded"]) is not bool:
+                        raise Error("授权状态无法验证")
+                    return info
                 fields={"ready","free","required","reusable","total","reserve"} if (plan or {}).get("kind")=="workspace" else {"ready","free"}
                 if (type(info) is not dict or set(info)!=fields or type(info["ready"]) is not bool
                         or any(type(info[k]) is not int or info[k]<0 for k in fields-{"ready"})):
@@ -190,6 +197,7 @@ class Connection:
                  index=cfg["index"],uuid=link["uuid"],gpu=cfg["gpu"],storage=cfg.get("storage",""))
         if cfg.get("storage")=="workspace":req["capacity"]=cfg["capacity"]
         if cfg.get("licensed"):req["licensed"]=cfg["licensed"]
+        if cfg.get("licensed_offload"):req["licensed_offload"]=cfg["licensed_offload"]
         if cfg.get("tela"):
             req["tela"]=True
             if cfg["tela"].get("warm")=="90":req["warm"]=True

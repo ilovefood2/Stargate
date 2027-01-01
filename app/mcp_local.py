@@ -27,13 +27,15 @@ FIELDS={
     "media":{"type":"array","maxItems":9,"uniqueItems":True,"items":{"type":"string"},
              "description":"Media IDs in order. First/last frames need images. References can mix images, videos and audio."},
     "seconds":{"type":"number","minimum":1,"maximum":15,"default":5.2},
-    "width":{"type":"integer","multipleOf":32,"minimum":192,"maximum":1344,"default":960},
-    "height":{"type":"integer","multipleOf":32,"minimum":192,"maximum":1344,"default":544},
+    "width":{"type":"integer","multipleOf":32,"minimum":192,"maximum":1920,"default":960},
+    "height":{"type":"integer","multipleOf":32,"minimum":192,"maximum":1920,"default":544},
     "seed":{"type":"integer","minimum":-1,"maximum":2147483647,"default":-1},
     "pika":{"type":"boolean","description":"Ref2VA 6-step Pika Euler only. Otherwise use native 20 steps."},
     "runtime":{"type":"string","enum":["local","hyperstack"],"description":"Explicit runtime request, never selects or rents a node."},
     "gpu":{"type":"string","maxLength":32,"description":"Required exact configured GPU for cloud draft, e.g. A6000."},
-    "steps":{"type":"integer","minimum":4,"maximum":60,"description":"Wan 2.2 TI2V only; default 50."}
+    "steps":{"type":"integer","minimum":4,"maximum":60,"description":"Wan 2.2 TI2V (default 50) or LTX 2.5 fixed 11 (8+3)."},
+    "offload":{"type":"string","enum":["cpu","disk"],"description":"LTX 2.5 BF16 only; disk recommended for RAM-constrained servers."},
+    "strength":{"type":"number","minimum":0.1,"maximum":1,"description":"LTX 2.5 timeline keyframe conditioning strength (default 0.8)."}
 }
 TOOLS={
     "list_models":"Available video checkpoints, LoRA IDs and encoders. No file paths.",
@@ -76,9 +78,9 @@ def models(app):
     # Local rows keep their old meaning for callers; cloud-only models are
     # separately marked. Never return endpoints, paths, credentials or node IDs.
     def safe(m):
-        return {k:m[k] for k in ("name","variant","family","preferred","remix","format","modes","fps","steps","local","size_gb","license") if k in m}
+        return {k:m[k] for k in ("name","variant","family","preferred","remix","format","modes","fps","steps","local","size_gb","license","gated") if k in m}
     local=[safe(m) for m in data["models"] if m["available"]]
-    cloud=[dict(safe(m),runtime="hyperstack",on_demand=True)
+    cloud=[dict(safe(m),runtime="hyperstack",on_demand=not m.get("gated"))
            for m in remote["models"] if m["family"]=="video-diffusers" and m["available"]]
     return dict(models=local,cloud_models=cloud,
                 loras=[{k:m.get(k) for k in ("name","variant","steps","pika","extra")}
@@ -94,8 +96,18 @@ def draft(app,args):
     check(isinstance(text,str) and 0<len(text.strip())<=4000 and "\0" not in text)
     text.encode("utf-8")
     wan22=args.get("model")=="wan22_ti2v_5b"
+    ltx25=args.get("model")=="ltx25_distilled_22b"
+    if not ltx25:check(not {"offload","strength"}.intersection(args),"These fields are LTX 2.5 only")
     runtime=args.get("runtime","local")
-    if wan22:
+    if ltx25:
+        check(runtime=="hyperstack","LTX 2.5 requires explicitly selected Hyperstack standard CUDA")
+        gpu=args.get("gpu")
+        check(isinstance(gpu,str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}",gpu),"Specify the exact configured GPU")
+        check(args.get("pika",False) is False and args.get("steps",11)==11 and type(args.get("steps",11)) is int,"LTX 2.5 fixed 8+3 denoise")
+        offload=args.get("offload","disk");strength=args.get("strength",0.8)
+        check(offload in ("cpu","disk") and type(strength) in (int,float) and .1<=strength<=1,"Invalid LTX weight offload or strength")
+        defaults=dict(width=1920,height=1088,seconds=2,seed=-1)
+    elif wan22:
         check(runtime=="hyperstack" and mode in ("t2v","i2v"),"Wan 2.2 TI2V needs an explicitly selected Hyperstack standard CUDA runtime")
         gpu=args.get("gpu")
         check(isinstance(gpu,str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}",gpu),"Specify the exact configured GPU")
@@ -110,7 +122,8 @@ def draft(app,args):
     for key,n in q.items():
         f=FIELDS[key]
         check((type(n) is int or key=="seconds" and type(n) is float) and f["minimum"]<=n<=f["maximum"])
-    check(q["width"]%32==q["height"]%32==0 and q["width"]*q["height"]<=1344*768 and (wan22 or min(q["width"],q["height"])>=256))
+    if ltx25:check(q["width"]%64==q["height"]%64==0 and (max(q["width"],q["height"]),min(q["width"],q["height"])) in ((320,192),(832,512),(1280,768),(1920,1088)))
+    else:check(q["width"]%32==q["height"]%32==0 and q["width"]*q["height"]<=1344*768 and (wan22 or min(q["width"],q["height"])>=256))
     ref=mode=="ref2v"
     selected=args.get("media",[])
     check(isinstance(selected,list) and len(selected)<=9 and all(isinstance(s,str) for s in selected)
@@ -120,6 +133,7 @@ def draft(app,args):
     groups={k:[s for s in selected if lookup[s]["kind"]==k] for k in ("image","video","audio")}
     images,videos,audios=groups.values()
     if ref:
+        if ltx25:check(2<=len(images)<=5 and not videos and not audios,"Choose 2–5 ordered timeline keyframe images")
         check((images or videos) and len(videos)<=4 and len(audios)<=3,"References need images or video")
         q["refs"]=dict(images=images,videos=[dict(video=v) for v in videos],audios=audios)
     else:
@@ -127,6 +141,16 @@ def draft(app,args):
         if images:q["image_path"]=images[0]
         if len(images)==2:q["last_image_path"]=images[1]
     data=models(app)
+    if ltx25:
+        check(any(m["name"]==args["model"] for m in data["cloud_models"]),"LTX 2.5 unavailable")
+        dims=(max(q["width"],q["height"]),min(q["width"],q["height"]))
+        sizes={(320,192):"preview",(832,512):"480",(1280,768):"720",(1920,1088):"1080"}
+        res=sizes[dims]
+        check(q["seconds"]<=(3 if res=="1080" else 5),"LTX native 1080p up to 3s, other shapes up to 5s")
+        q.update(model=args["model"],mode="diffusers_video",ltx25_mode=mode,ltx25_offload=offload,ltx25_strength=strength,
+                 resolution=res,portrait=q["width"]<q["height"],quality=res if res in ("720","1080") else "native",
+                 prompt=text.strip(),sampler_name="LTX Distilled 8+3",steps=11,duration_mode="manual",requested_runtime=runtime,requested_gpu=gpu)
+        return q
     if wan22:
         check(any(m["name"]==args["model"] for m in data["cloud_models"]),"Wan 2.2 TI2V unavailable")
         dims=(max(q["width"],q["height"]),min(q["width"],q["height"]))

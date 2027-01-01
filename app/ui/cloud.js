@@ -875,6 +875,7 @@ const videoCloud = (() => {
     return api("/api/storyboard-batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,cloud:request.provider==="local"?{provider:"local"}:request})});
   }
   return {submit,prepareStoryboard,usesWorkbench,engine,
+    ltx25Access:()=>{if(selected.provider!=="hyperstack"||selected.tela||!selected.node_id)throw Error(tr("请选择并验证 Hyperstack 标准 CUDA 节点。","Select and verify a Hyperstack standard CUDA node."));return post("ltx25-access",{node_id:selected.node_id,index:selected.index,gpu:selected.gpu})},
     configureSulphur:()=>openCompute(false,null,false,null,true),tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
     publicTarget:()=>({provider:selected.provider,gpu:selected.gpu,standard:!selected.tela,cache:!!selected.cache}),
     selectionKey:()=>[selected.provider,selected.gpu,selected.node_id,selected.node,selected.index,selected.tela].join("|"),imageConfig,chooseImage,configureImage:(provider,sheet=false,model=null)=>openCompute(false,provider,sheet,model)};

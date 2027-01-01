@@ -97,7 +97,7 @@
       const ids=r?[...r.images,...r.videos.map(v=>v.video),...r.audios]:[s.image_path,s.last_image_path].filter(Boolean);
       set("Contents",[s.model,s.requested_runtime?("Hyperstack · "+s.requested_gpu+" · "+tr("需先选同一节点","Select the matching node first")):"",
           s.mode+" · "+s.width+" × "+s.height+" · "+s.seconds+" s · "+
-          (s.lora_name?"Pika · ":"")+(s.mode==="diffusers_video"?"UniPC ":"Euler ")+s.steps+" · Seed "+s.seed,...ids,"",s.prompt].filter(Boolean).join("\n"));
+          (s.lora_name?"Pika · ":"")+(s.mode==="diffusers_video"?(s.sampler_name||"Diffusers")+" ":"Euler ")+s.steps+" · Seed "+s.seed,...ids,"",s.prompt].filter(Boolean).join("\n"));
     }else set("Contents","");
   }
   async function request(action,id){

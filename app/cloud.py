@@ -330,7 +330,7 @@ def prepare(body, media):
         character_sheet.check_references(spec)
     account=None
     storage=None
-    if spec.get("tela") and spec["cloud"]["provider"] in ssh_node.PROVIDERS and any(
+    if spec["cloud"]["provider"] in ssh_node.PROVIDERS and any(
             row.get("gated") for row in spec.get("weights",{}).values()):
         ssh_node.licensed_preflight(spec["cloud"],spec)
     if spec["cloud"]["provider"] in ssh_node.PROVIDERS and ssh_node.storage_kind(spec):

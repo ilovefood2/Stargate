@@ -888,7 +888,7 @@ class Handler(BaseHTTPRequestHandler):
             if key=="duration":
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 return duration.plan(json.loads(self.rfile.read(size)),j.media)
-            if key in ("cloud/prepare","cloud/confirm","cloud/discard","cloud/usage","cloud/deepinfra","cloud/switch","cloud/ssh-probe","cloud/release","cloud/web","cloud/web-probe","cloud/public-check","cloud/forget-public"):
+            if key in ("cloud/prepare","cloud/confirm","cloud/discard","cloud/usage","cloud/deepinfra","cloud/switch","cloud/ssh-probe","cloud/ltx25-access","cloud/release","cloud/web","cloud/web-probe","cloud/public-check","cloud/forget-public"):
                 require(self.headers.get_content_type()=="application/json","请求格式无效")
                 body=json.loads(self.rfile.read(size))
                 require(isinstance(body,dict),"云端请求无效")
@@ -900,6 +900,9 @@ class Handler(BaseHTTPRequestHandler):
                     require(not body,"网页会话查询无效")
                     return cloud.web_query("list")
                 if key=="cloud/release":return release_colab(body)
+                if key=="cloud/ltx25-access":
+                    import ssh_node
+                    return ssh_node.ltx25_access(body)
                 if key=="cloud/ssh-probe":
                     import ssh_node
                     return ssh_node.probe(body)

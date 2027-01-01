@@ -26,6 +26,7 @@ import zipfile
 
 LIMIT = 16 << 30
 BLOCK = 1 << 20
+LTX25_LICENSED = [{'path': '69ecadd4932572caf956135d41cbcdbd697aa442/diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors', 'size': 42018190584}, {'path': '69ecadd4932572caf956135d41cbcdbd697aa442/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors', 'size': 995778752}, {'path': '69ecadd4932572caf956135d41cbcdbd697aa442/text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors', 'size': 26263858182}, {'path': '69ecadd4932572caf956135d41cbcdbd697aa442/vae/ltx-2.5-audio-vae-bf16.safetensors', 'size': 364866540}, {'path': '69ecadd4932572caf956135d41cbcdbd697aa442/vae/ltx-2.5-video-vae-bf16.safetensors', 'size': 1472223346}]
 SCRIPTS = {"worker.py","cuda_workbench.py","cuda_media.py","cuda_weights.py",
            "cuda_optim.py","cuda_reuse.py","encoder_merge.py"}
 
@@ -83,8 +84,11 @@ def read_request():
         raise Stop("header")
     if request.get("storage")=="workspace":validate_capacity(request.get("capacity"))
     if "licensed" in request:
-        if not request.get("tela") or request["cache"] is not True:raise Stop("packet")
-        validate_licensed(request["licensed"])
+        kind=validate_licensed(request["licensed"])
+        if request["cache"] is not True:raise Stop("packet")
+        if kind=="ltx25":
+            if request.get("tela") or request.get("storage")!="workspace" or request.get("licensed_offload") not in ("cpu","disk"):raise Stop("packet")
+        elif not request.get("tela") or "licensed_offload" in request:raise Stop("packet")
     return request
 
 
@@ -105,7 +109,7 @@ def receive_job(req,work):
         for entry in z.infolist():
             name=entry.filename
             if (entry.compress_type!=zipfile.ZIP_STORED or name in names or
-                not (name in SCRIPTS or name in ("job.json","tela_worker.py","tela_sm80.py","tela_session.py","state.safetensors","magi_fetch.py","magi_files.json","magi_install.sh","video_worker.py","moss_cuda.py") or
+                not (name in SCRIPTS or name in ("job.json","tela_worker.py","tela_sm80.py","tela_session.py","state.safetensors","magi_fetch.py","magi_files.json","magi_install.sh","video_worker.py","ltx25_worker.py","moss_cuda.py") or
                      re.fullmatch(r"input\d+\.(png|mp4|wav|latent)",name))):
                 raise Stop("packet")
             names.add(name)
@@ -130,8 +134,12 @@ def receive_job(req,work):
             or len(job.get("parts",[]))!=1 or job["parts"][0].get("mode")!="diffusers_video"):
         raise Stop("packet")
     if "video_worker.py" in names and not job.get("video_diffusers"):raise Stop("packet")
+    ltx25=bool(job.get("video_diffusers") and job["parts"][0].get("family")=="ltx25_distilled_22b")
+    if ("ltx25_worker.py" in names)!=ltx25:raise Stop("packet")
     rows=licensed_manifest(job.get("weights",{}))
     if rows!=req.get("licensed",[]):raise Stop("packet")
+    if ltx25 and (rows!=LTX25_LICENSED or req.get("licensed_offload")!=job["parts"][0].get("ltx25_offload")):raise Stop("packet")
+    if rows==LTX25_LICENSED and not ltx25:raise Stop("packet")
     return job
 
 
@@ -385,6 +393,8 @@ def capacity_manifest(weights):
     for item in weights.values():
         if item.get("merge"):
             rows.append(dict(path=item["sha256"]+".gguf",size=item["size"]))
+        elif item.get("gated") and "file_sizes" in item:
+            rows.extend(dict(path=item["revision"]+"/"+name,size=size) for name,size in item["file_sizes"].items())
         elif "files" in item:
             rows.append(dict(path=item["revision"],size=item["size"],members=sorted(item["files"])))
         else:rows.append(dict(path=item["revision"]+"/"+item["file"],size=item["size"]))
@@ -461,27 +471,80 @@ def cache_stat(root,name):
 def licensed_manifest(weights):
     # Exact relative cache paths for gated weights, never a URL, credential,
     # local path or license acceptance claim.
-    rows=[dict(path="tela/"+item["revision"]+"/"+item["file"],size=item["size"])
-          for item in weights.values() if item.get("gated")]
+    rows=[]
+    for item in weights.values():
+        if not item.get("gated"):continue
+        if "files" in item:
+            if (item.get("repo")!="Lightricks/LTX-2.5" or item.get("revision")!="69ecadd4932572caf956135d41cbcdbd697aa442" or
+                    set(item.get("file_sizes",{}))!=set(item["files"])):raise Stop("packet")
+            rows.extend(dict(path=item["revision"]+"/"+name,size=size) for name,size in item["file_sizes"].items())
+        else:rows.append(dict(path="tela/"+item["revision"]+"/"+item["file"],size=item["size"]))
     rows.sort(key=lambda row:row["path"])
     if rows:validate_licensed(rows)
     return rows
 
 def validate_licensed(rows):
     validate_capacity(rows)
+    if rows==LTX25_LICENSED:return "ltx25"
     if len(rows)!=3 or not all(set(row)=={"path","size"} and
             re.fullmatch(r"tela/[a-f0-9]{40}/[A-Za-z0-9_./-]+[.]safetensors",row["path"]) for row in rows):
         raise Stop("packet")
+    return "tela"
 
-def licensed_status(rows):
-    validate_licensed(rows)
-    root=Path.home()/".cache"/WORKSPACE_NAME/"models"
+def host_available_ram():
+    try:
+        with open("/proc/meminfo") as f:return next(int(line.split()[1])<<10 for line in f if line.startswith("MemAvailable:"))
+    except (OSError,StopIteration,ValueError):raise Stop("ltx25_ram") from None
+
+def licensed_status(rows,offload=None):
+    kind=validate_licensed(rows)
+    if kind=="ltx25":
+        if offload not in ("cpu","disk"):raise Stop("packet")
+        info=ephemeral_status()
+        if not info["ready"]:raise Stop("ltx25_missing")
+        root=workspace_dir(EPHEMERAL/"data")/"models"
+        if host_available_ram()<(64 if offload=="cpu" else 24)*GIB:raise Stop("ltx25_ram")
+    else:root=Path.home()/".cache"/WORKSPACE_NAME/"models"
     # Read only: no directories, downloads or permissions changes in a
     # preflight. All exact hashes are subsequently checked in tela_worker.
     for row in rows:
         st=cache_stat(root,row["path"])
-        if st is None or st.st_size!=row["size"]:raise Stop("licensed_missing")
+        if st is None or st.st_size!=row["size"]:raise Stop("ltx25_missing" if kind=="ltx25" else "licensed_missing")
     return dict(ready=True,free=shutil.disk_usage(root).free)
+
+def ltx25_access():
+    """An explicit metadata-only check. Existing official HF session only.
+    No login, token output, file download, installation, or cache changes.
+    """
+    info=ephemeral_status()
+    if not info["ready"]:return dict(access="storage_unavailable",preloaded=False)
+    workspace=workspace_dir(EPHEMERAL/"data")
+    ready=all((st:=cache_stat(workspace/"models",row["path"])) is not None and st.st_size==row["size"]
+              for row in LTX25_LICENSED)
+    # Only our verified, isolated, previously installed venvs. Do not create
+    # a runtime or change auth settings just to check a gated model.
+    ver=f"py{sys.version_info.major}{sys.version_info.minor}"
+    candidates=[workspace/f"{flavor}-{ver}-{cuda}-291"/"bin/python"
+                for flavor in ("ltx25-native","video-diffusers") for cuda in ("cu128","cu130")]
+    py=next((p for p in candidates if private_existing(p.parent.parent) and p.is_file()),None)
+    if py is None:return dict(access="cli_missing",preloaded=ready)
+    code="""try:
+ from huggingface_hub import hf_hub_url,get_hf_file_metadata
+ from huggingface_hub.errors import LocalTokenNotFoundError
+ try:
+  meta=get_hf_file_metadata(hf_hub_url('Lightricks/LTX-2.5',filename='vae/ltx-2.5-audio-vae-bf16.safetensors',revision='69ecadd4932572caf956135d41cbcdbd697aa442'),token=True,timeout=10)
+  print('verified' if meta.size==364866540 else 'unverified')
+ except LocalTokenNotFoundError:print('no_session')
+ except Exception as e:
+  print('gated' if getattr(getattr(e,'response',None),'status_code',None) in (401,403) else 'unavailable')
+except ImportError:print('cli_missing')
+"""
+    try:
+        result=sp.run([str(py),"-IB","-c",code],capture_output=True,text=True,timeout=20)
+        status=result.stdout.strip()
+    except (OSError,sp.TimeoutExpired):status="unavailable"
+    if status not in ("verified","unverified","no_session","gated","unavailable","cli_missing"):status="unavailable"
+    return dict(access=status,preloaded=ready)
 
 def candidate_cached(root,row):
     if "members" not in row:
@@ -576,7 +639,7 @@ def render(req,job,work,storage,card,*,bf16_cache=None,bf16_scratch=None,legacy_
     abort=threading.Event()
     threading.Thread(target=monitor,args=(abort,),daemon=True).start()
     weights=job["weights"]
-    flavor="moss" if "moss" in weights else "video-diffusers" if job.get("video_diffusers") else "qwen" if "qwen" in weights else "swift" if "swift" in weights else "h3"
+    flavor="ltx25-native" if job.get("video_diffusers") and job["parts"][0].get("family")=="ltx25_distilled_22b" else "moss" if "moss" in weights else "video-diffusers" if job.get("video_diffusers") else "qwen" if "qwen" in weights else "swift" if "swift" in weights else "h3"
     cuda="cu130" if card["driver"]>=580 else "cu128"
     envname=f"{flavor}-py{sys.version_info.major}{sys.version_info.minor}-{cuda}-291"
     envdir=storage/envname
@@ -707,6 +770,7 @@ def _serve():
                and x["gpu"]==req["gpu"]),None)
     if not card:raise Stop("changed")
     if card["driver"]<(570 if req.get("tela") else 525):raise Stop("driver")
+    if req.get("licensed")==LTX25_LICENSED and (card["driver"]<570 or card["total"]<44*1024 or card["free"]<40*1024):raise Stop("ltx25_gpu")
     root=private_dir(Path.home()/".cache"/"stargate-ssh-v1")
     # Cache writes and environment setup are serialized for this Linux account.
     with (root/"render.lock").open("a") as lock:
@@ -714,7 +778,7 @@ def _serve():
         except BlockingIOError:raise Stop("busy") from None
         # A removed/replaced licensed cache must be caught before the
         # expensive media upload. Never fetch or change a gated weight.
-        if req.get("licensed"):licensed_status(req["licensed"])
+        if req.get("licensed"):licensed_status(req["licensed"],req.get("licensed_offload"))
         # Recheck immediately before upload; a new empty volume may be
         # initialized only now, after the user confirmed this render.
         workspace=None
@@ -786,7 +850,8 @@ if __name__=="__main__":
                 packet=plan.get("packet_bytes",0)
                 if type(plan.get("cache")) is not bool or type(packet) is not int or not 0<=packet<=LIMIT:raise Stop("packet")
                 info,_=workspace_status(plan.get("weights"),plan["cache"],packet)
-            elif plan.get("kind")=="licensed_tela":info=licensed_status(plan.get("weights"))
+            elif plan.get("kind") in ("licensed_tela","licensed_ltx25"):info=licensed_status(plan.get("weights"),plan.get("offload"))
+            elif plan=={"kind":"ltx25_access"}:info=ltx25_access()
             else:info=ephemeral_status()
             send("SG_STORAGE "+json.dumps(info,separators=(",",":")))
         elif sys.argv[1]=="render":serve()

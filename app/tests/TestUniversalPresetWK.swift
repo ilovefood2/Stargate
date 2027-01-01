@@ -18,7 +18,8 @@ window.fetch=async(url,req)=>({ok:true,json:async()=>{
  const route=url.split("/api/").pop();
  if(route==="models")return {models:[
  {name:"mock",variant:"fl2va",family:"minimax-h3",format:"gguf",available:true,label:"Mock H3",path:"fixture"},
- {name:"wan22_ti2v_5b",variant:"t2v",family:"video-diffusers",format:"diffusers",available:false,label:"Wan 2.2",local:false,modes:["t2v","i2v"],fps:24,steps:50,path:"fixture",size_gb:31.85}],paths:{}};
+ {name:"wan22_ti2v_5b",variant:"t2v",family:"video-diffusers",format:"diffusers",available:false,label:"Wan 2.2",local:false,modes:["t2v","i2v"],fps:24,steps:50,path:"fixture",size_gb:31.85},
+ {name:"ltx25_distilled_22b",variant:"t2v",family:"video-diffusers",format:"native LTX",available:false,label:"LTX 2.5",local:false,modes:["t2v","i2v","flf2v","ref2v"],fps:24,steps:11,path:"fixture",size_gb:66.23,gated:true}],paths:{}};
  if(route==="images")return {model:{label:"Qwen",bytes:1,path:"fixture"},h3:{bytes:1,path:"fixture"},ideogram:{bytes:1,path:"fixture"},moss:{bytes:1,path:"fixture",runtime:true},items:[]};
  return {items:[],presets:[],stars:[]};
 }});
@@ -37,6 +38,12 @@ let test="""
    pick("wan22_ti2v_5b","i2v");change("vmRes","720");change("vmQuality","720");change("vmSeed","42");
    const v=stargatePreset.capture("video");check(v.model==="wan22_ti2v_5b"&&v.controls.vmQuality==="720","Wan model");
    change("vmSeed","7");stargatePreset.apply(v);check($("vmSeed").value==="42","Wan roundtrip");
+   pick("ltx25_distilled_22b","i2v");change("vmRes","1080");change("vmQuality","1080");change("vmLtxOffload","disk");change("vmSeed","42");
+   const l=stargatePreset.capture("video");
+   check(l.family==="ltx25"&&l.controls.vmSteps==="11"&&l.controls.vmQuality==="1080","LTX 2.5 fixed native preset");
+   change("vmSeed","9");stargatePreset.apply(l);check($("vmSeed").value==="42"&&!$("vmLicenseCheck").checked,"LTX 2.5 roundtrip without consent");
+   $("vmLtxAccess").open=true;
+   for(const id of ["vmLtxOfficial","vmLtxTokens","vmLtxAccessCheck"]){const e=$(id);e.scrollIntoView({block:"nearest"});const r=e.getBoundingClientRect();check(r.width>0&&r.left>=-1&&r.right<=innerWidth+1,"compact model license control "+id)}
    pick("magi2_qtip_2bit","t2v");change("miSeed","42");const m=stargatePreset.capture("video");
    change("miSeed","8");stargatePreset.apply(m);check($("modelSelect").value===m.model&&$("miSeed").value==="42","MAGI roundtrip");
    await showImageStudio();

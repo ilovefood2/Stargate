@@ -243,6 +243,9 @@ class Board(unittest.TestCase):
             shot=self.request(key,[35.75])["shots"][0]
             for node in (True,False):
                 with self.subTest(key=key,node=node):
+                    if key==vm.LTX25:
+                        with self.assertRaises(ValueError):queue.split_entry(queue.normalize_entry(shot,0),node)
+                        continue
                     pieces=queue.split_entry(queue.normalize_entry(shot,0),node)
                     self.assertAlmostEqual(sum(e["params"]["seconds"] for e in pieces),35.75)
                     self.assertTrue(all(e["model"]==key for e in pieces))

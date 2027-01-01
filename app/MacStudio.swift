@@ -414,6 +414,11 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
                 NSWorkspace.shared.activateFileViewerSelecting([file])
                 return
             }
+            if x=="ltx25OfficialModel" || x=="hfReadTokenSettings" {
+                let official=x=="ltx25OfficialModel" ? "https://huggingface.co/Lightricks/LTX-2.5" : "https://huggingface.co/settings/tokens"
+                if let url=URL(string:official){ NSWorkspace.shared.open(url) }
+                return
+            }
             if x=="hyperstackDeploy" {
                 if let url=URL(string:"https://console.hyperstack.cloud/deploy-virtual-machine") {
                     NSWorkspace.shared.open(url)

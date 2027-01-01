@@ -27,7 +27,7 @@ class ModelRoutes(unittest.TestCase):
         picker=image_js.split('<select id="imBackend"',1)[1].split('</select>',1)[0]
         self.assertEqual(set(re.findall('option value="([^"]+)"',picker)),
                          {"qwen","h3","ideogram","moss"})
-        self.assertEqual(set(vm.MODELS),{"wan21","ltx","hunyuan","wan_vace_14b","wan22_ti2v_5b"})
+        self.assertEqual(set(vm.MODELS),{"wan21","ltx","hunyuan","wan_vace_14b","wan22_ti2v_5b","ltx25_distilled_22b"})
         self.assertEqual(len(magi_fetch.VARIANTS),3)
         self.assertTrue(all(magi_fetch.manifest(k) for k in magi_fetch.VARIANTS))
         self.assertEqual(set(mp.OPTIONAL),{"wan21","wan_vace_14b","ltx","sulphur3","moss","ref4","ref8","pika","remix",
@@ -75,11 +75,15 @@ class ModelRoutes(unittest.TestCase):
                            seed=42,prompt="test",license_region_confirmed=True,license_use_confirmed=True,
                            license_user_region="CA",license_node_region="CA",
                            license_use="academic_research" if key=="ltx" else "license_permitted")
-                    card=dict(uuid="fixture",gpu="H100",total=81920)
+                    card=dict(uuid="fixture",gpu="H100",total=81920,driver=570)
+                    if key==vm.LTX25:p.update(steps=11,ltx25_mode="t2v",ltx25_offload="disk",ltx25_strength=.8)
                     with patch.object(ssh_node,"options",return_value=raw),patch.object(ssh_node,"saved",return_value=dict(cards=[card])), \
                          patch.object(ssh_node,"lookup",return_value=dict(uuid="fixture",target={})), \
                          patch.object(cloud,"status",return_value=dict(installed={provider:True})), \
                          patch.object(vm,"local_status",side_effect=AssertionError("local fallback")):
+                        if key==vm.LTX25 and provider!="hyperstack":
+                            with self.assertRaises(ValueError):jobs.resolve(dict(params=p,model=key,cloud=raw))
+                            continue
                         s=jobs.resolve(dict(params=p,model=key,cloud=raw))
                         self.assertEqual(s["cloud"]["provider"],provider)
                         self.assertEqual(s["weights"]["video_diffusers"]["repo"],vm.MODELS[key]["repo"])

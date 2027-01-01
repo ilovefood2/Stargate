@@ -171,7 +171,7 @@ def validate_range(plan):
 def supports_frame(model,p):
     if p.get("mode") in AUTO_MODES:return True
     if p.get("mode")=="magi2":return p.get("magi_mode") in ("t2v","i2v","ref2v")
-    return p.get("mode")=="diffusers_video" and model in ("ltx",vm.VACE,vm.WAN22)
+    return p.get("mode")=="diffusers_video" and (model in ("ltx",vm.VACE,vm.WAN22) or model==vm.LTX25 and p.get("ltx25_mode")!="ref2v")
 
 
 def normalize_entry(raw,i):
@@ -191,7 +191,7 @@ def normalize_entry(raw,i):
     elif carry in TAILS:
         require(i>0 and not e["pass"] and p["mode"] in ("t2v","ref2v"),"固定尾段需要已选上一镜")
     e["carry"]=carry or 0
-    licensed=e["model"] in (*vm.SULPHUR_MODELS,"hunyuan","ltx")
+    licensed=e["model"] in (*vm.SULPHUR_MODELS,"hunyuan","ltx",vm.LTX25)
     fields={k for k in p if k.startswith("license_")}
     require(fields<=vm.LICENSE_FIELDS and (not fields or licensed),"无效的模型许可信息")
     if not e["pass"] and licensed:e["needs_license"]=True
@@ -227,6 +227,7 @@ def split_entry(e,cloud_node,budget=None):
         require(e["model"] in vm.MODELS,"未知独立视频模型")
         fps=vm.MODELS[e["model"]]["fps"]
         limit=5 if cloud_node else 3
+        if e["model"]==vm.LTX25:require(seconds<=(3 if p.get("resolution")=="1080" else 5),"LTX 2.5 请明确按每段最多 3s(1080p)/5s 分镜，不隐式重复关键帧或增加费用")
     elif mode=="magi2":
         fps=p.get("fps")
         require(fps in (12.5,24,25,30),"MAGI-2 帧率无效")
@@ -379,6 +380,7 @@ def preflight(server,body):
             e["expected"]=expect
             if cfg:
                 require(spec.get("workbench") and spec["cloud"]==cfg,"批量不能改变已核对的节点或执行方式")
+                if spec.get("family")==vm.LTX25:ssh_node.licensed_preflight(cfg,spec)
                 if expect["weights"] not in checks and ssh_node.storage_kind(spec):
                     checks[expect["weights"]]=ssh_node.storage_preflight(cfg,spec) if ssh_node.storage_kind(spec)=="workspace" else ssh_node.storage_preflight(cfg)
                 from colab_workbench import review
@@ -502,6 +504,7 @@ def transform(server,entry,previous,relay,row=None):
             else:
                 p["image_path"]=frame
                 if entry["model"]==vm.VACE and p.get("vace_mode")!="flf2v":p["vace_mode"]="i2v"
+                if entry["model"]==vm.LTX25 and p.get("ltx25_mode")!="flf2v":p["ltx25_mode"]="i2v"
         elif p["mode"]=="ref2v":
             require(len(p["refs"]["images"])<9,"自动末帧需要一个参考图位置")
             p["refs"]["images"].append(frame)

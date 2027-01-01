@@ -271,7 +271,13 @@ def validate_license_packet(job,key):
 def run(job):
     if not job.get("video_diffusers") or len(job.get("parts",[]))!=1 or set(job["weights"])!={"video_diffusers"}:
         raise ValueError("Invalid video job")
-    p=job["parts"][0];key=validate(p)
+    p=job["parts"][0]
+    if p.get("family")=="ltx25_distilled_22b":
+        import ltx25_worker
+        ltx25_worker.run(job,Path.cwd())
+        with zipfile.ZipFile("result.zip","x",compression=zipfile.ZIP_STORED) as z:z.write("result.mp4","result0.mp4")
+        return
+    key=validate(p)
     validate_license_packet(job,key)
     from cuda_weights import fetch
     import torch

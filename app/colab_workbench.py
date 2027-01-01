@@ -555,6 +555,7 @@ class Packet:
                     z.write(RES/filename,"worker.py" if filename=="cuda_worker.py" else filename)
                 if self.s.get("image_engine")=="moss":z.write(RES/"moss_cuda.py","moss_cuda.py")
                 if self.s.get("video_diffusers"):z.write(RES/"video_worker.py","video_worker.py")
+                if self.s.get("family")=="ltx25_distilled_22b":z.write(RES/"ltx25_worker.py","ltx25_worker.py")
             for name in self.assets.values():
                 g.check_stop()
                 z.write(self.s["state"] if name=="state.safetensors" else self.tmp/name,name)
@@ -565,9 +566,10 @@ class Packet:
             if settings["storage"]=="workspace":
                 import ssh_runner
                 settings["capacity"]=ssh_runner.capacity_manifest(job["weights"])
-            if job.get("tela") and any(row.get("gated") for row in job["weights"].values()):
+            if any(row.get("gated") for row in job["weights"].values()):
                 import ssh_runner
                 settings["licensed"]=ssh_runner.licensed_manifest(job["weights"])
+                if self.s.get("family")=="ltx25_distilled_22b":settings["licensed_offload"]=self.s["ltx25_offload"]
             if (job["gpu"] in ("H100","H200") and self.s["mode"] in ("t2v","ref2v","i2v","flf2v","viggle")
                     and not self.s.get("state") and not self.s.get("finish_op")):
                 settings["comparison"]=comparison(job,self.assets.values(),self.tmp,self.s.get("quality"))

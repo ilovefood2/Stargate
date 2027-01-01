@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.44.0 · Build 83
+- Integrate official LTX 2.5 22B Distilled native pipeline, fixed BF16 8+3 denoise, 24 fps, text/first image/first-last/timeline keyframes, two-stage native 1920×1088 with exact crop-only 1920×1080. Standard existing Hyperstack CUDA only, guarded disk/CPU offload. SHA-pinned 71.12 GB licensed checkpoint is preloaded by authorized users; no automatic gated download.
+- Official Hugging Face license and token-setting links, interactive node login/preload guidance, explicit read-only gated metadata access and preloaded-size check. The app never accepts terms or stores/transmits authentication tokens. Paid submission still requires the ordinary explicit upload/cost confirmation; MCP can only stage and request it for the exact node/model. Universal portable presets include LTX parameters without media or consent.
+- 新增 LTX 2.5 原生双阶段 1080p 精细化，24fps 无声、8+3 固定步数，支持首尾和时序关键帧、BF16 磁盘/CPU offload。授权、节点预置与费用核对分开，应用可打开官方页面由用户本人接受条款，不能自动获取受限模型或代为确认。
+- Offline source, packet, real Mac UI, synthetic crop and mock pipeline validation. The new gated checkpoint has not been downloaded or live GPU-tested; 48GB performance is not guaranteed.
+
 ## 2.43.0 · Build 82
 - Integrate official Apache-2.0 Wan 2.2 TI2V 5B for text or one starting image on compatible standard CUDA GPUs, including 48GB-class A6000. 20 pinned components (34.20 GB), native 24 fps, 1280×736 native HD and optional 1280×720 crop without upscale; no local weights required.
 - MCP discovers cloud model IDs, stages exact Wan2.2 draft parameters, and requests the existing in-app review for the explicitly selected Hyperstack GPU. The normal manual upload/cost approval remains mandatory; no automatic node selection, rental, or cloud submission. Optional private per-process profiles avoid replacing another window's pinned node.

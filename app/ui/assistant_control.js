@@ -98,8 +98,8 @@
         require(!a.storyboard&&!stargateBoard.status().open&&!imageStudio.open&&!state.submitting&&!state.catalogLoading,
           "Close any storyboard/image modal or pending submission first");
         require(a.expected_provider==="hyperstack"&&target.provider===a.expected_provider&&target.standard&&
-          a.expected_model==="wan22_ti2v_5b"&&typeof a.expected_gpu==="string"&&target.gpu===a.expected_gpu,
-          "Explicitly select and verify the same standard Hyperstack GPU and Wan 2.2 TI2V model in Stargate");
+          ["wan22_ti2v_5b","ltx25_distilled_22b"].includes(a.expected_model)&&typeof a.expected_gpu==="string"&&target.gpu===a.expected_gpu,
+          "Explicitly select and verify the same standard Hyperstack GPU and requested Wan 2.2 or LTX 2.5 model in Stargate");
         const body=d();require(body.model===a.expected_model&&body.params.mode==="diffusers_video"&&body.params.seconds<=5,
           "The active model or sampling duration does not match the requested task");
         require(state.serviceReady&&!window.videoModelStudio.blockReason(),"Check the draft and selected compute configuration first");
@@ -108,7 +108,7 @@
         void generate();
         return {status:"review_requested_in_window",submitted:false,model:body.model,provider:target.provider,gpu:target.gpu};
       }
-      throw Error("Cloud MCP supports only preview and explicit reviewed Wan 2.2 TI2V generation; select Local for other controls");
+      throw Error("Cloud MCP supports only preview and explicit reviewed Wan 2.2 / LTX 2.5 generation; select Local for other controls");
     }
     require(name!=="generate"||!a.expected_provider&&!a.expected_model&&!a.expected_gpu,"Cloud request cannot run on Local Mac");
     if(name==="switch_tab"){

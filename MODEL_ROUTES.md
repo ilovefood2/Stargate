@@ -9,7 +9,7 @@ Each new generative model needs a reviewed cloud-node path. Keep the selected de
 ## 分镜排队 / Storyboards
 
 - 在「分镜批量」导入 MD 或 TXT，选择镜头并点「加入队列」。可用小数秒，未写时间段时沿用工作台时长。只要存在可运行的生成工作流，就应当让当前和未来的视频生成模型排队。新模型需通过 [分镜回归测试](app/test_storyboard_models.py)。
-- 每镜按模型帧率取整，最短输出一帧。长镜按当前模型和设备的单次采样能力自动拆分，保留原种子作为第一段种子，后续种子在核对页逐段列出。每镜的分段总会按原速拼回。「自动合并」另控制是否将选中的所有镜头合为一部作品。
+- 每镜按模型帧率取整，最短输出一帧。长镜按当前模型和设备的单次采样能力自动拆分，保留原种子作为第一段种子，后续种子在核对页逐段列出。每镜的分段总会按原速拼回。LTX 2.5 原生1080p每镜最多3秒、其他尺寸最多5秒，需明确手工分镜，避免隐式重复时序关键帧或增加费用。「自动合并」另控制是否将选中的所有镜头合为一部作品。
 - 可用首帧时优先承接上段末帧。纯文生模型或参考位已满时分别生成，切点可能可见。原模型不具备的声音、关键帧、遮罩等能力不会凭空增加。无声模型遇到 `@sound generate` 会在核对页提示。
 - 模型与环境分开选择。可在兼容的本机环境或已验证的固定 Hyperstack / DeepInfra SSH 标准 CUDA 节点核对整批。MAGI-2 云端使用 Hyperstack 标准 CUDA。动态节点仍沿用单次确认流程。许可、存储、显存、素材有效性和用户设定的任务超时仍需满足。
 - There is no fixed generated shot count, duration or combined timeline ceiling. Native sampling windows apply to individual executions. The local service checks request size, planning memory and free disk space. It retains progress and referenced media IDs without duplicating segment prompts or persisting license approvals. Stopping or failing the batch prevents later submissions. Already completed clips stay in the gallery.
@@ -28,6 +28,7 @@ Each new generative model needs a reviewed cloud-node path. Keep the selected de
 | Sulphur-3 | FL2VA Q4_K_M | 标准节点可下载原 Q4_K_M 或所选 BF16。BF16 的 FL2VA 和 Ref2VA 按模式切换，需固定 80 GB 级 GPU。保留各项许可确认。 |
 | [Wan 2.1 VACE 14B](VIDEO_MODELS.md#wan-21-vace-14b) | 可选，需完整权重和足够的统一内存 | 五种标准节点，首次按需下载 28 个文件共约 75.14 GB，支持首尾帧、参考图、引导和蒙版视频。建议 80 GB 级 GPU。 |
 | Wan 2.1、LTX-Video | MPS | 标准节点按清单加载 Diffusers，至少 24 GB 级 BF16 GPU，保留 LTX 用途确认。 |
+| LTX 2.5 22B Distilled | 云端专用 | Hyperstack 标准 CUDA，48GB级 BF16，已验证独立临时盘、5份经授权预置模型文件（不自动下载），8+3双阶段，原生1080p裁剪；实际推理未验证。 |
 | HunyuanVideo | 无原版本机后端 | 标准节点，指定 80 GB 级 GPU 并确认地区和用途。 |
 | MAGI-2 | QTIP 实验模式 | Hyperstack 专用运行环境下载并校验 INT8、W4A8 或 QTIP 分片。H3 精修须单独确认。 |
 | SwiftVR、SeedVR2、RelayVSR、潜空间二采 | 支持本机版本 | 标准节点按相应清单下载。原生 tela 的专用规格按其模型清单执行。 |

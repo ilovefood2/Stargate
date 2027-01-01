@@ -6,6 +6,7 @@ window.stargatePreset=(()=>{
   const map={
     h3:"prompt clipSelect vaeVideo vaeAudio width height duration steps sampler seed loraSelect loraStrength macExport xaCurve xaAudio xaRefine xaAmount xaRelay xaCFG xaGuide xaMount xaSlg xaLayers xaSkipStrength xaFrom xaTo xaNegative xaCtrl xaEdge xaStrength xaStart xaEnd lvOn lvSecs lvWin lvOverlap lvFollow lvChain lvStyle lvFace lvLoop woCrf woMetal woResident woSteps woSpark woDNA woSpectral woPlato woJoin woReduce woReuse woLive woCount woFace sgAudio sgSize",
     diffusers:"prompt vmRes vmAspect vmSec vmSteps vmSeed vmQuality",
+    ltx25:"prompt vmRes vmAspect vmSec vmSteps vmSeed vmQuality vmLtxOffload vmLtxStrength",
     vace:"prompt vmRes vmAspect vmSec vmSteps vmSeed vmQuality vmCfg vmControl vmNegative",
     magi:"prompt miAspect miRes miSec miFps miSteps miSeed miPower miSecond miAudio",
     swap:"prompt swEngine swGoal swStart swEnd swAudio swSeed swAudioStart swAudioEnd swPreset swWindow swWeight swExtra swStrength swRefSize swDepth swMask swX swY swW swH swCrop swFeather swGrow swInvert swFaceOptions swFaces swBlend swBlur swScale swRise swPins swExpand swTarget swModel woCrf woMetal woLive",
@@ -37,7 +38,7 @@ window.stargatePreset=(()=>{
        !exact(x.extensions,["adapters","dials","short_edge"]))return null;
     const image=x.kind==="image";
     if(image?(!imageModes.includes(x.mode)||!["qwen","h3image","ideogram","moss"].includes(x.family)):
-      (!modes.includes(x.mode)||!["h3","diffusers","vace","magi","swap"].includes(x.family)))return null;
+      (!modes.includes(x.mode)||!["h3","diffusers","vace","ltx25","magi","swap"].includes(x.family)))return null;
     if(image&&x.model!==(x.family==="h3image"?"h3":x.family))return null;
     if(image&&x.mode==="sheet"&&["ideogram","moss"].includes(x.family))return null;
     if(!image&&(x.mode==="viggle")!==(x.family==="swap"))return null;
@@ -67,7 +68,7 @@ window.stargatePreset=(()=>{
     if(mode==="viggle")return "swap";
     if(window.magiStudio?.isModel(model))return "magi";
     const m=state.models.find(row=>row.name===model);
-    if(m?.family==="video-diffusers")return model==="wan_vace_14b"?"vace":"diffusers";
+    if(m?.family==="video-diffusers")return model==="wan_vace_14b"?"vace":model==="ltx25_distilled_22b"?"ltx25":"diffusers";
     if(m&&["minimax-h3","hyperflow"].includes(m.family))return "h3";
     return "";
   }

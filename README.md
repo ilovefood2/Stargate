@@ -8,7 +8,7 @@
 
 <p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.43.0">v2.43.0 · Build 82</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.44.0">v2.44.0 · Build 83</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 
 <p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
 
@@ -26,7 +26,7 @@
 
 **MOSS-Image SFT.** Choose Mac MLX 8-bit or a compatible CUDA node for text-to-image generation. The node downloads and verifies the official BF16 weights after you confirm. [Setup and supported environments](MODEL_ROUTES.md)
 
-**Independent video families.** [Wan 2.1 1.3B, LTX-Video 2B v0.9 (academic/research only), original HunyuanVideo 13B and Sulphur-3](VIDEO_MODELS.md) each have their own verified snapshot, compatible runtime and license limits. The app includes no model weights; availability of the Mac app does not authorize use of a restricted model.
+**Independent video families.** [Wan 2.1/2.2, LTX-Video 2B v0.9 (academic/research only), LTX 2.5 22B Distilled, original HunyuanVideo 13B and Sulphur-3](VIDEO_MODELS.md) each have their own verified snapshot, compatible runtime and license limits. The app includes no model weights; availability of the Mac app does not authorize use of a restricted model.
 
 **AI assistant.** Stage and name image/video attachments in the draft, choose a compatible vision model, and review remote uploads before sending. DeepSeek V4 Pro is text-only; [DeepSeek Flash](https://api-docs.deepseek.com/guides/vision/) supports images. Videos are represented by up to six sampled frames per clip (16 images/frames total), without audio or original video uploads.
 
@@ -87,6 +87,7 @@ For cloud rendering, install `uv` and run [setup_cloud.sh](app/setup_cloud.sh) f
 | MiniMax H3 FL2VA / Ref2VA, INT8, GGUF, Remix, Singularity, HyperFlow | Standard CUDA on supported cloud GPU nodes | Fixed downloadable sources must match; an arbitrary local checkpoint needs its own compatible, checksum-pinned public source. BF16 Ref2VA requires supported 80 GB-class Hyperstack. |
 | Sulphur-3 | Hyperstack CUDA, BF16 | Local Q4 and cloud BF16 are distinct formats; model license and location restrictions apply. |
 | Wan 2.1 1.3B, LTX-Video 2B v0.9 | Hyperstack standard CUDA | Minimum 24 GB-class GPU; LTX checkpoint is academic/research only. |
+| LTX 2.5 22B Distilled | Existing Hyperstack standard CUDA, 48GB-class | Official 71.12 GB gated preloaded weights, BF16 disk/CPU offload, two-stage native 1080p crop-only, text/first/last/timeline keyframes. [Setup and license](VIDEO_MODELS.md#ltx-25-22b-distilled); live performance not yet verified. |
 | HunyuanVideo, MAGI-2 | Hyperstack standard CUDA | Supported 80 GB-class GPU; model license, mode and storage limits still apply. |
 | Qwen-Image 2.1 / MiniMax H3 Image | Standard CUDA, including Hyperstack | Four-view character sheets: standard Hyperstack CUDA, cached models; H3 Image has separate use/location conditions. Custom MLX weights are not silently replaced. |
 | Ideogram 4.6 dev | Native tela CUDA on verified Hyperstack or DeepInfra SSH | Text and reference editing; requires permitted non-commercial use or separate authorization and the three preloaded original licensed files. No automatic gated-weight upload/download. Local path is text-to-image. Automatic four-view character sheets remain Qwen/H3. |
