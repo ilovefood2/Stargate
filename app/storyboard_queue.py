@@ -175,7 +175,7 @@ def supports_frame(model,p):
 
 
 def normalize_entry(raw,i):
-    require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound"} and
+    require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound","exact"} and
             type(raw.get("index")) is int and 0<=raw["index"] and isinstance(raw.get("title"),str) and len(raw["title"])<=180,
             "分镜编号或标题无效")
     e=copy.deepcopy(raw)
@@ -191,6 +191,17 @@ def normalize_entry(raw,i):
     elif carry in TAILS:
         require(i>0 and not e["pass"] and p["mode"] in ("t2v","ref2v"),"固定尾段需要已选上一镜")
     e["carry"]=carry or 0
+    if "exact" in e:
+        x=e["exact"];model=e["model"]
+        fps=16 if model==vm.VACE else 24
+        supported=(p["mode"]=="flf2v" and model not in vm.MODELS and p.get("quality") not in ("60","4k","fit60")
+                   or p["mode"]=="diffusers_video" and (model==vm.VACE and p.get("vace_mode")=="flf2v"
+                       or model==vm.LTX25 and p.get("ltx25_mode") in ("flf2v","ref2v")))
+        require(type(x) is dict and set(x)=={"frames","fps"} and type(x["fps"]) is int and x["fps"]==fps
+                and type(x["frames"]) is int and (5 if p["mode"]=="flf2v" else 2)<=x["frames"]<=360
+                and type(p.get("seconds")) in (float,int) and math.isclose(p["seconds"]*fps,x["frames"],abs_tol=1e-6)
+                and supported and not e["pass"] and not e["slice"] and e["carry"]=="off" and not e.get("source")
+                and not e.get("sound") and not p.get("longform"),"精确分镜帧数或模式无效")
     licensed=e["model"] in (*vm.SULPHUR_MODELS,"hunyuan","ltx",vm.LTX25)
     fields={k for k in p if k.startswith("license_")}
     require(fields<=vm.LICENSE_FIELDS and (not fields or licensed),"无效的模型许可信息")
@@ -251,6 +262,7 @@ def split_entry(e,cloud_node,budget=None):
                 p["pad_short_source"]=True
             return [e]
     n=math.ceil(seconds/limit)
+    require(n<=1 or "exact" not in e,"独立关键帧的镜头不可隐式切分，请调整模型或重新导入精确分镜")
     if n<=1:return [e]
     require(n*(16384+len(json.dumps(e,ensure_ascii=False).encode())*4)<=(plan_budget() if budget is None else budget),
             "分镜核对需要的内存超过本机可用容量，请分批提交")
@@ -377,6 +389,16 @@ def preflight(server,body):
             if dep in ("auto_frame","frame") and p["mode"]=="ref2v":
                 require(len(p.get("refs",{}).get("images",[]))<9,"下一镜需要留出上一镜尾帧位置")
             expect=dict(backend=spec["backend"],weights=weight_signature(spec),mode=p["mode"],result_mode=result_mode,seconds=seconds,windows=spec.get("windows",1))
+            if "exact" in e:
+                x=e["exact"]
+                require(math.isclose(seconds*x["fps"],x["frames"],abs_tol=1e-6) and spec.get("fps",24)==x["fps"]
+                        and spec.get("frames",0)>=x["frames"] and spec.get("windows",1)==1,
+                        "模型无法保持分镜精确帧数或采样范围")
+                expect["exact"]=x.copy()
+                if spec.get("video_diffusers"):
+                    w,h=spec.get("output_width",spec["width"]),spec.get("output_height",spec["height"])
+                    if spec.get("quality")=="1080" and spec["family"]==vm.VACE:w,h=(1920,1080) if w>=h else (1080,1920)
+                    expect["exact"].update(width=w,height=h,silent=True)
             e["expected"]=expect
             if cfg:
                 require(spec.get("workbench") and spec["cloud"]==cfg,"批量不能改变已核对的节点或执行方式")
@@ -392,6 +414,7 @@ def preflight(server,body):
                         max_download+=component["size"]
                 else:
                     for w in spec["weights"].values():
+                        if w.get("gated"):continue # licensed, preloaded only; never authorize download
                         models_seen[fingerprint(w)]=int(w["size"]);max_download+=int(w["size"])
                 estimated+=cfg["minutes"]*cfg["rate"]/60
                 count+=1
@@ -414,8 +437,13 @@ def preflight(server,body):
                          download=item.get("download",0),uploads=item.get("uploads",[]),quality=p.get("quality"),
                          source_range=e["range"] if e.get("slice") else None,assets=list(e["assets"]),
                          continuation=dep,predecessor_index=e["predecessor_index"],result_mode=result_mode,
-                         carry=e["carry"],pass_through=e["pass"],notes=item.get("notes",[])))
+                         carry=e["carry"],pass_through=e["pass"],exact=e.get("exact"),notes=item.get("notes",[])))
         entries.append(e)
+    exacts=[e["expected"].get("exact") for e in entries]
+    if body["merge"] and all(exacts):
+        require(len({x["fps"] for x in exacts})==1,"精确分镜帧率不一致，请分批生成")
+        if all("width" in x for x in exacts):
+            require(len({(x["width"],x["height"]) for x in exacts})==1,"精确分镜导出画幅不一致，请重新核对")
     require(config_stamp==(list(work_hold.stamp(model_paths.CONFIG)) if work_hold.stamp(model_paths.CONFIG) else None),"模型路径已变化，请重新核对")
     grouped=[]
     for e in entries:
@@ -529,6 +557,14 @@ def check_scope(server,rec,entry,body):
     # An approved tail continuation may condition on a bounded overlap,
     # never increase the requested output length beyond frame rounding.
     require(seconds<=entry["seconds"]+.1+(entry["carry"]/24 if entry["carry"] in TAILS else 0),"分镜时长超出已确认范围")
+    if "exact" in exp:
+        x=exp["exact"]
+        require(math.isclose(seconds*x["fps"],x["frames"],abs_tol=1e-6) and spec.get("fps",24)==x["fps"]
+                and spec.get("frames",0)>=x["frames"],"精确分镜采样范围已改变")
+        if "width" in x:
+            w,h=spec.get("output_width",spec["width"]),spec.get("output_height",spec["height"])
+            if spec.get("quality")=="1080" and spec["family"]==vm.VACE:w,h=(1920,1080) if w>=h else (1080,1920)
+            require((w,h)==(x["width"],x["height"]),"精确分镜导出画幅已改变")
     return spec
 
 def stopped(server,rec):
@@ -549,6 +585,17 @@ def join_outputs(server,names,holds):
     holds.enter_context(work_hold.hold(server.HISTORY/name[:-4]))
     return name
 
+
+def verify_exact(name,x):
+    info,_,audio=g.probe(jobs.video_file(name))
+    try:
+        match=int(info["nb_frames"])==x["frames"] and Fraction(info["avg_frame_rate"])==x["fps"]
+    except (KeyError,ValueError,ZeroDivisionError):match=False
+    require(match,"生成作品帧率或帧数不符，保留作品供查看，停止后续分镜")
+    if "width" in x:
+        require((info["width"],info["height"])==(x["width"],x["height"]),"生成作品画幅不符，停止后续分镜")
+    require(not x.get("silent") or not audio,"无声模型返回了音轨，停止后续分镜")
+    return info
 
 def run(server,rec,fd):
     outputs=[];failure=None;holds=ExitStack()
@@ -610,6 +657,7 @@ def run(server,rec,fd):
             if entry.get("trim"):
                 name=storyboard.handle(dict(op="excerpt",name=name,start=0,end=entry["trim"]),server.assets)["name"]
                 holds.enter_context(work_hold.hold(server.HISTORY/name[:-4]))
+            if "exact" in entry["expected"]:verify_exact(name,entry["expected"]["exact"])
             parts.append(name)
             # All files are already in the gallery. Keep only current status
             # in the journal rather than serializing every preceding ID.
@@ -623,7 +671,17 @@ def run(server,rec,fd):
             name=join_outputs(server,parts,holds)
             outputs.append(name);row.update(status="done",output=name,progress=100);save(server,rec)
         if not stopped(server,rec) and len(outputs)==len(rec["shots"]):
-            rec["output"]=join_outputs(server,outputs,holds) if rec["merge"] else outputs[-1]
+            output=join_outputs(server,outputs,holds) if rec["merge"] else outputs[-1]
+            exacts=[e["expected"].get("exact") for e in rec["plans"]]
+            if rec["merge"] and all(exacts):
+                fps=exacts[0]["fps"]
+                require(all(x["fps"]==fps for x in exacts),"精确分镜帧率不一致")
+                expected=dict(frames=sum(x["frames"] for x in exacts),fps=fps)
+                if all("width" in x for x in exacts):
+                    first=exacts[0];require(all((x["width"],x["height"])==(first["width"],first["height"]) for x in exacts),"精确分镜导出画幅不一致")
+                    expected.update(width=first["width"],height=first["height"],silent=all(x.get("silent") for x in exacts))
+                verify_exact(output,expected)
+            rec["output"]=output
             rec["status"]="done"
         else:rec["status"]="stopped";rec["message"]="已停止，未提交剩余分镜"
     except Exception as exc:

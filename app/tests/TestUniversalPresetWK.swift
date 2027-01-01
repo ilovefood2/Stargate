@@ -13,6 +13,8 @@ for line in html.components(separatedBy:"\n") where line.contains("rel=\"stylesh
 }
 let scripts=read("webui.py").components(separatedBy:"SCRIPTS = (")[1].components(separatedBy:")")[0].components(separatedBy:", ").map{$0.trimmingCharacters(in:CharacterSet(charactersIn:"\""))}.filter{$0 != "start.js"}
 let setup="""
+window.onerror=(msg,src,line,col)=>{window.result=String(msg)+" @"+line+":"+col};
+window.addEventListener("unhandledrejection",e=>{window.result=String(e.reason)});
 window.studioPreferences={theme:"dark",language:"zh-Hans",expert:"1"};
 window.fetch=async(url,req)=>({ok:true,json:async()=>{
  const route=url.split("/api/").pop();if(["generate","cloud/prepare","cloud/confirm"].includes(route)){window.renderRequests=(window.renderRequests||0)+1;throw Error("No fixture render permitted");}
@@ -21,6 +23,9 @@ window.fetch=async(url,req)=>({ok:true,json:async()=>{
  {name:"wan22_ti2v_5b",variant:"t2v",family:"video-diffusers",format:"diffusers",available:false,label:"Wan 2.2",local:false,modes:["t2v","i2v"],fps:24,steps:50,path:"fixture",size_gb:31.85},
  {name:"ltx",variant:"t2v",family:"video-diffusers",format:"diffusers",available:true,label:"LTX 0.9",local:true,modes:["t2v","i2v"],fps:24,steps:30,path:"fixture",size_gb:26},
  {name:"ltx25_distilled_22b",variant:"t2v",family:"video-diffusers",format:"native LTX",available:false,label:"LTX 2.5",local:false,modes:["t2v","i2v","flf2v","ref2v"],fps:24,steps:11,path:"fixture",size_gb:66.23,gated:true}],paths:{}};
+ if(route==="storyboard-bundle-preview"){window.bundlePreviews=(window.bundlePreviews||0)+1;return window.bundleFixture}
+ if(route.startsWith("storyboard-bundle-import?digest=")){window.bundleImports=(window.bundleImports||0)+1;return {digest:window.bundleFixture.digest,manifest:window.bundleFixture.manifest,assets:window.bundleAssets}}
+ if(route==="storyboard-batch"){const p=JSON.parse(req.body);if(p.op==="status")return {batch:null};window.renderRequests=(window.renderRequests||0)+1;throw Error("No fixture queue permitted");}
  if(route==="images")return {model:{label:"Qwen",bytes:1,path:"fixture"},h3:{bytes:1,path:"fixture"},ideogram:{bytes:1,path:"fixture"},moss:{bytes:1,path:"fixture",runtime:true},items:[]};
  return {items:[],presets:[],stars:[]};
 }});
@@ -80,6 +85,41 @@ let test="""
    window.confirm=()=>true;$("scmApplyVideoPreset").click();
    check(!videoPresetPreview.pending()&&$("scmPreset").hidden&&$("modelSelect").value==="ltx25_distilled_22b"&&$("prompt").value===l.controls.prompt&&$("vmSeed").value==="42","Native complete application failed");
    check(getComputedStyle($("vmLtx25")).display!=="none","LTX 2.5 controls must be visible for exact model");
+   window.testStage="portable-start";const portable=JSON.parse(JSON.stringify(l));portable.mode="flf2v";
+   Object.assign(portable.controls,{vmRes:"720",vmQuality:"720",vmSec:"2",vmSeed:"42",prompt:"Synthetic board"});
+   const sizes=[[65,[0,64]],[96,[0,17,39,55,95]],[80,[0,39,79]]];let counter=0;
+   window.bundleAssets={};const anchors=[],shots=sizes.map(([frames,indices],i)=>({title:"Test "+i,frames,seed:42,prompt:"Synthetic shot "+i,keyframes:indices.map(frame=>{
+     const id=++counter,file="anchors/fixture-"+id+".png";bundleAssets[file]=id.toString(16).padStart(32,"0")+".png";
+     anchors.push({file,width:16,height:16,bytes:32,thumbnail:"/9j/2Q=="});return {frame,file};
+   })}));
+   window.bundleFixture={digest:"a".repeat(64),manifest:{stargate_storyboard:"timeline",version:1,title:"Synthetic portable board",fps:24,preset:portable,shots},anchors,total_frames:241,total_bytes:320};
+   const oldModel=$("modelSelect").value,oldMode=state.mode,before=window.bundleImports||0;
+   window.testStage="opening-board";const oldFile=$("sbFile");$("sgBoardOpen").click();
+   for(let i=0;i<100&&(!$("sgBoard").open||$("sbFile")===oldFile||!$("sbFile"));i++)await new Promise(r=>setTimeout(r,20));
+   check($("sgBoard").open&&$("sbFile")&&$("sbFile")!==oldFile,"Native storyboard is not open");
+   window.testStage="board-opened";const importBundle=async()=>{
+     const dt=new DataTransfer();dt.items.add(new File(["fixture"],"fixture.zip",{type:"application/zip"}));
+     window.testStage="dispatching-zip";$("sbFile").files=dt.files;$("sbFile").dispatchEvent(new Event("change"));
+     window.testStage="waiting-preview";for(let i=0;i<100&&!$("sbBundleReview")?.open;i++)await new Promise(r=>setTimeout(r,20));
+     check($("sbBundleReview")?.open,"Native portable bundle preview missing: "+$("sbNote").textContent);
+   };
+   await importBundle();window.testStage="portable-preview";
+   check($("sbBundleRows").querySelectorAll("figure").length===10&&$("sbBundleScope").textContent.includes("241"),"Native preview lacks exact timing/anchors");
+   check($("modelSelect").value===oldModel&&state.mode===oldMode&&(window.bundleImports||0)===before,"Preview mutated model or imported without approval");
+   const confirmButton=$("sbBundleYes").getBoundingClientRect();
+   check(confirmButton.width>0&&confirmButton.left>=-1&&confirmButton.right<=innerWidth+1,"Portable import action clipped");
+   $("sbBundleCancel").click();for(let i=0;i<100&&$("sbBundleReview");i++)await new Promise(r=>setTimeout(r,20));
+   check((window.bundleImports||0)===before,"Cancel imported anchors");
+   window.testStage="portable-confirm";await importBundle();$("sbBundleYes").click();
+   for(let i=0;i<100&&((window.bundleImports||0)!==before+1||state.mode!=="flf2v"||document.querySelectorAll(".sbImportedAnchors figure").length!==10||$("sbBundleReview"));i++)await new Promise(r=>setTimeout(r,20));
+   check(document.querySelectorAll(".sbImportedAnchors figure").length===10,"Native imported rows missing: "+$("sbNote").textContent);
+   check(state.mode==="flf2v"&&$("vmRes").value==="720"&&$("vmQuality").value==="720","Imported exact preset not applied");
+   check([...document.querySelectorAll(".sbDuration")].every(x=>x.readOnly),"Anchor duration not locked");
+   const prepared=stargateBoard.previewShots();
+   check(prepared.length===3&&prepared.map(x=>x.exact.frames).join(",")==="65,96,80"&&prepared[1].anchor_frames.join(",")==="0,17,39,55,95"&&prepared[1].model_mode==="ref2v","Native shot plan incorrect");
+   check((window.bundleImports||0)===before+1&&!window.renderRequests,"Imported package submitted or duplicated work");
+   window.testStage="portable-done";$("sbClose").click();
+
    $("vmLtxAccess").open=true;
    for(const id of ["vmLtxOfficial","vmLtxTokens","vmLtxAccessCheck"]){const e=$(id);e.scrollIntoView({block:"nearest"});const r=e.getBoundingClientRect();check(r.width>0&&r.left>=-1&&r.right<=innerWidth+1,"compact model license control "+id)}
    pick("magi2_qtip_2bit","t2v");change("miSeed","42");const m=stargatePreset.capture("video");
@@ -110,7 +150,7 @@ html=html.replacingOccurrences(of:"<script src=\"app.js\"></script>",with:"<scri
 view.loadHTMLString(html,baseURL:URL(string:"http://127.0.0.1")!)
 let deadline=Date().addingTimeInterval(30)
 let timer=Timer.scheduledTimer(withTimeInterval:0.2,repeats:true){_ in
- if Date()>deadline{print("WK preset timeout");exit(1)}
+ if Date()>deadline{view.evaluateJavaScript("JSON.stringify({stage:window.testStage,note:document.getElementById('sbNote')?.textContent,opened:document.getElementById('sgBoard')?.open,file:!!document.getElementById('sbFile'),preview:document.getElementById('sbBundleReview')?.open,previews:window.bundlePreviews,imports:window.bundleImports,ready:document.readyState})"){v,e in print("WK preset timeout",v ?? "",e ?? "");exit(1)};return}
  view.evaluateJavaScript("window.result||''"){value,error in
   if let s=value as? String,!s.isEmpty {print(s);exit(s=="PASS" ? 0:1)}
  }

@@ -218,7 +218,7 @@ def weights(key):
 
 
 VACE_FIELDS={"vace_mode","last_image_path","refs","negative_prompt","guidance","conditioning_scale"}
-LTX25_FIELDS={"ltx25_mode","ltx25_offload","ltx25_strength","last_image_path","refs"}
+LTX25_FIELDS={"ltx25_mode","ltx25_offload","ltx25_strength","last_image_path","refs","ltx25_keyframe_indices"}
 
 def ltx25_inputs(p,media):
     mode=p.get("ltx25_mode","i2v" if p.get("image_path") else "t2v")
@@ -239,7 +239,15 @@ def ltx25_inputs(p,media):
     require(all(0<Path(x).stat().st_size<=64*1024**2 for x in paths),"关键帧图片超过 64 MiB 或不可用")
     strength=p.get("ltx25_strength",0.8);offload=p.get("ltx25_offload","disk")
     require(type(strength) in (float,int) and .1<=strength<=1 and offload in ("disk","cpu"),"LTX 2.5 关键帧强度或 offload 无效")
-    return dict(ltx25_mode=mode,ltx25_strength=strength,ltx25_offload=offload,images=paths)
+    timeline={}
+    if "ltx25_keyframe_indices" in p:
+        indices=p["ltx25_keyframe_indices"]
+        output=math.floor(p["seconds"]*24+.5)
+        require(mode=="ref2v" and type(indices) is list and len(indices)==len(pics)
+                and all(type(i) is int for i in indices) and indices==sorted(set(indices))
+                and indices[0]==0 and indices[-1]==output-1,"时序关键帧必须从 0 到成片末帧，按时间严格排列")
+        timeline["ltx25_keyframe_indices"]=indices.copy()
+    return dict(ltx25_mode=mode,ltx25_strength=strength,ltx25_offload=offload,images=paths,**timeline)
 
 
 def vace_inputs(p,media,seconds):
@@ -372,6 +380,8 @@ def review(s):
                f"两阶段 8+3 · BF16 · {s['ltx25_offload']} offload · 24 fps · {s['width']}×{s['height']} → {s['output_width']}×{s['output_height']} (crop only/no upscale) · 无音轨 / no audio",
                "LTX 2.x Community License：已确认合法用途，模型本身需在 Hugging Face 本人接受条款并预置。48GB GPU 实测性能待验证；首次隔离环境安装和权重 SHA-256 校验计入任务时限。 / Gated license; preloaded weights, first setup and SHA verification count toward timeout. 48GB performance not yet live-validated."]
         uploads=[f"时序关键帧 / Timeline keyframes × {len(s['images'])} · {s['ltx25_strength']}"] if s["images"] else []
+        if "ltx25_keyframe_indices" in s:
+            notes.append("成片关键帧（0 起算）/ Output-frame anchors: "+", ".join(map(str,s["ltx25_keyframe_indices"])))
     if s["family"]==VACE:
         uploads=[]
         if s["images"]:uploads.append(("参考图 / References" if s["vace_mode"]=="ref2v" else "关键帧 / Keyframes")+f" × {len(s['images'])}")
@@ -394,6 +404,10 @@ def part(s,batch):
     elif s["family"]==LTX25:
         names=[batch.asset(image,"image") for image in s["images"]]
         n=len(names);indices=[0] if n==1 else [round(i*(s["frames"]-1)/(n-1)) for i in range(n)] if n else []
+        if "ltx25_keyframe_indices" in s:
+            indices=list(s["ltx25_keyframe_indices"])
+            indices[-1]=s["frames"]-1
+            data["keyframe_timeline"]=True
         data.update(ltx25_offload=s["ltx25_offload"],ltx25_mode=s["ltx25_mode"],keyframes=[dict(image=name,index=i,strength=s["ltx25_strength"]) for name,i in zip(names,indices)])
     elif s["images"]:data["image"]=batch.asset(s["images"][0],"image")
     return data

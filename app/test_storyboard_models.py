@@ -54,7 +54,9 @@ class Board(unittest.TestCase):
         folder.mkdir()
         fps=spec.get("fps",24)
         frames=max(1,round(spec["seconds"]*fps))
-        g.ff("-f","lavfi","-i",f"color=red:s=192x128:r={fps}","-frames:v",str(frames),
+        if getattr(self,"bad_exact",False):frames-=1
+        w,h=(spec["output_width"],spec["output_height"]) if body["model"]==vm.LTX25 else (192,128)
+        g.ff("-f","lavfi","-i",f"color=red:s={w}x{h}:r={fps}","-frames:v",str(frames),
              "-pix_fmt","yuv420p","-c:v","libx264",folder/"video.mp4")
         return dict(job_id=key)
 
@@ -87,6 +89,53 @@ class Board(unittest.TestCase):
         self.assertEqual(batch["status"],"done",batch)
         return batch
 
+    def exact_ltx_batch(self):
+        from test_storyboard_bundle import fixture
+        m,files=fixture();request=self.request(vm.LTX25,[65/24,4,80/24])
+        self.cfg.update(gpu="A6000",minutes=120,rate=.55);request["cloud"]=self.cfg.copy()
+        ids={}
+        for n,(name,data) in enumerate(files.items()):
+            ident=f"{n+1:032x}.png";ids[name]=ident;(self.server.RT/ident).write_bytes(data)
+        for entry,shot in zip(request["shots"],m["shots"]):
+            keys=shot["keyframes"];p=entry["params"];p.update(resolution="720",quality="720",steps=11,seed=42,
+                ltx25_mode="flf2v",ltx25_offload="disk",ltx25_strength=.8,license_use_confirmed=True,
+                license_use="license_permitted",image_path=ids[keys[0]["file"]],last_image_path=ids[keys[-1]["file"]])
+            if len(keys)>2:
+                p.pop("image_path");p.pop("last_image_path")
+                p.update(ltx25_mode="ref2v",refs=dict(images=[ids[k["file"]] for k in keys],videos=[],audios=[]),
+                         ltx25_keyframe_indices=[k["frame"] for k in keys])
+            entry.update(exact=dict(frames=shot["frames"],fps=24),sound="")
+        return request
+    def test_ltx_exact_three_shots_one_scope_and_merge(self):
+        request=self.exact_ltx_batch()
+        with patch.object(ssh_node,"licensed_preflight",return_value={"ready":True}),patch.object(ssh_node,"saved",return_value={"cards":[dict(uuid="mock",gpu="A6000",total=46068,free=46000,driver=570)]}):
+            review=queue.command(self.server,request)
+            self.assertEqual((review["count"],review["paid_count"],review["executions"]),(3,3,3))
+            self.assertEqual(review["download_gb"],0);self.assertEqual(review["max_download_gb"],0)
+            self.assertEqual([r["exact"]["frames"] for r in review["shots"]],[65,96,80])
+            self.assertEqual(self.calls,[])
+            self.assertEqual([len(r["assets"]) for r in review["shots"]],[2,5,3])
+            request["shots"][1]["params"]["ltx25_keyframe_indices"]=[0,1,2,3,95]
+            result=self.finish(review,licenses=[0,1,2])
+            self.assertEqual(len(self.calls),3)
+            self.assertEqual(self.calls[1]["params"]["ltx25_keyframe_indices"],[0,17,39,55,95])
+            v,d,a=g.probe(jobs.video_file(result["output"]))
+            self.assertEqual((v["width"],v["height"],v["nb_frames"],v["avg_frame_rate"],a),(1280,720,"241","24/1",False))
+    def test_ltx_wrong_frame_count_stops_batch(self):
+        request=self.exact_ltx_batch();self.bad_exact=True
+        with patch.object(ssh_node,"licensed_preflight",return_value={"ready":True}),patch.object(ssh_node,"saved",return_value={"cards":[dict(uuid="mock",gpu="A6000",total=46068,free=46000,driver=570)]}):
+            review=queue.command(self.server,request);queue.command(self.server,dict(op="confirm",ticket=review["ticket"],licenses=[0,1,2]))
+            until=time.monotonic()+20
+            while time.monotonic()<until:
+                batch=queue.status(self.server)["batch"]
+                if batch and batch["status"] not in queue.LIVE:break
+                time.sleep(.05)
+            self.assertEqual(batch["status"],"error");self.assertEqual(len(self.calls),1)
+            self.assertEqual(batch["shots"][1]["status"],"blocked")
+    def test_exact_duration_not_silently_split(self):
+        req=self.exact_ltx_batch();entry=req["shots"][0]
+        entry["exact"]["frames"]=121;entry["params"].update(seconds=121/24)
+        with self.assertRaises(ValueError):queue.command(self.server,req)
     def test_vace_four_shots_exact_timeline(self):
         durations=[4,6,2.25,2.75]
         request=self.request(vm.VACE,durations)

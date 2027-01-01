@@ -47,7 +47,25 @@ with tempfile.TemporaryDirectory(prefix="stargate-ux-smoke-") as tmp:
             css=get("style.css").decode()
             assert ".im-footer > :is(#imRecovery,#imReviewRecovery){width:100%" in css
             assert b'#workflowSummary' in get("workbench_ux.css")
-            print("PASS · actual bundled server, empty project setup, unified catalog, task/history, system and UI resources")
+            # Genuine packaged HTTP entrypoint, with synthetic bounded PNGs only.
+            sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+            from test_storyboard_bundle import fixture,archive
+            manifest,images=fixture();payload=archive(manifest,images)
+            def postzip(route):
+                req=urllib.request.Request(url+"api/"+route,data=payload,method="POST",
+                                           headers={"Content-Type":"application/zip","Origin":"/".join(url.split("/")[:3])})
+                with urllib.request.urlopen(req,timeout=30) as response:
+                    assert response.status==200
+                    return json.load(response)
+            assert not list(root.rglob("*.png"))
+            preview=postzip("storyboard-bundle-preview")
+            assert preview["total_frames"]==241 and len(preview["anchors"])==10
+            assert not list(root.rglob("*.png")) and api("health")["active"]==[]
+            imported=postzip("storyboard-bundle-import?digest="+preview["digest"])
+            assert preview["manifest"]==imported["manifest"] and len(imported["assets"])==10
+            assert all(any(path.name==name for path in root.rglob(name)) for name in imported["assets"].values())
+            assert api("health")["active"]==[] and api("tasks")["items"]==[]
+            print("PASS · actual bundled server, empty project setup, imports 241-frame portable storyboard without tasks, and UI resources")
         finally:
             # Only the process started for this empty fixture can be stopped.
             if proc.poll() is None:

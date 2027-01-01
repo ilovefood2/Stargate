@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import struct
 import sys
 import tarfile
 import urllib.request
@@ -55,6 +56,8 @@ def verify_manifest(job):
 
 def validate(part):
     fields={"mode","family","width","height","seconds","fps","frames","prompt","steps","seed","ltx25_offload","ltx25_mode","keyframes"}
+    explicit="keyframe_timeline" in part
+    if explicit:fields.add("keyframe_timeline")
     if set(part)!=fields or part["family"]!=MODEL or part["mode"]!="diffusers_video":
         raise ValueError("Invalid LTX packet")
     w,h=part["width"],part["height"]; seconds=part["seconds"]; frames=part["frames"]
@@ -74,6 +77,12 @@ def validate(part):
     if (mode=="ref2v" and not 2<=n<=5) or (mode!="ref2v" and n!={"t2v":0,"i2v":1,"flf2v":2}[mode]):
         raise ValueError("Invalid LTX keyframe count")
     indices=[0] if n==1 else [round(i*(frames-1)/(n-1)) for i in range(n)] if n else []
+    if explicit:
+        if part["keyframe_timeline"] is not True or mode!="ref2v" or any(type(k) is not dict or type(k.get("index")) is not int for k in keys):
+            raise ValueError("Invalid explicit LTX timeline")
+        indices=[k["index"] for k in keys]
+        if indices!=sorted(set(indices)) or indices[0]!=0 or indices[-1]!=frames-1 or any(i>=round(seconds*24)-1 for i in indices[:-1]):
+            raise ValueError("Invalid explicit LTX frame indices")
     names=set()
     for key,idx in zip(keys,indices):
         if (type(key) is not dict or set(key)!={"image","index","strength"} or key["index"]!=idx
@@ -190,6 +199,9 @@ def render(part,paths,root):
     for row in part["keyframes"]:
         path=root/row["image"]
         if not path.is_file() or path.is_symlink():raise ValueError("Missing LTX keyframe")
+        with path.open("rb") as image:head=image.read(24)
+        if len(head)!=24 or head[:16]!=b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" or struct.unpack(">II",head[16:24])!=(part["width"],part["height"]):
+            raise ValueError("LTX keyframe must match the approved native canvas")
         images.append(ImageConditioningInput.at(str(path),row["index"],row["strength"]))
     components=dict(paths)
     upsampler=components.pop("spatial_upsampler_path")

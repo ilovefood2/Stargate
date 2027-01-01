@@ -414,7 +414,14 @@ class Packet:
         if kind=="tail":args+=["-sseof",str(-limit/24)]
         args+=["-i",src,"-map_metadata","-1","-map_chapters","-1","-sn","-dn"]
         if kind=="image":
-            args+=["-map","0:v:0","-frames:v","1","-an","-vf","format=rgba"]
+            vf="format=rgba"
+            if self.s.get("family")=="ltx25_distilled_22b":
+                w,h=self.s["width"],self.s["height"]
+                ow,oh=self.s["output_width"],self.s["output_height"]
+                vf=(f"scale={ow}:{oh}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+                    f"pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                    f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=rgba")
+            args+=["-map","0:v:0","-frames:v","1","-an","-vf",vf]
         elif kind=="sound":
             args+=["-map","0:a:0","-vn","-ac","2","-ar","44100","-c:a","pcm_s16le"]
         elif kind in ("force","audio"):

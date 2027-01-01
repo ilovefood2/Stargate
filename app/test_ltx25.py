@@ -61,6 +61,38 @@ class LTX25(unittest.TestCase):
             self.assertEqual(opts["licensed"],ssh_runner.LTX25_LICENSED)
             self.assertEqual(opts["licensed_offload"],"disk")
             with self.assertRaises(ValueError):self.spec(ltx25_mode="ref2v",refs=dict(images=pics,videos=["bad"],audios=[]))
+    def test_explicit_720_timing_and_aspect_fit(self):
+        from test_storyboard_bundle import png
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);pics=[]
+            for i in range(5):
+                p=root/f"anchor-{i}.png";p.write_bytes(png(i));pics.append(str(p))
+            indices=[0,17,39,55,95]
+            args=dict(resolution="720",quality="720",seconds=4,ltx25_mode="ref2v",
+                      refs=dict(images=pics,videos=[],audios=[]),ltx25_keyframe_indices=indices)
+            s=self.spec(**args)
+            self.assertEqual((s["frames"],s["output_width"],s["output_height"]),(97,1280,720))
+            packet=wb.Packet(s,root,wb.stamp(s));data=vm.part(s,packet)
+            self.assertTrue(data["keyframe_timeline"])
+            self.assertEqual([k["index"] for k in data["keyframes"]],[0,17,39,55,96])
+            self.assertEqual(worker.validate(data),vm.LTX25)
+            # A square source must remain square inside the content-safe 720
+            # rectangle; verify real pixels and outer padding, not metadata alone.
+            import subprocess
+            raw=subprocess.check_output(["ffmpeg","-v","error","-i",str(root/"input0.png"),"-pix_fmt","rgb24","-f","rawvideo","-"])
+            self.assertEqual(len(raw),1280*768*3)
+            pix=lambda x,y:raw[(y*1280+x)*3:(y*1280+x)*3+3]
+            self.assertEqual(pix(640,12),b"\0\0\0")
+            self.assertEqual(pix(100,384),b"\0\0\0")
+            self.assertEqual(pix(640,24),bytes([0,55,99]))
+            self.assertEqual(pix(640,743),bytes([0,55,99]))
+            self.assertEqual(pix(640,744),b"\0\0\0")
+            for invalid in ([0,17,17,55,95],[0,17,39,55,96],[1,17,39,55,95]):
+                with self.assertRaises(ValueError):self.spec(**dict(args,ltx25_keyframe_indices=invalid))
+            wrong=copy.deepcopy(data);wrong["keyframes"][3]["index"]=95
+            with self.assertRaises(ValueError):worker.validate(wrong)
+            del data["keyframe_timeline"]
+            with self.assertRaises(ValueError):worker.validate(data)
     def test_licensed_missing_read_only(self):
         rows=ssh_runner.LTX25_LICENSED
         with tempfile.TemporaryDirectory() as t:
@@ -88,7 +120,7 @@ class LTX25(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"preloaded"):worker.verified_files({"weights":s["weights"],"model_license":s["model_license"]},Path("/missing"))
     def test_actual_native_api_arguments_silent(self):
         with tempfile.TemporaryDirectory() as t:
-            root=Path(t);(root/"input0.png").write_bytes(b"synthetic")
+            root=Path(t);g.ff("-f","lavfi","-i","color=blue:s=1920x1088","-frames:v","1",root/"input0.png")
             p=self.spec()
             data=vm.part(p,Mock());data.update(ltx25_mode="i2v",keyframes=[dict(image="input0.png",index=0,strength=.8)])
             pipeline=Mock(return_value=types.SimpleNamespace(video=iter(()),audio="discard",num_frames=49))

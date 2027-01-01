@@ -796,6 +796,11 @@ class Handler(BaseHTTPRequestHandler):
                 group=params.get("group",[""])[0]
                 return assets.receive(self.rfile,size,params.get("ext",[""])[0],
                                       params.get("name",[""])[0],int(group) if group else None)
+            if key in ("storyboard-bundle-preview","storyboard-bundle-import"):
+                import storyboard_bundle
+                require(self.headers.get_content_type()=="application/zip","请选择 ZIP 分镜包")
+                require(not params if key.endswith("preview") else set(params)=={"digest"} and len(params["digest"])==1,"分镜包核对参数无效")
+                return storyboard_bundle.receive(self.rfile,size,assets,params["digest"][0] if key.endswith("import") else None)
             if key=="storyboard-batch":
                 require(self.headers.get_content_type()=="application/json" and 0<size<=storyboard_queue.LIMIT,"分镜请求格式无效或过大")
                 return storyboard_queue.command(sys.modules[__name__],json.loads(self.rfile.read(size)))

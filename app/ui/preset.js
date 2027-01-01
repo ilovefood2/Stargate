@@ -164,10 +164,13 @@ window.stargatePreset=(()=>{
       if(value($(k))!==v)throw Error(tr("参数无法原样恢复：","Setting could not be restored exactly: ")+k);
     }
   }
-  function apply(p){
+  function validate(p){
     const parsed=parse(p);if(!parsed)throw Error(tr("无效的完整参数文件。","Invalid full preset."));
     if(state.submitting||state.catalogLoading||imState.job||imState.batch||imState.loading)throw Error(tr("请先完成当前表单操作。","Finish current form operation."));
-    checkModel(parsed);validateFields(parsed,false);
+    checkModel(parsed);validateFields(parsed,false);return parsed;
+  }
+  function apply(p){
+    const parsed=validate(p);
     // Take an in-memory, non-media snapshot for rollback on model-specific
     // control mismatch. No files or remote settings change.
     let before;
@@ -213,5 +216,5 @@ window.stargatePreset=(()=>{
     catch(e){imNote(e.message,true)}
   };
   Object.assign(studioEnglish,{"导出完整参数…":"Export preset…","应用完整参数":"Apply full settings","应用完整参数或放弃预览后才可生成。原图片设置尚未改动。":"Apply full settings or discard the preview before rendering. Original image settings remain unchanged."});
-  return {parse,capture,apply,summary,summaryFields,exportPreset,imagePending:()=>!!imPending||imReading,imageReading:()=>imReading,imagePendingReason};
+  return {parse,capture,validate,apply,summary,summaryFields,exportPreset,imagePending:()=>!!imPending||imReading,imageReading:()=>imReading,imagePendingReason};
 })();

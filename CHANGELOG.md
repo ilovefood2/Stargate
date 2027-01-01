@@ -2,6 +2,13 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.45.0 · Build 86
+- Import a bounded portable storyboard ZIP (manifest + per-shot still PNG anchors) through a local preview and explicit apply. Set model, mode and full creative settings without changing the saved cloud connection; no inference, upload, gated downloads or payment approvals on import.
+- Supported first/last routes: H3 FL2VA, Wan VACE and LTX 2.5. LTX 2.5 supports 2–5 precisely timed conditions per shot at native 24 fps. The final anchor conditions the sampler's final native frame; retain the exact requested output frame count. Aspect-fit references to the requested crop-only export before padding to the native sampling canvas. Anchors guide the model, not a pixel-exact result.
+- Freeze each independently anchored shot in one reviewed batch. Do not split or silently replace an explicit timed reference. Verify actual output frame counts, speed and applicable dimensions before proceeding and before reporting merged success. LTX 2.5 outputs silent video; preserve original audio separately using a local edit.
+- 新增便携分镜 ZIP 的本机核对与明确导入；每镜独立关键帧、精确帧数、单次批量费用与上传确认。不自动换节点或下载受限模型；支持 H3、VACE 首尾帧和 LTX 2.5 2–5个非等距时序锚点。合并检查实际帧数，锚点不是逐像素生成保证。
+- Verified with local archive parsing, native UI and synthetic batch/FFmpeg checks; actual gated LTX 2.5 GPU visual quality and performance remain unverified.
+
 ## 2.44.2 · Build 85
 
 - 视频提示词工具采用带图标的高对比按钮，导入和导出入口始终可见。预览中可核对模型、预设环境和采样设置，编辑导入的提示词，再选择应用或放弃。
