@@ -73,6 +73,10 @@ def plan(p, media, *, preview_only=False):
     end = float(p.get("swap_end", duration))
     require(0<=start<end<=duration+.045, "截取区间超出源视频范围")
     count = round(24*(min(duration,end)-start))
+    pad=p.get("pad_short_source") is True
+    if pad:
+        require(start<duration,"截取区间超出源视频范围")
+        count=max(count,5 if native else 90)
     require(5<=count<=2880, "换人片段应为 5 帧至 120 秒")
     require(native or 90<=count<=991, "Viggle 支持 3.75–41.29 秒，请调整区间或改用 Metal")
     limit = int(p.get("swap_window", 141))
@@ -102,6 +106,7 @@ def plan(p, media, *, preview_only=False):
         require(count<=360, "局部换脸每段最长 15 秒，请缩短选区或分镜生成")
         require(type(size) is int and size in (384,512,640), "换脸重绘尺寸无效")
         result.update(face_crop=True,crop_size=size)
+    if pad:result["source_span"]=min(duration,end)-start
     if audio == "part":
         a,b = float(p.get("audio_in",0)),float(p.get("audio_out",count/24))
         require(has_audio and 0<=a<b<=count/24+.02, "请检查原声音轨及保留区间")
@@ -135,7 +140,7 @@ def plan(p, media, *, preview_only=False):
             require(isinstance(p.get("mask_file"),str) and p["mask_file"],"请先选择蒙版")
             mask=media(p["mask_file"])
             info, length, _ = probe(mask)
-            require(info and (not length or length+.06>=count/24), "请上传黑白图片，或足够长的蒙版视频")
+            require(info and (not length or length+.06>=result.get("source_span",count/24)), "请上传黑白图片，或足够长的蒙版视频")
             result.update(mask=mask, mask_length=length)
         if p.get("face_blur") or mask_mode=="faces":
             scale, rise = float(p.get("face_scale",1.3)),float(p.get("face_rise",0))
@@ -166,10 +171,13 @@ def prepare_source(plan, tmp):
     w,h,n = plan["width"],plan["height"],plan["count"]
     say(f"STAGE 截取源视频 · {plan['start']:.3f}s · {w}×{h} · {n} 帧")
     out = tmp/"guide.mp4"
-    audio = (["-map","0:a:0","-af","aresample=48000:async=1:first_pts=0,apad","-c:a","aac","-b:a","256k"]
+    span=plan.get("source_span")
+    trim_audio=f"atrim=duration={span}," if span else ""
+    trim_video=f"trim=duration={span},tpad=stop_mode=clone:stop_duration={n/24}," if span else ""
+    audio = (["-map","0:a:0","-af",trim_audio+"aresample=48000:async=1:first_pts=0,apad","-c:a","aac","-b:a","256k"]
              if plan["audio"] in ("source","part") else ["-an"])
     ff("-ss",str(plan["start"]),"-i",plan["source"],"-t",str(n/24),"-map","0:v:0",
-       "-vf",f"fps=24,scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos:force_divisible_by=2:reset_sar=1,crop={w}:{h},setsar=1,tpad=stop_mode=clone:stop=2",
+       "-vf",trim_video+f"fps=24,scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos:force_divisible_by=2:reset_sar=1,crop={w}:{h},setsar=1,tpad=stop_mode=clone:stop=2",
        "-c:v","libx264","-crf","12","-preset","fast","-pix_fmt","yuv420p",*audio,out)
     info, _, present = probe(out)
     require(int(info["nb_frames"])==n,"未能读取选中的全部视频帧")

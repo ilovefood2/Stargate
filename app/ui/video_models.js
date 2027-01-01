@@ -6,7 +6,7 @@ window.videoModelStudio=(()=>{
   panel.innerHTML=`<div class="vm-grid">
     <label>采样分辨率<select id="vmRes" class="select sm"><option value="preview">Preview · 320 × 192</option><option value="480">480p · 832 × 480</option><option value="720">720 class · 1280 × 704</option></select></label>
     <label>画幅<select id="vmAspect" class="select sm"><option value="landscape">横屏</option><option value="portrait">竖屏</option></select></label>
-    <label>时长（秒）<input id="vmSec" class="input sm" type="number" min="1" max="5" step="1" value="3"></label>
+    <label>时长（秒）<input id="vmSec" class="input sm" type="number" min="0" step="any" required value="3"></label>
     <label>采样步数<input id="vmSteps" class="input sm" type="number" min="4" max="60" step="1" value="30"></label>
     <label>随机种子<input id="vmSeed" class="input sm" type="number" min="-1" max="2147483647" value="-1"></label>
     <label>导出规格<select class="select sm" id="vmQuality"><option value="native">原始尺寸</option><option value="1080">1080p · 裁剪</option></select></label>
@@ -104,7 +104,7 @@ window.videoModelStudio=(()=>{
   const get=()=>{
     const resolution=$("vmRes").value, portrait=$("vmAspect").value==="portrait";
     const [w,h]=vace()&&resolution==="720"?[1280,720]:sizes[resolution], seconds=Number($("vmSec").value), m=model(), fps=m?.fps||24;
-    return {resolution,portrait,width:portrait?h:w,height:portrait?w:h,seconds,steps:Number($("vmSteps").value),seed:Number($("vmSeed").value),length:seconds*fps+1,quality:$("vmQuality").value};
+    return {resolution,portrait,width:portrait?h:w,height:portrait?w:h,seconds,steps:Number($("vmSteps").value),seed:Number($("vmSeed").value),length:Math.round(seconds*fps)+1,quality:$("vmQuality").value};
   };
   let priorKey="",lastModel="",settings={},regionsKey="";
   function hide(){refNote.hidden=true;document.body.classList.remove("vace-references","vace-no-audio");panel.hidden=license.hidden=true;document.body.classList.remove("video-family-active");clearLicense();priorKey="";}
@@ -159,7 +159,7 @@ window.videoModelStudio=(()=>{
     if(!active())return "";
     const p=get();
     if(m.name==="wan21"&&p.resolution==="720")return tr("Wan 1.3B 仅支持预览或 480p","Wan 1.3B supports preview or 480p.");
-    if(!cloud()&&(p.resolution==="720"||p.seconds>3))return tr("本机当前仅支持 480p 或预览、最多 3 秒","Local limit: preview/480p, up to 3 seconds.");
+    if(!cloud()&&p.resolution==="720")return tr("本机支持 480p 或预览","Local preview or 480p only.");
     if(["vmSec","vmSteps","vmSeed"].some(id=>!$(id).value||!$(id).checkValidity()))return tr("请核对时长、步数和种子","Check duration, steps and seed.");
     if(vace()){
       if(!$("vmCfg").checkValidity()||!$("vmControl").checkValidity())return tr("请检查 VACE 引导与控制强度。","Check VACE guidance and control values.");
@@ -180,8 +180,8 @@ window.videoModelStudio=(()=>{
     if(active()){
       const m=model(),p=get();
       $("vmRes").querySelector('[value="720"]').disabled=m.name==="wan21"||!cloud();
-      $("vmSec").max=cloud()?5:3;
       $("vmInfo").textContent=`${p.width} × ${p.height} · ${m.fps} fps · ${tr("无内置音轨","Silent video")} · ${cloud()?tr("提交前确认 GPU 与按需权重下载","Review GPU + on-demand model download before submission."):tr("本机 Metal/MPS，模型已校验后才可生成","Local MPS; verified model required.")}`;
+      if(p.seconds>(cloud()?5:3))$("vmInfo").textContent+=tr(" · 自动分段，生成前核对。"," · Auto-split and review before rendering.");
       $("vmError").textContent=blockReason();
     }
     syncGenerateButton();
@@ -206,7 +206,7 @@ window.videoModelStudio=(()=>{
     $("modelMeta").textContent=m.label+" · "+m.size_gb+" GiB · "+(cloud()?videoCloud.engine():"Apple Silicon · MPS");
     modelCheckup();refresh();return true;
   }
-  function draft(){
+  function draft(forBoard=false){
     if(!active())throw Error("Video model unavailable");
     const m=model(),p=get();
     // Keep the draft independent of a territorial approval: check it again on every submit.
@@ -220,6 +220,8 @@ window.videoModelStudio=(()=>{
       if(state.mode==="flf2v")params.last_image_path=uploaded.last;
       if(state.mode==="ref2v"){
         const r=state.refAssets;
+        if(forBoard&&(r.audios.length||r.videos.some(v=>v.audioPath)||r.images.some(i=>i.promptOnly)))
+          throw Error(tr("请移除 VACE 不支持的音轨或仅提示词引用","Remove unsupported audio or prompt-only references from VACE."));
         params.refs={images:r.images.map(x=>x.path),videos:r.videos.map(v=>({video:v.path})),audios:[]};
       }
     }

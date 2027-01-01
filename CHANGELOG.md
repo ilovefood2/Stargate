@@ -2,6 +2,11 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.42.0 · Build 81
+
+- 所有视频生成模型均可使用分镜工作台。支持小数秒，长镜自动分段，逐段核对后按原速拼回同一镜。取消固定镜头数和自动合并总时长上限。短镜头按帧输出，换人不会为补帧多截取原片。
+- Queue storyboards with H3, Sulphur-3, HyperFlow, MAGI-2, both Wan families, LTX and Hunyuan. The review shows per-segment seeds, model downloads, silent output and chargeable jobs. See [runtime and continuity notes](MODEL_ROUTES.md#分镜排队--storyboards).
+
 ## 2.41.0 · Build 80
 
 - 专家模式新增 Wan 2.1 · VACE 14B，支持文生视频、首帧、首尾帧和参考生成。确认云端任务后，节点按需下载并校验约 75.14 GB 权重。支持引导视频与黑白视频蒙版，输出 16 fps 无声视频。

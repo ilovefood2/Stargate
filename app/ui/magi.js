@@ -35,7 +35,7 @@ window.magiStudio=(()=>{
         <label>生成方式<select id="mgMode"><option value="t2v">文生视频</option><option value="i2v">首帧生视频</option><option value="ref2v">多素材参考</option></select></label>
         <label>画幅<select id="mgAspect"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option><option>21:9</option></select></label>
         <label>采样分辨率<select id="mgRes"><option value="352">352p</option><option value="480">480p</option><option value="540">540p</option><option value="720">720p</option></select></label>
-        <label>时长（秒）<input id="mgSec" type="number" min="1" max="15" step="0.5" value="3"></label>
+        <label>时长（秒）<input id="mgSec" type="number" min="0" step="any" required value="3"></label>
         <label>帧率<select id="mgFps"><option>12.5</option><option selected>25</option><option>24</option><option>30</option></select></label>
         <label>采样步数<select id="mgSteps"><option>4</option><option selected>6</option><option>8</option><option value="16">16 · 无 LoRA</option></select></label>
       </div>
@@ -140,13 +140,14 @@ window.magiStudio=(()=>{
           localStatus.ready?"本机从磁盘逐层读取，建议先试 352p、1 秒。":
           localStatus.message||""):
         "首次下载约 "+tier.gb+" GB · 确认后仅下载到云端节点 · 开启缓存可复用公共文件";
+      if(!refine&&num("Sec")>(local?5:15))el("Note").textContent+=tr(" · 自动分段，生成前逐段核对。"," · Auto-split and review before rendering.");
       let err="";
       if(inline&&!supports(currentMode()))err="MAGI-2 仅支持文生、首帧和参考生成。";
       else if(cloudOnly&&!refine)err="INT8 和 W4A8 需在计算资源中选择 Hyperstack SSH，关闭原生 tela。Mac 仅支持 QTIP 2bit。";
       else if(!validCloud && (!local||refine))err="请在计算资源中选择 Hyperstack SSH 并关闭原生 tela。";
       else if(refine&&!val("Movie"))err="请先生成一条 MAGI-2 视频。";
       else if(local && !localStatus.ready)err=loading?"":"本机模型或环境未就绪。可切换到 Hyperstack SSH，关闭原生 tela。";
-      else if(!refine && local&&(num("Res")>480||num("Sec")>5||el("Second").checked))err="Mac 实验模式最多 480p、5 秒，仅单次采样。";
+      else if(!refine && local&&(num("Res")>480||el("Second").checked))err="Mac 实验模式最多 480p，仅单次采样。";
       else if(!refine&&(w*h>2100000||Math.max(w,h)>2048))err="请降一档分辨率或关闭二次采样。";
       else if(!refine&&r.videos.length>3)err="MAGI-2 最多支持 3 段参考视频。";
       else if(!refine&&currentMode()!=="t2v"&&!Object.values(r).some(x=>x.length))err="请先在主工作台添加对应素材。";
@@ -210,14 +211,14 @@ window.magiStudio=(()=>{
     }
     el("Form").oninput=el("Form").onchange=refresh;
     el("Form").onsubmit=e=>{e.preventDefault();return inline?generate():submit();};
-    function draft(){
+    function draft(forBoard=false){
       if(!el("Form").checkValidity()||!val("Seed")||!refine&&(!val("Sec")||num("Steps")!==16&&!val("Power")))
         throw Error("请检查 MAGI-2 采样参数");
       const params={prompt:(inline?$("prompt").value:val("Prompt")).trim(),seed:num("Seed"),duration_mode:"manual"};
-      if(!params.prompt)throw Error("请填写提示词");
+      if(!forBoard&&!params.prompt)throw Error("请填写提示词");
       const refs=media(),error=referenceError(refs);
       if(error)throw Error(error);
-      if(params.prompt.length>8000)throw Error("请填写提示词，最多 8000 字");
+      if(!forBoard&&params.prompt.length>8000)throw Error("请填写提示词，最多 8000 字");
       if(refine)Object.assign(params,{mode:"t2v",magi_refine_source:val("Movie"),magi_target:num("Target"),magi_denoise:num("Strength"),steps:num("H3Steps")});
       else Object.assign(params,{mode:"magi2",magi_mode:currentMode(),aspect:val("Aspect"),resolution:num("Res"),seconds:num("Sec"),
         fps:num("Fps"),steps:num("Steps"),magi_lora:num("Steps")===16?0:num("Power"),magi_second:el("Second").checked,
@@ -232,6 +233,11 @@ window.magiStudio=(()=>{
         window.requireMediaReady?.();
         const request=draft();
         busy=true;state.submitting=true;refresh();
+        if(!refine&&request.params.seconds>(local?5:15)){
+          const id=await stargateBoard.queueLong(request);
+          if(id&&!inline)dialog.close();
+          return id;
+        }
         const result=await window.stargateCompute.submit(request);
         if(!result.job_id)throw Error(result.error||"未返回任务编号");
         state.currentJob=result.job_id;state.activeJobs.push(result.job_id);

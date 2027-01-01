@@ -3,6 +3,7 @@ import copy
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -15,6 +16,7 @@ import time
 from contextlib import ExitStack
 
 import asset_trash, cloud, duration, jobs, model_paths, pipeline as g, ssh_node, storyboard, work_hold
+import video_models as vm
 from pipeline import require
 
 LOCK=threading.RLock()
@@ -70,7 +72,12 @@ def fingerprint(obj):
     return hashlib.sha256(json.dumps(obj,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
 
 def weight_signature(spec):
+    if spec.get("magi"):
+        from magi_fetch import VARIANTS
+        return fingerprint([spec["model"],VARIANTS[spec["model"]].digest])
     if spec.get("workbench"):return fingerprint(spec["weights"])
+    if spec.get("video_diffusers"):
+        return fingerprint([spec["family"],spec["model_folder"],vm.MODELS[spec["family"]]["revision"]])
     # Local model paths and adapters are stable. Fingerprint only resolved
     # weight files, not generated previous frames or source video.
     items={}
@@ -81,7 +88,15 @@ def weight_signature(spec):
         items[key]=[[str(row[0]),stamp(row[0]),*row[1:]] for row in spec.get(key,[]) if Path(row[0]).is_file()]
     return fingerprint(items)
 
-def save(server,rec):atomic(path(server),rec)
+def save(server,rec):
+    # Only the owner can execute the in-memory plan. Other instances need
+    # progress and the media IDs for Trash protection, never copies of every
+    # split prompt, approval or render parameter. A crash cannot replay jobs.
+    atomic(path(server),journal(rec))
+
+def journal(rec):
+    ids=sorted({name for e in plans(rec) for name in e["assets"]}) if rec["status"] in LIVE else []
+    return dict(rec,plans=ids)
 def status(server):
     with LOCK:
         r=read(server)
@@ -111,7 +126,7 @@ def public(server,r):
     session=getattr(server,"QUEUE_OWNER_ID",None)
     owner_local=(owner==session) if owner and session else None
     for shot in r["shots"]:
-        d={k:shot.get(k) for k in ("title","index","status","job","output","message","progress","continuation_info")}
+        d={k:shot.get(k) for k in ("title","index","status","job","output","message","progress","continuation_info","segment","segments")}
         # The shared record belongs to the project, not necessarily this
         # server's in-memory job table. A foreign leaf is not a failed render.
         d["job_local"]=False
@@ -120,7 +135,10 @@ def public(server,r):
                 state=server.job_status(shot["job"])
                 d["job_local"]=state.get("owned") is True
                 if d["job_local"]:
-                    d.update(progress=state.get("progress",0),message=state.get("note",""))
+                    progress=state.get("progress",0)
+                    if shot.get("segments",1)>1 and progress is not None:
+                        progress=((shot.get("segment",1)-1)*100+progress)/shot["segments"]
+                    d.update(progress=progress,message=state.get("note",""))
             except (KeyError,ValueError,FileNotFoundError):pass
             if owner_local is None:owner_local=d["job_local"] # legacy running records
             if not d["job_local"]:d["progress"]=None
@@ -131,7 +149,7 @@ def public(server,r):
 def static_params(entry):
     p=copy.deepcopy(entry["params"])
     mask=p.pop("segment_mask",None)
-    if entry.get("sound"):
+    if entry.get("sound") and p["mode"] not in ("diffusers_video","magi2"):
         source=entry["sound"] in ("source","forced","原声","原声音频")
         if p["mode"]=="viggle":p["swap_audio"]="source" if source else "generate"
         else:
@@ -150,34 +168,150 @@ def validate_range(plan):
     _,seconds,_=g.probe(jobs.media(source))
     require(0<=r["start"]<r["end"]<=seconds+.045,"分镜超出原片时长")
 
+def supports_frame(model,p):
+    if p.get("mode") in AUTO_MODES:return True
+    if p.get("mode")=="magi2":return p.get("magi_mode") in ("t2v","i2v","ref2v")
+    return p.get("mode")=="diffusers_video" and model in ("ltx",vm.VACE)
+
+
 def normalize_entry(raw,i):
     require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound"} and
-            type(raw.get("index")) is int and 0<=raw["index"]<128 and isinstance(raw.get("title"),str) and len(raw["title"])<=180,
+            type(raw.get("index")) is int and 0<=raw["index"] and isinstance(raw.get("title"),str) and len(raw["title"])<=180,
             "分镜编号或标题无效")
     e=copy.deepcopy(raw)
     p=e.get("params")
-    require(isinstance(p,dict) and p.get("mode") in ("t2v","i2v","flf2v","ref2v","viggle") and isinstance(e.get("model"),str) and len(e["model"])<=256,
-            "分镜只支持原有 H3 工作流")
+    require(isinstance(p,dict) and p.get("mode") in (*AUTO_MODES,"viggle","magi2","diffusers_video") and isinstance(e.get("model"),str) and len(e["model"])<=256,
+            "未知的分镜工作流")
     carry=e.get("carry",0)
     require(type(e.get("pass")) is bool and type(e.get("slice")) is bool and
             (carry is None or type(carry) is int and carry in (0,*TAILS) or type(carry) is str and carry in ("auto","off")),"分镜指令无效")
     if carry=="auto":
-        require(i>0 and not e["pass"] and p["mode"] in AUTO_MODES,"自动末帧需要已选的上一镜和支持首帧的生成模式")
+        require(i>0 and not e["pass"] and supports_frame(e["model"],p),"自动末帧需要已选的上一镜和支持首帧的生成模式")
         require(not any(x.get("frame")==0 for x in p.get("guides",[])),"自动末帧不能覆盖指定的第 0 帧")
     elif carry in TAILS:
         require(i>0 and not e["pass"] and p["mode"] in ("t2v","ref2v"),"固定尾段需要已选上一镜")
     e["carry"]=carry or 0
-    require(not any(k.startswith("license_") for k in p),"受区域或用途限制的独立模型须单镜核对许可")
-    require(not any(p.get(x) for x in ("finish_op","finish_source","auto_face","take_edit","magi_refine_source","license_region_confirmed")),"分镜续写只能由已选上一镜生成")
+    licensed=e["model"] in (*vm.SULPHUR_MODELS,"hunyuan","ltx")
+    fields={k for k in p if k.startswith("license_")}
+    require(fields<=vm.LICENSE_FIELDS and (not fields or licensed),"无效的模型许可信息")
+    if not e["pass"] and licensed:e["needs_license"]=True
+    if e["slice"] and not e["pass"]:
+        clips=(p.get("refs") or {}).get("videos") or []
+        require(clips and e.get("source")==(clips[0] if p["mode"]=="magi2" else clips[0].get("video")),
+                "分镜截取的源视频与已选素材不符")
+    if p["mode"] in ("diffusers_video","magi2"):
+        require(e.get("sound") in ("",None,"generate","generated","生成","生成音频") or e["pass"],"该模型不支持绑定 H3 原声音轨")
+        require(not e["slice"] or e["pass"] or (p.get("refs") or {}).get("videos"),"缺少分镜引导视频")
+    require(not any(p.get(x) for x in ("finish_op","finish_source","auto_face","take_edit","magi_refine_source")),"分镜续写只能由已选上一镜生成")
     if not e["pass"]:
         if p.get("seed",-1)==-1:p["seed"]=secrets.randbelow(2**31)
         require(type(p.get("seed")) is int and 0<=p["seed"]<2**31,"种子无效")
     validate_range(e)
     return e
 
+# Account for copied Python objects and the browser review before expanding
+# untrusted numeric durations. The HTTP limit applies to the input, not to
+# repeated copies of one prompt in the approved in-memory execution plan.
+def plan_budget():
+    return os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//16
+
+def split_entry(e,cloud_node,budget=None):
+    """Divide on frame boundaries. One original row retains all its executions."""
+    p=e["params"];mode=p["mode"]
+    if e["pass"] or p.get("duration_mode")=="auto":
+        return [e]
+    seconds=p.get("seconds")
+    if seconds is None:return [e]  # use the model's resolver for legacy requests
+    require(type(seconds) in (int,float) and seconds>0 and math.isfinite(float(str(seconds))), "请检查分镜秒数或批次数据大小")
+    if mode=="diffusers_video":
+        require(e["model"] in vm.MODELS,"未知独立视频模型")
+        fps=vm.MODELS[e["model"]]["fps"]
+        limit=5 if cloud_node else 3
+    elif mode=="magi2":
+        fps=p.get("fps")
+        require(fps in (12.5,24,25,30),"MAGI-2 帧率无效")
+        limit=15 if cloud_node else 5
+    elif mode=="viggle":
+        fps=24
+        limit=120 if p.get("swap_engine")=="metal" else 41
+    else:
+        fps=24
+        if seconds<=15:p.pop("longform",None)
+        limit=600 if p.get("longform") else 15
+    if e["carry"] in TAILS:limit=min(limit,(362-e["carry"])/24)
+    if mode in AUTO_MODES or mode=="viggle":
+        minimum=90 if mode=="viggle" and p.get("swap_engine")!="metal" else 12 if e["carry"] in TAILS else 5
+        if seconds<minimum/fps:
+            keep=max(1,round(seconds*fps))
+            if keep<minimum:e["trim"]=keep/fps
+            p.update(seconds=minimum/fps,length=minimum+(5-minimum)%17)
+            if mode=="viggle":
+                # Reuse the selected final frame. Never extend the approved source range.
+                p["pad_short_source"]=True
+            return [e]
+    n=math.ceil(seconds/limit)
+    if n<=1:return [e]
+    require(n*(16384+len(json.dumps(e,ensure_ascii=False).encode())*4)<=(plan_budget() if budget is None else budget),
+            "分镜核对需要的内存超过本机可用容量，请分批提交")
+    total=math.floor(seconds*fps+.5)
+    require(all(type(g.get("frame")) is int and 0<=g["frame"]<total for g in p.get("guides",[])),"指定帧超出分镜时长")
+    pieces=[]
+    for i in range(n):
+        a,b=round(i*total/n),round((i+1)*total/n)
+        part=copy.deepcopy(e);q=part["params"]
+        q.update(seconds=min(limit,(b-a)/fps),seed=(p["seed"]+1000003*i)%2**31,duration_mode="manual")
+        if mode in AUTO_MODES:
+            q["length"]=b-a+(5-(b-a))%17
+            if b-a<=360:q.pop("longform",None)
+            if p.get("guides"):
+                guides=[dict(g,frame=g["frame"]-a) for g in p["guides"] if a<=g["frame"]<b]
+                if guides:q["guides"]=guides
+                else:q.pop("guides",None)
+        if mode=="viggle":
+            origin=p.get("swap_start",0)
+            q.update(swap_start=origin+a/fps,swap_end=origin+b/fps)
+            if p.get("segment_mask") or (p.get("swap_mask")=="file" and Path(p["mask_file"]).suffix.lower() in (".mp4",".mov",".mkv",".m4v",".webm",".avi")):
+                start=(p.get("segment_mask") or {}).get("start",0)
+                q["segment_mask"]=dict(start=start+a/fps,end=start+b/fps)
+            if p.get("swap_audio")=="part":
+                lo,hi=max(a/fps,p.get("audio_in",0)),min(b/fps,p.get("audio_out",seconds))
+                if lo<hi:q.update(audio_in=lo-a/fps,audio_out=hi-a/fps)
+                else:q["swap_audio"]="generate"
+        # For a two-keyframe shot only the final segment targets the end image.
+        if i<n-1 and (mode=="flf2v" or q.get("vace_mode")=="flf2v"):
+            q.pop("last_image_path",None)
+            q["vace_mode" if mode=="diffusers_video" else "mode"]="i2v"
+        refs=q.get("refs") or {}
+        if refs.get("videos") and mode in ("ref2v","diffusers_video"):
+            part["slice"]=True
+            start=(e.get("range") or {}).get("start") if e.get("slice") else 0
+            part["range"]=dict(start=start+a/fps,end=start+b/fps)
+            if not part.get("source"):part["source"]=refs["videos"][0]["video"]
+            validate_range(part)
+        if i:
+            use=supports_frame(part["model"],q)
+            if q.get("vace_mode")=="ref2v" and (refs.get("videos") or len(refs.get("images",[]))>=3):use=False
+            if len(refs.get("images",[]))>=9 or any(g["frame"]==0 for g in q.get("guides",[])):use=False
+            part["carry"]="auto" if use else "off"
+        pieces.append(part)
+    return pieces
+
+
+def plans(record):
+    for first in record["plans"]:
+        yield first
+        yield from first.get("more",[])
+
+
+def submissions(record):
+    for i,(first,row) in enumerate(zip(record["plans"],record["shots"])):
+        for n,entry in enumerate((first,*first.get("more",[]))):
+            yield i,n,entry,row
+
+
 def preflight(server,body):
     require(set(body)=={"op","request","shots","merge","relay","cloud"} and isinstance(body["request"],str) and ID.fullmatch(body["request"]) and
-            isinstance(body["shots"],list) and 1<=len(body["shots"])<=128 and type(body["merge"]) is bool and type(body["relay"]) is bool,
+            isinstance(body["shots"],list) and body["shots"] and type(body["merge"]) is bool and type(body["relay"]) is bool,
             "分镜批量请求无效")
     raw=body["cloud"]
     if all(isinstance(e,dict) and e.get("pass") is True for e in body["shots"]):raw={"provider":"local"}
@@ -196,15 +330,30 @@ def preflight(server,body):
     rows=[];entries=[];checks={};models_seen={};estimated=0.;total_seconds=0.;count=0;max_download=0
     config_stamp=work_hold.stamp(model_paths.CONFIG)
     config_stamp=list(config_stamp) if config_stamp else None
-    for i,raw_entry in enumerate(body["shots"]):
-        e=normalize_entry(raw_entry,i);p=e["params"]
-        require(not entries or e["index"]>entries[-1]["index"],"分镜编号重复或顺序无效，请重新选择镜头")
-        require(not body["relay"] or e["pass"] or p["mode"] in ("ref2v","i2v","flf2v") or e["carry"] in ("auto","off"),"此模式不支持全局尾帧衔接")
+    expanded=[];budget=plan_budget()
+    for idx,raw_entry in enumerate(body["shots"]):
+        original=normalize_entry(raw_entry,idx)
+        require(not expanded or original["index"]>expanded[-1]["index"],"分镜编号重复或顺序无效，请重新选择镜头")
+        pieces=split_entry(original,cfg is not None,budget)
+        for n,e in enumerate(pieces,1):
+            e.update(piece=n,pieces=len(pieces))
+            expanded.append(e)
+        budget-=sum(16384+len(json.dumps(x,ensure_ascii=False).encode())*4 for x in pieces)
+        require(budget>=0,"分镜核对所需内存不足，请分批提交")
+    for i,e in enumerate(expanded):
+        p=e["params"]
+        require(not body["relay"] or e["pass"] or supports_frame(e["model"],p) or e["carry"] in ("auto","off"),"此模型不支持首帧衔接，请选择无衔接")
         dep=("auto_frame" if e["carry"]=="auto" else "tail" if e["carry"] in TAILS else
              "frame" if body["relay"] and i and not e["pass"] and e["carry"]!="off" else "")
         e["continuation"]=dep
         e["predecessor_index"]=entries[-1]["index"] if dep else None
         result_mode="i2v" if dep=="auto_frame" and p["mode"]=="t2v" else p["mode"]
+        if dep in ("frame","auto_frame"):
+            require(supports_frame(e["model"],p),"该模型不接受上一镜尾帧")
+            if p.get("vace_mode")=="ref2v" or p.get("magi_mode")=="ref2v":
+                require(len(p["refs"]["images"])<(3 if p.get("vace_mode") else 9),"须为上一镜保留一个参考图位置")
+        if e["slice"] and p.get("vace_mode")=="ref2v" and not e["pass"]:
+            for v in p["refs"]["videos"]:validate_range(dict(e,source=v["video"]))
         e["assets"]=asset_stamps(e)
         if e.get("pass"):
             seconds=e["range"]["end"]-e["range"]["start"]
@@ -222,7 +371,7 @@ def preflight(server,body):
             if cfg:b["cloud"]=dict(cfg)
             spec=cloud.resolve(b,jobs.media) if cfg else jobs.resolve(b)
             seconds=float(spec["seconds"]) if spec.get("seconds") is not None else p0.get("seconds")
-            require(isinstance(seconds,(int,float)) and 0<seconds<=600,"请先指定每镜时长")
+            require(isinstance(seconds,(int,float)) and 0<seconds and math.isfinite(seconds),"请先指定每镜时长")
             require(dep!="tail" or total_seconds>0 and float(entries[-1]["seconds"])*24>e["carry"],"上一镜太短，无法固定尾段衔接")
             if dep in ("auto_frame","frame") and p["mode"]=="ref2v":
                 require(len(p.get("refs",{}).get("images",[]))<9,"下一镜需要留出上一镜尾帧位置")
@@ -232,16 +381,31 @@ def preflight(server,body):
                 require(spec.get("workbench") and spec["cloud"]==cfg,"批量不能改变已核对的节点或执行方式")
                 if expect["weights"] not in checks and ssh_node.storage_kind(spec):
                     checks[expect["weights"]]=ssh_node.storage_preflight(cfg,spec) if ssh_node.storage_kind(spec)=="workspace" else ssh_node.storage_preflight(cfg)
-                for name,w in spec["weights"].items():
-                    models_seen[fingerprint(w)]=int(w["size"]);max_download+=int(w["size"])
+                from colab_workbench import review
+                item=vm.review(spec) if spec.get("video_diffusers") else review(spec)
+                if spec.get("magi"):
+                    from magi_fetch import manifest
+                    for component in manifest(spec["model"]):
+                        models_seen[component["sha256"] or component["git"]]=component["size"]
+                        max_download+=component["size"]
+                else:
+                    for w in spec["weights"].values():
+                        models_seen[fingerprint(w)]=int(w["size"]);max_download+=int(w["size"])
                 estimated+=cfg["minutes"]*cfg["rate"]/60
                 count+=1
-                from colab_workbench import review
-                item=review(spec)
-            else:item=dict(model=e["model"],seconds=seconds,download=0,uploads=[],prompt=p["prompt"],seed=p["seed"])
+            else:item=dict(model=e["model"],seconds=seconds,download=0,uploads=[],prompt=p["prompt"],seed=p["seed"],
+                           width=spec.get("width",p0.get("width")),height=spec.get("height",p0.get("height")))
         e["seconds"]=seconds
-        total_seconds+=seconds
-        rows.append(dict(index=e["index"],title=e["title"],model=item.get("model",e["model"]),seconds=seconds,
+        output_seconds=e.get("trim",seconds)
+        sample_seconds=seconds if e.get("trim") else None
+        if p["mode"]=="magi2" and not e["pass"]:
+            output_seconds=spec["frames"]/spec["fps"]
+            if output_seconds!=math.ceil(seconds):sample_seconds=math.ceil(seconds)
+        total_seconds+=output_seconds
+        rows.append(dict(index=e["index"],title=e["title"],piece=e["piece"],pieces=e["pieces"],
+                         needs_license=e.get("needs_license",False),negative=p.get("negative_prompt",""),
+                         silent=p["mode"]=="diffusers_video" and not e["pass"],requested_audio=bool(e.get("sound")),model=item.get("model",e["model"]),seconds=output_seconds,
+                         render_seconds=sample_seconds,
                          prompt=p.get("prompt","") if not e["pass"] else "",seed=p.get("seed"),
                          canvas=[item.get("width",p.get("width")),item.get("height",p.get("height"))],steps=item.get("steps",p.get("steps")),
                          sampler=item.get("sampler",p.get("sampler_name")),windows=item.get("windows",1),
@@ -250,14 +414,19 @@ def preflight(server,body):
                          continuation=dep,predecessor_index=e["predecessor_index"],result_mode=result_mode,
                          carry=e["carry"],pass_through=e["pass"],notes=item.get("notes",[])))
         entries.append(e)
-    require(not body["merge"] or total_seconds<=600,"自动合并最长 600 秒")
     require(config_stamp==(list(work_hold.stamp(model_paths.CONFIG)) if work_hold.stamp(model_paths.CONFIG) else None),"模型路径已变化，请重新核对")
+    grouped=[]
+    for e in entries:
+        if e["piece"]==1:grouped.append(e)
+        else:grouped[-1].setdefault("more",[]).append(e)
     record=dict(schema=1,id=body["request"],status="queued",cloud=cfg,merge=body["merge"],relay=body["relay"],
-                created=time.time(),config_stamp=config_stamp,plans=entries,
-                shots=[dict(title=e["title"],index=e["index"],status="queued",progress=0) for e in entries])
+                created=time.time(),config_stamp=config_stamp,plans=grouped,
+                shots=[dict(title=e["title"],index=e["index"],status="queued",progress=0,segments=e["pieces"]) for e in grouped])
+    require(len(json.dumps(journal(record),ensure_ascii=False,separators=(",",":")).encode())<=LIMIT,
+            "分镜记录过大，请分批提交")
     ticket=secrets.token_urlsafe(24)
     target=ssh_node.lookup(cfg)["target"] if cfg else None
-    review=dict(ticket=ticket,request=record["id"],shots=rows,count=len(rows),cloud=cfg,paid_count=count,
+    review=dict(ticket=ticket,request=record["id"],shots=rows,count=len(grouped),executions=len(rows),cloud=cfg,paid_count=count,
                 timeout_minutes=cfg["minutes"]*count if cfg else 0,estimate=round(estimated,2) if cfg and cfg["rate"]>0 else None,
                 download_gb=round(sum(models_seen.values())/1e9,2),max_download_gb=round(max_download/1e9,2),target=(target["address"]+":"+str(target["port"])) if target else "",
                 continuation=any(bool(e["continuation"]) for e in entries),merge=body["merge"])
@@ -305,10 +474,15 @@ def transform(server,entry,previous,relay,row=None):
     if entry["pass"]:
         return None,op(dict(op="excerpt",path=entry["source"],**entry["range"]))["name"]
     if entry["slice"]:
-        v=p["refs"]["videos"][0];source=entry["source"]
-        v["video"]=op(dict(op="slice",path=source,**entry["range"]))["path"]
-        if p.get("soundtrack")==source:p["soundtrack"]=v["video"]
-        if v.get("audio"):v["audio"]=op(dict(op="slice",path=v["audio"],**entry["range"]))["path"]
+        videos=p["refs"]["videos"]
+        source=entry["source"]
+        if p["mode"]=="magi2":
+            videos[0]=op(dict(op="slice",path=source,**entry["range"]))["path"]
+        else:
+            for v in (videos if p.get("vace_mode")=="ref2v" else videos[:1]):
+                v["video"]=op(dict(op="slice",path=v["video"],**entry["range"]))["path"]
+                if v.get("audio"):v["audio"]=op(dict(op="slice",path=v["audio"],**entry["range"]))["path"]
+            if p.get("soundtrack")==source:p["soundtrack"]=videos[0]["video"]
     if mask:p["mask_file"]=op(dict(op="slice",path=p["mask_file"],**mask))["path"]
     dep=entry.get("continuation","")
     if dep=="tail":
@@ -318,7 +492,17 @@ def transform(server,entry,previous,relay,row=None):
         require(previous,"上一镜未成功，不能自动承接")
         frame,detail=last_usable_frame(server,previous)
         if row is not None:row["continuation_info"]=detail
-        if p["mode"]=="ref2v":
+        if p["mode"]=="magi2":
+            if p["magi_mode"]=="ref2v":p["refs"]["images"].append(frame)
+            else:
+                p["magi_mode"]="i2v"
+                p["refs"]=dict(images=[frame],videos=[],audios=[])
+        elif p["mode"]=="diffusers_video":
+            if p.get("vace_mode")=="ref2v":p["refs"]["images"].append(frame)
+            else:
+                p["image_path"]=frame
+                if entry["model"]==vm.VACE and p.get("vace_mode")!="flf2v":p["vace_mode"]="i2v"
+        elif p["mode"]=="ref2v":
             require(len(p["refs"]["images"])<9,"自动末帧需要一个参考图位置")
             p["refs"]["images"].append(frame)
             p["prompt"]="承接 <Picture "+str(len(p["refs"]["images"]))+"> 画面，以它作为起始构图。"+p["prompt"]
@@ -349,22 +533,41 @@ def stopped(server,rec):
     try:return json.loads(p.read_text()).get("mode") if p.is_file() and not p.is_symlink() else None
     except (OSError,ValueError):return "after"
 
+def reviewed_weights(body):
+    stamp=body["_photos"]
+    if "magi_manifest" in stamp:
+        return fingerprint([body["model"],stamp["magi_manifest"]])
+    return fingerprint(stamp["weights"])
+
+
+def join_outputs(server,names,holds):
+    if len(names)==1:return names[0]
+    name=storyboard.merge_batch(names)["name"]
+    holds.enter_context(work_hold.hold(server.HISTORY/name[:-4]))
+    return name
+
+
 def run(server,rec,fd):
     outputs=[];failure=None;holds=ExitStack()
     try:
         rec["status"]="running";save(server,rec)
-        for i,(entry,row) in enumerate(zip(rec["plans"],rec["shots"])):
+        parts=[]
+        for i,n,entry,row in submissions(rec):
             if stopped(server,rec):break
-            row["status"]="preparing";save(server,rec)
+            if not n:parts=[]
+            row.update(segment=n+1,status="preparing")
+            row.pop("job",None)
+            save(server,rec)
             while len(server.active())>=8 and not stopped(server,rec):time.sleep(.5)
             if stopped(server,rec):break
             with asset_trash.access(server.RT):
                 check_assets(entry)
-                if entry.get("continuation"):
+                if n:require(len(parts)==n,"上一段尚未完成")
+                if entry.get("continuation") and not n:
                     require(i>0 and rec["shots"][i-1]["status"]=="done" and
                             rec["shots"][i-1].get("output")==outputs[-1] and
                             rec["shots"][i-1]["index"]==entry["predecessor_index"],"实际上一镜未成功，停止衔接")
-                body,name=transform(server,entry,outputs[-1] if outputs else None,rec["relay"],row)
+                body,name=transform(server,entry,parts[-1] if parts else outputs[-1] if outputs else None,rec["relay"],row)
                 if stopped(server,rec) and body:break
                 if body:
                     check_scope(server,rec,entry,body)
@@ -377,7 +580,7 @@ def run(server,rec,fd):
                         try:
                             with cloud.LOCK:prepared=cloud.PENDING.get(ticket)
                             require(prepared and review["cloud"]==rec["cloud"] and
-                                    fingerprint(prepared[1]["_photos"]["weights"])==entry["expected"]["weights"] and
+                                    reviewed_weights(prepared[1])==entry["expected"]["weights"] and
                                     review.get("windows",1)<=entry["expected"]["windows"] and not stopped(server,rec),
                                     "已取消或计算 / 权重范围改变")
                             check_assets(entry)
@@ -401,12 +604,23 @@ def run(server,rec,fd):
                 jobs.video_file(name)
             require(name is not None,"分镜没有生成作品")
             holds.enter_context(work_hold.hold(server.HISTORY/name[:-4]))
+            if entry.get("trim"):
+                name=storyboard.handle(dict(op="excerpt",name=name,start=0,end=entry["trim"]),server.assets)["name"]
+                holds.enter_context(work_hold.hold(server.HISTORY/name[:-4]))
+            parts.append(name)
+            # All files are already in the gallery. Keep only current status
+            # in the journal rather than serializing every preceding ID.
+            if n+1<entry["pieces"]:
+                row.update(status="preparing",progress=100*(n+1)/entry["pieces"],output=name)
+                save(server,rec)
+                if stopped(server,rec):
+                    row.update(status="stopped",message="已停止，保留已完成的分段",output=name)
+                    break
+                continue
+            name=join_outputs(server,parts,holds)
             outputs.append(name);row.update(status="done",output=name,progress=100);save(server,rec)
         if not stopped(server,rec) and len(outputs)==len(rec["shots"]):
-            if rec["merge"] and len(outputs)>1:
-                with work_hold.editing(server.HISTORY,{"op":"merge","names":outputs}):
-                    rec["output"]=storyboard.handle({"op":"merge","names":outputs},server.assets)["name"]
-            else:rec["output"]=outputs[-1]
+            rec["output"]=join_outputs(server,outputs,holds) if rec["merge"] else outputs[-1]
             rec["status"]="done"
         else:rec["status"]="stopped";rec["message"]="已停止，未提交剩余分镜"
     except Exception as exc:
@@ -432,7 +646,7 @@ def command(server,body):
         with LOCK:PENDING.pop(body["ticket"],None)
         return {"ok":True}
     if op=="confirm":
-        require(set(body)=={"op","ticket"} and isinstance(body["ticket"],str),"无效核对")
+        require(set(body)<= {"op","ticket","licenses"} and isinstance(body.get("ticket"),str),"无效核对")
         digest=hashlib.sha256(body["ticket"].encode()).hexdigest()
         with asset_trash.access(server.RT),LOCK:
             prior=read(server)
@@ -440,10 +654,14 @@ def command(server,body):
             item=PENDING.pop(body["ticket"],None)
             require(item and item[0]>time.monotonic(),"分镜核对已过期")
             _,record,_=item
+            required=[e["index"] for e in record["plans"] if e.get("needs_license")]
+            confirmed=body.get("licenses",[])
+            require(isinstance(confirmed,list) and all(type(i) is int for i in confirmed) and confirmed==required,
+                    "请逐镜确认模型许可与用途")
             if prior and prior["id"]==record["id"]:return {"batch":public(server,prior)}
             fd=acquire(server);require(fd is not None,"已有其他分镜批量正在运行")
             try:
-                for entry in record["plans"]:check_assets(entry)
+                for entry in plans(record):check_assets(entry)
                 record["receipt"]=digest
                 owner=getattr(server,"QUEUE_OWNER_ID",None)
                 if owner:record["owner_session"]=owner

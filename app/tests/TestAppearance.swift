@@ -68,6 +68,18 @@ let checks = """
    ensure(ratio>=4.5,q+" contrast "+ratio);
  }
  const tick=()=>new Promise(resolve=>setTimeout(resolve,30));
+ async function checkQueue(model){
+   if(!stargateBoard.status().shots.length){
+     const text=["0-4","4-10","10-12.25","12.25-15"].map((r,i)=>
+       ["=== FEIHOU_SHOT "+(i+1)+" ===","@range "+r,"@video off","@carry off","@sound generate","@seed "+(61581+i),"Test"].join(String.fromCharCode(10))).join(String.fromCharCode(10));
+     await stargateBoard.loadText(text);
+   }else await window.openStoryboard("shots");
+   await tick();
+   ensure(!$("sbSubmit").disabled&&!$("sbBulk").disabled,"queue enabled "+model);
+   const shots=stargateBoard.previewShots();
+   ensure(shots.length===4&&shots.every(s=>s.model===model)&&shots.map(s=>s.seconds).join(",")==="4,6,2.25,2.75","timeline "+model);
+   stargateBoard.exit();await tick();
+ }
  bindEvents();bindInspiration();await loadPromptLibrary();await loadModels();applyExpertMode();
  for(const language of ["zh-Hans","en"]){
   setInterfaceLanguage(language);
@@ -85,6 +97,7 @@ let checks = """
    }
    ensure($("woTheme").value===theme,"preference");
    $("modelSelect").value="wan_vace_14b";$("modelSelect").dispatchEvent(new Event("change"));await tick();
+   await checkQueue("wan_vace_14b");
    ensure(!$("vmVace").hidden&&$("vmSteps").value==="50"&&$("btnGenerate").disabled,"VACE missing local weight");
    ensure($("videoFamilyPanel").scrollWidth<=$("videoFamilyPanel").clientWidth+1,"VACE controls fit");
    document.querySelector('#modeGroup [data-mode="ref2v"]').click();await tick();
@@ -98,6 +111,7 @@ let checks = """
    document.querySelector('#modeGroup [data-mode="t2v"]').click();await tick();
    ensure($("modelSelect").value==="mock-sulphur-fl2va","Sulphur returns to FL2VA");
    $("modelSelect").value="magi2_qtip_2bit";$("modelSelect").dispatchEvent(new Event("change"));await tick();
+   await checkQueue("magi2_qtip_2bit");
    ensure(css("#secParams").display==="none"&&$("miPlan").offsetHeight>50,"MAGI switch");
    ensure(!$("magiButton") && $("miTools").offsetHeight>0,"single MAGI entry, contextual tools");
    ensure($("btnGenerate").disabled&&$("miStatus").offsetHeight>0,"Mac status");

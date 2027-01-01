@@ -46,11 +46,41 @@ w.fetch=async(url,req)=>{
 };
 const scripts=read("webui.py").split("SCRIPTS = (")[1].split(")")[0].match(/[a-z_]+\.js/g).filter(n=>n!=="start.js");
 w.eval("const studioEnglish="+read("ui/en.json")+";\n"+scripts.map(f=>read("ui/"+f)).join("\n;\n")+
-  ";\nstartJobPolling=()=>{};addGenPlaceholder=()=>{};window.ui={state,videoDraft,loadModels,bindEvents,refreshComputeCatalog,generate,renderRefs,setFrame,reuseSettings,installVideoDraft,refreshConfiguredModels};");
+  ";\nstartJobPolling=()=>{};addGenPlaceholder=()=>{};window.ui={board:stargateBoard,state,videoDraft,loadModels,bindEvents,refreshComputeCatalog,generate,renderRefs,setFrame,reuseSettings,installVideoDraft,refreshConfiguredModels};");
 const change=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new w.Event("change",{bubbles:true}))};
 const mode=m=>w.document.querySelector('.seg[data-mode="'+m+'"]').click();
 async function switchTo(p){$("glProvider").value=p;await $("glProvider").onchange()}
 async function modelTo(m){$("glDeepModel").value=m;$("glDeepModel").oninput();await $("glDeepModel").onchange()}
+async function checkStoryboard(model){
+  w.confirm=()=>true;
+  const board=w.ui.board;
+  const md=["0-4","4-10","10-12.25","12.25-15"].map((range,i)=>
+    "=== FEIHOU_SHOT "+(i+1)+" ===\n@range "+range+"\n@seed "+(61581+i)+"\n@video off\n@carry off\n@sound generate\nShot "+(i+1)).join("\n");
+  await board.loadText(md);await tick();
+  assert.ok(!$("sbSubmit").disabled && !$("sbBulk").disabled,"batch should be available for "+model);
+  assert.equal(w.document.querySelectorAll("#sbList textarea").length,4);
+  const plan=board.previewShots();
+  assert.deepEqual(Array.from(plan,p=>p.seconds),[4,6,2.25,2.75]);
+  assert.deepEqual(Array.from(plan,p=>p.seed),[61581,61582,61583,61584]);
+  assert.ok(plan.every(p=>p.model===model));
+  const original=w.stargateCompute.prepareStoryboard;
+  let reviewed;
+  w.stargateCompute.prepareStoryboard=async req=>{
+    reviewed=req;
+    return {ticket:"dry",count:req.shots.length,paid_count:0,shots:req.shots.map(s=>({
+      ...s,seconds:s.params.seconds,requested_audio:s.sound==="generate",silent:s.params.mode==="diffusers_video",
+      prompt:s.params.prompt,seed:s.params.seed}))};
+  };
+  $("sbSubmit").click();await tick();
+  assert.ok($("sbBatchReview")?.open);
+  assert.ok(reviewed.shots.every(s=>s.model===model&&s.sound==="generate"));
+  assert.equal(reviewed.merge,true);
+  assert.equal($("sbBatchReviewRows").children.length,4);
+  if(model==="wan_vace_14b")assert.match($("sbBatchNotice").textContent,/无声|without audio/);
+  $("sbBatchCancel").click();await tick();
+  w.stargateCompute.prepareStoryboard=original;
+  board.exit();await tick();
+}
 (async()=>{
   const {state,videoDraft,loadModels,bindEvents,refreshComputeCatalog,generate,renderRefs,setFrame,reuseSettings}=w.ui;
   Object.assign(w.stargateCompute,{provider:()=>provider,tela:()=>tela,usesWorkbench:()=>provider!=="local",
@@ -67,6 +97,10 @@ async function modelTo(m){$("glDeepModel").value=m;$("glDeepModel").oninput();aw
   $("prompt").value="windmill";$("steps").value="27";
   change("modelSelect",magi);await tick();
   assert.equal($("mgInline").hidden,false);
+  const originalPrompt=$("prompt").value;
+  $("prompt").value="";
+  await checkStoryboard(magi);
+  $("prompt").value=originalPrompt;
   assert.ok(!$("miTools").hidden);
   await $("miTools").onclick();
   assert.ok($("magiStudio").open);
@@ -125,7 +159,9 @@ async function modelTo(m){$("glDeepModel").value=m;$("glDeepModel").oninput();aw
   $("miAudio").checked=true;change("miSteps","8");change("miPower","0.85");
   assert.equal($("refVidCount").textContent,"1 / 3");
   assert.equal(videoDraft().params.refs.videos[0],video);
-  assert.throws(()=>videoDraft(true));
+  assert.equal(videoDraft(true).params.mode,"magi2");
+  assert.equal(videoDraft(true).model,magi);
+  assert.equal(videoDraft(true).params.refs.videos[0],video);
   state.refAssets.images.push({path:image,file:{name:"image"},promptOnly:true});renderRefs();
   assert.ok($("btnGenerate").disabled);
   $("refImages").nextElementSibling.querySelector("input").click();

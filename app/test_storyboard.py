@@ -72,6 +72,14 @@ class StoryboardTests(unittest.TestCase):
                 self.act("save", title="Bad project", data=data)
         self.assertEqual(len(self.act("list")["presets"]),1)
 
+    def test_video_model_presets_keep_settings_not_permissions(self):
+        for mode,model in (("diffusers_video","ltx"),("magi2","magi2_w4a8"),("t2v","sulphur3_bf16.safetensors")):
+            data=dict(mode=mode,model=model,prompt="Test",seconds=6,license_use_confirmed=True,
+                      license_user_region="CA",cloud_render={"provider":"hyperstack"})
+            self.act("save",title=model,data=data)
+        for row in self.act("list")["presets"]:
+            self.assertEqual(set(row["data"]),{"model","mode","seconds","prompt"})
+
     def test_timings(self):
         name = self.sample()
         video = Path(jobs.video_file(name))
@@ -138,9 +146,10 @@ assert.equal(text.rows[0].prompt,"Detail");
 assert.equal(text.rows.length,2);
 assert.equal(text.rows[1].duration,8);
 assert.equal(parse("A\n---\nB").rows.length,2);
-assert.throws(()=>parse("=== FEIHOU_SHOT 1 ===\nprompt"));
+assert.equal(parse("=== FEIHOU_SHOT 1 ===\nprompt").rows[0].duration,"");
 assert.throws(()=>parse("=== FEIHOU_SHOT 1 ===\n@range 05-01\nprompt"));
-assert.throws(()=>plan({...rows[0],duration:16},base));
+assert.equal(plan({...rows[0],duration:16},base).params.seconds,16);
+assert.throws(()=>plan({...rows[0],duration:-1},base));
 assert.throws(()=>plan({...rows[1],prompt:"<Video 1>"},base));
 assert.throws(()=>plan({...rows[1],pics:[4]},base));
 assert.throws(()=>plan(shot(),base));
@@ -163,8 +172,8 @@ assert.deepEqual(clips[0],{start:0,duration:5});
 assert.deepEqual(clips[1],{start:5,duration:7.25});
 assert.equal(clips.reduce((sum,item)=>sum+Math.round(item.duration*24),0),271*24);
 assert.ok(clips.every((r,i)=>r.duration<=15 && (!i || Math.abs(clips[i-1].start+clips[i-1].duration-r.start)<.00002)));
-assert.throws(()=>segments(0,601,[]));
-assert.throws(()=>segments(0,600,[],2));
+assert.equal(segments(0,601,[]).length,41);
+assert.equal(segments(0,600,[],2).length,300);
 assert.equal(segments(1,9,[2,4,5],15,90).length,2);
 const promptParts=splitPrompt("subject_definitions:\nRed\ndetailed_description:\n[Shot 1] A\n[Shot 2] B\noverall_soundscape:\nWind");
 assert.equal(promptParts.length,2);

@@ -5,6 +5,12 @@ const stargateBoard = (() => {
   const tail = v => [22,39,56].includes(v);
   const hasCarry = v => v==="auto"||tail(v);
   const autoModes=["t2v","ref2v","i2v","flf2v"];
+  const supportsFrame=base=>autoModes.includes(base?.params?.mode)||base?.params?.mode==="magi2"||
+    (base?.params?.mode==="diffusers_video"&&["ltx","wan_vace_14b"].includes(base.model));
+  const firstVideo=p=>{
+    const item=p?.refs?.videos?.[0];
+    return p?.source_video||(typeof item==="string"?item:item?.video);
+  };
   const off = v => /^(?:off|false|0|no|none|-|无|关|不|不用|不送|否)$/i.test(v);
   const aliases = new Map(Object.entries({
     时间:"range", 时段:"range", 图片:"pictures", 参考图:"pictures", 视频:"video", 参考视频:"video",
@@ -28,9 +34,9 @@ const stargateBoard = (() => {
   // even after dozens of fractional timestamps on a 24 fps timeline.
   function segments(start,end,cuts,maxSeconds=15,minFrames=12) {
     const a=Math.round(start*24), b=Math.round(end*24), limit=Math.floor(maxSeconds*24);
-    if (![a,b,limit].every(Number.isFinite) || a<0 || b<=a || b-a>14400 || b-a<minFrames ||
-        limit<minFrames || limit>2880)
-      fail("请检查起止点和分段上限，整段最长 600 秒","Check in/out points and clip limit. Up to 600 seconds.");
+    if (![a,b,limit].every(Number.isFinite) || a<0 || b<=a || !Number.isSafeInteger(b) || b-a<minFrames ||
+        limit<minFrames || !Number.isSafeInteger(limit))
+      fail("请检查起止点和分段长度","Check in/out points and segment length.");
     const marks=[a];
     for (const n of cuts.map(t=>Math.round(t*24)).sort((l,r)=>l-r))
       if (n-marks.at(-1)>=minFrames && b-n>=minFrames) marks.push(n);
@@ -39,8 +45,6 @@ const stargateBoard = (() => {
     for (let i=1;i<marks.length;i++) {
       const from=marks[i-1], span=marks[i]-from, count=Math.ceil(span/limit);
       if (span<count*minFrames) fail("请增大分段上限","Increase the maximum shot length");
-      if (result.length+count>128)
-        fail("超过 128 镜，请缩短范围、提高检测阈值或增大分段上限","Over 128 shots. Shorten range or increase threshold or maximum length.");
       for (let k=0;k<count;k++) {
         const left=from+Math.round(k*span/count), right=from+Math.round((k+1)*span/count);
         result.push({start:+(left/24).toFixed(5),duration:+((right-left)/24).toFixed(5)});
@@ -87,8 +91,6 @@ const stargateBoard = (() => {
       const row = shot(normalize(body.join("\n").trim()));
       row.title = part.name;
       const get = key => options.get(key);
-      if (part.md && !get("range"))
-        fail("分镜 " + row.title + " 缺少 @range", "Missing @range in shot " + row.title);
       if (get("range")) {
         const range = get("range").split(/[-–—~～至]/).map(seconds);
         const hold = Number(get("hold") || 0);
@@ -105,7 +107,7 @@ const stargateBoard = (() => {
           fail("参考图编号无效 · " + row.title, "Invalid picture number · " + row.title);
       }
       row.video = options.has("video") ? !off(get("video")) :
-        (get("keyframes")||get("carry")) ? false : part.md ? true : null;
+        (get("keyframes")||get("carry")) ? false : null;
       row.pass = options.has("passthrough") && !off(get("passthrough"));
       row.seed = get("seed") ?? "";
       if(get("keyframes")) {anchors(get("keyframes"));row.keys=get("keyframes");}
@@ -142,8 +144,7 @@ const stargateBoard = (() => {
         else warnings.add("@segment " + get("segment"));
         if (/overlap|重叠/i.test(get("segment"))) warnings.add("@overlap");
       }
-      if (row.start !== null && (row.video || row.pass)) row.duration = row.cutDuration;
-      if (rows.length >= 128) fail("最多 128 个分镜", "Up to 128 shots");
+      if (row.start !== null && (row.video !== false || row.pass)) row.duration = row.cutDuration;
       rows.push(row);
     }
     const source = text.replace(/^\uFEFF/, "").split(/\r?\n/);
@@ -192,7 +193,7 @@ const stargateBoard = (() => {
         if (paragraph.trim()) rows.push(shot(normalize(paragraph.trim())));
       }
     }
-    if (!rows.length || rows.length > 128) fail("请选择 1–128 个分镜", "Use 1–128 shots");
+    if (!rows.length) fail("请选择分镜", "Select a shot.");
     return {rows, warnings:[...warnings],sharedContext:!!context.length};
   }
 
@@ -213,7 +214,7 @@ const stargateBoard = (() => {
     const linked=mode==="viggle"&&p.swap_engine==="metal";
     if (!row.pass && (!p.prompt || p.prompt.length>(linked?100000:8000) || p.prompt.split("||").some(x=>x.trim().length>8000)))
       fail("每个分镜需要 1–8000 字提示词", "Each shot needs a prompt of 1–8000 characters");
-    const source = mode === "viggle" ? p.source_video : p.refs?.videos?.[0]?.video;
+    const source = firstVideo(p);
     if (row.source && source!==row.source)
       fail("源视频已更换，请恢复原素材或重新拆分","Source video changed. Restore the original or split again.");
     if (row.start!==null && (!Number.isFinite(row.start) || row.start<0))
@@ -223,14 +224,51 @@ const stargateBoard = (() => {
       fail("先在工作台添加源视频，或在分镜里写 @video off", "Add a source video or use @video off");
     if (!row.video && row.video !== null && mode === "viggle" && !row.pass)
       fail("角色替换需要源视频", "Character swap needs a source video");
-    const limit = mode==="viggle" ? (p.swap_engine==="metal"?120:41.29) : 15;
-    const min = mode==="viggle" && p.swap_engine!=="metal" ? 3.75 : .2;
-    if (!row.pass && time !== null && !(time >= min && time <= limit))
-      fail("单镜超出范围，请调整时长或拆段", "Duration out of range. Shorten or split the shot.");
+    if (!row.pass && time !== null && (!Number.isFinite(time)||time<=0))
+      fail("请填写大于零的时长", "Enter a positive duration.");
     if (row.start!==null && time===null)
       fail("指定时间范围的分镜需要时长", "Timed shots require a duration");
     if (row.pass && (row.start === null || !time || time <= 0))
       fail("原片直出需要时间段", "A passthrough shot needs a time range");
+    if (mode==="magi2"||mode==="diffusers_video"){
+      if(row.carry!=null&&row.carry!==0&&row.carry!==""&&row.carry!=="off"&&!hasCarry(row.carry))fail("无效承接设置","Invalid continuation setting");
+      if(!base.model&&!row.pass)fail("请先选择模型","Select a model");
+      const magi=mode==="magi2",refs=p.refs;
+      if (!row.pass&&!magi&&p.prompt.length>4000)fail("独立视频模型提示词最多 4000 字","Use up to 4000 characters per prompt");
+      if (time!==null)p.seconds=time;
+      if(!row.pass&&(tail(row.carry)||anchors(row.keys).length||row.blur!=null||row.mask||row.window||/^(source|forced|原声|原声音频)$/.test(row.sound)))
+        fail("此模型不支持 H3 专用衔接、关键帧、声音或换人指令","H3-specific tail, keyframe, sound or swap directives are unsupported");
+      if(row.carry==="auto"&&(row.pass||row.first||!supportsFrame(base)))
+        fail("该模型不能使用上一镜尾帧，请改为无衔接","Choose no continuation for a text-only model");
+      if (!row.pass&&row.aspect){
+        const m=/^(\d+)\s*[:：xX×/]\s*(\d+)$/.exec(row.aspect);
+        if(!m||!(+m[1]&&+m[2]))fail("画幅无效","Invalid aspect");
+        if(magi)p.aspect=m[1]+":"+m[2];
+        else p.portrait=+m[1]<+m[2];
+      }
+      if(!row.pass&&row.pics&&(refs||row.pics.length)){
+        if(!refs||row.pics.some(i=>i>refs.images.length))fail("缺少指定的参考图","Missing requested pictures");
+        refs.images=refs.images.filter((_,i)=>row.pics.includes(i+1));
+      }
+      if(!row.pass&&row.first){
+        const frame=base.params.refs?.images?.[row.first-1];
+        if(!frame||!supportsFrame(base))fail("缺少可用的首帧图","No applicable first frame");
+        if(magi){p.magi_mode="i2v";p.refs={images:[frame],videos:[],audios:[]};p.video_audio=false}
+        else{p.vace_mode="i2v";p.image_path=frame;delete p.refs}
+      }else if(!row.pass&&refs&&(row.video===false||row.pics)){
+        if(row.video===false){
+          refs.videos=[];
+          if(magi)p.video_audio=false;
+        }
+        if(!refs.images.length&&!refs.audios.length){
+          if(magi)p.magi_mode="t2v";
+          else {p.vace_mode="t2v";delete p.refs}
+        }
+      }
+      const slice=!!row.pass||!!(cut&&p.refs?.videos?.length);
+      return {params:p,model:base.model,source:slice?source:null,carry:row.carry,slice,
+        range:{start:row.start,end:row.start+time},pass:row.pass,sound:row.sound};
+    }
     if (time !== null) {
       const frames = Math.round(time * 24);
       p.seconds = time;
@@ -259,9 +297,8 @@ const stargateBoard = (() => {
       });
     }
     if(tail(row.carry) && ( !["ref2v","t2v"].includes(mode) || row.pass || row.first ||
-          p.guides?.length || p.longform || p.mute || p.soundtrack || /^(source|forced|原声|原声音频)$/.test(row.sound) ||
-          p.seconds<.5 || Math.round(p.seconds*24)+row.carry>362))
-      fail("多帧衔接需普通 H3 文生或参考生成、生成音轨、无指定帧。单镜至少 0.5 秒，含衔接最多 362 帧","Use H3 Text or References with generated audio, no keyframes, at least 0.5 s and at most 362 frames including overlap");
+          p.guides?.length || p.longform || p.mute || p.soundtrack || /^(source|forced|原声|原声音频)$/.test(row.sound)))
+      fail("多帧衔接需普通 H3 文生或参考生成、生成音轨、无指定帧","Use H3 Text or References with generated audio and no keyframes");
     if(row.carry==="auto"&&(row.pass||!autoModes.includes(mode)||row.first||p.guides?.some(x=>x.frame===0)))
       fail("自动末帧需要生成镜头且不能覆盖已指定的第 0 帧","Auto last-frame needs a generation shot and cannot override an explicit frame 0");
     if (!row.pass && row.first) {
@@ -345,11 +382,9 @@ const stargateBoard = (() => {
     if(!["keep","fixed","follow"].includes(durationMode)||!["keep","fixed","increment","random","follow"].includes(seedMode)||!["keep","auto","off","follow","22","39","56"].includes(carryMode))
       fail("无效批量设置","Invalid bulk settings");
     const p=base?.params||{},mode=p.mode;
-    const limit=mode==="viggle"?(p.swap_engine==="metal"?120:41.29):15;
-    const min=mode==="viggle"&&p.swap_engine!=="metal"?3.75:.2;
     const seconds=Number(options.durationValue),seed=Number(options.seedValue);
-    if(durationMode==="fixed"&&(!String(options.durationValue??"").trim()||!Number.isFinite(seconds)||seconds<min||seconds>limit))
-      fail("时长超出当前模式范围 "+min+"–"+limit+" 秒","Duration must be "+min+"–"+limit+" seconds for this mode");
+    if(durationMode==="fixed"&&(!String(options.durationValue??"").trim()||!Number.isFinite(seconds)||seconds<=0))
+      fail("请填写大于零的时长","Enter a positive duration.");
     if(["fixed","increment"].includes(seedMode)&&(!String(options.seedValue??"").trim()||!Number.isInteger(seed)||seed<0||seed>=2**31))
       fail("种子必须为 0–2147483647 的整数","Seed must be an integer from 0 to 2147483647");
     const out=input.map(r=>({...r})),chosen=out.filter(r=>r.checked);
@@ -378,7 +413,7 @@ const stargateBoard = (() => {
         }
         if(!can(r,"carry"))continue;
         const value=carryMode==="follow"?0:carryMode==="auto"||carryMode==="off"?carryMode:Number(carryMode);
-        if(hasCarry(value)&&(!autoModes.includes(mode)||tail(value)&&!["t2v","ref2v"].includes(mode))){counts.unsupported++;continue;}
+        if(hasCarry(value)&&(!supportsFrame(base)||tail(value)&&!["t2v","ref2v"].includes(mode))){counts.unsupported++;continue;}
         if(value==="auto"){
           const refs=(r.pics?r.pics.length:(p.refs?.images||[]).length);
           if(r.first||p.guides?.some(x=>x.frame===0)||anchors(r.keys).some(x=>x.frame===0)||mode==="ref2v"&&refs>=9){counts.unsupported++;continue;}
@@ -480,7 +515,9 @@ const stargateBoard = (() => {
     player.style.display="block"; $("emptyState").style.display="none";
   };
   function pick(data) {
-    if (!state.models.some(m=>m.name===data.model && m.available) ||
+    const selectable=window.magiStudio?.isModel?.(data.model)||state.models.some(m=>m.name===data.model &&
+      (m.available||m.family==="video-diffusers"||m.sulphur_bf16));
+    if (!selectable ||
         data.lora_name && !state.loras.some(l=>l.name===data.lora_name))
       fail("原来的模型或 LoRA 不可用，请先检查模型路径", "Check the original model and LoRA paths first");
     if (data.board && (batch || checking)) fail("请等待当前分镜结束","Wait for the active storyboard");
@@ -560,6 +597,7 @@ const stargateBoard = (() => {
       if (!model) fail("请选择模型","Select a model");
       if (params.mode==="ref2v" && !params.refs) params.refs={images:[],videos:[],audios:[]};
       const data={...params,model};
+      for(const name of Object.keys(data))if(name.startsWith("license_"))delete data[name];
       if (saveProject) {
         if (rows.some(r=>r.start!==null && !Number.isFinite(r.start))) fail("请先修正入点","Correct invalid in points first");
         // Keep repeated long prompts once on disk and on the wire.
@@ -698,7 +736,7 @@ const stargateBoard = (() => {
     const names=history.filter(({name,settings:p})=>
       (!starred || stars.has(name)) && (!filter || p.mode===filter) && (!folder || folders[name]===folder) &&
       [name,folders[name],p.prompt,p.model,p.seed,p.lora_name,p.sampler_name].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
-    const reuse=p=>!p.finish_op&&p.model&&["t2v","i2v","flf2v","ref2v","viggle"].includes(p.mode);
+    const reuse=p=>!p.finish_op&&p.model&&["t2v","i2v","flf2v","ref2v","viggle","diffusers_video","magi2"].includes(p.mode);
     mediaViews.sync(list,names,row=>row.name+"@"+(row.cover_version||"")+"-"+!!reuse(row.settings),
       ({name,settings:p,cover_version})=>{
         const article=document.createElement("article");
@@ -729,7 +767,7 @@ const stargateBoard = (() => {
       $("sbTrash").disabled=working || !!batch || !selected.length;
       $("sbAssign").disabled=$("sbUnassign").disabled=!selected.length;
       $("sbMerge").disabled=working || selected.length<2;
-      message(names.length+" / "+history.length+" · "+tr("已选 ","Selected ")+selected.length+" / 128 · "+
+      message(names.length+" / "+history.length+" · "+tr("已选 ","Selected ")+selected.length+" · "+
         tr("沿用首条作品画幅与帧率，保留原件","First clip sets size and rate. Originals are kept."));
     }
     count();
@@ -752,8 +790,7 @@ const stargateBoard = (() => {
         }
         case "pick":
           if (selected.includes(name)) selected=selected.filter(v=>v!==name);
-          else if (selected.length<128) selected.push(name);
-          else fail("一次最多合并 128 条","Select up to 128 clips");
+          else selected.push(name);
           for (const btn of list.querySelectorAll('[data-act="pick"]')) {
             const rank=selected.indexOf(names[btn.closest("article").dataset.i].name);
             btn.textContent=rank===-1?"+":rank+1;
@@ -804,7 +841,7 @@ const stargateBoard = (() => {
     tools.innerHTML='<summary>'+tr("从源视频拆分","Split source video")+'</summary>'+
       '<div class="sbLine"><label>'+tr("入点 (秒)","In (s)")+'<input type="number" min="0" step="any" id="sbFrom" value="0"></label>'+
       '<label>'+tr("出点","Out")+'<input type="number" min="0" step="any" id="sbTo" placeholder="'+tr("到片尾","End")+'"></label>'+
-      '<label>'+tr("每段上限","Max (s)")+'<input type="number" id="sbMax" value="15" step=".5" min="'+(legacy?7.5:1)+'" max="'+(state.mode==="viggle"?(legacy?41:120):15)+'"></label>'+
+      '<label>'+tr("每段上限","Max (s)")+'<input type="number" id="sbMax" value="15" step=".5" min="'+(legacy?7.5:1)+'"></label>'+
       '<select id="sbDetect"><option value=".29">'+tr("按镜头 · 标准","Scene cuts")+'</option><option value=".17">'+tr("按镜头 · 灵敏","Sensitive cuts")+
       '</option><option value=".46">'+tr("按镜头 · 保守","Hard cuts")+'</option><option value="0">'+tr("平均分段","Even split")+'</option></select>'+
       (state.mode==="viggle"?button("sbTrim","使用换人选区","Swap range"):"")+
@@ -876,8 +913,8 @@ const stargateBoard = (() => {
     let summary; draft=null;
     try {
       const base=draft=videoDraft(true);
-      summary=[itemName(base.params),base.model].filter(Boolean).join(" · ");
-    } catch(e) { summary=tr("可编辑或导入分镜；排队前请选择支持批量的模型。","You can edit or import shots; select a batch-compatible model before queueing.")+" "+e.message; }
+      summary=[itemName(base.params),base.model,tr("长镜头自动分段，按原速合并。提交前可核对每一段。","Long shots split and rejoin at native speed. Review all segments before submitting.")].filter(Boolean).join(" · ");
+    } catch(e) { summary=tr("可继续编辑或导入分镜，请检查工作台设置。","You can edit or import shots. Check the workbench settings before queueing.")+" "+e.message; }
     $("sbTools").innerHTML=button("sbCopy","复制 MD","Copy MD")+ button("sbAdd","＋ 新分镜","＋ New")+
       button("sbCapture","＋ 当前提示词","＋ Current prompt")+button("sbParts","拆提示词","Split prompt")+
       button("sbAll","全选","All")+button("sbInvert","反选","Invert")+button("sbBulk","批量设置","Bulk settings")+
@@ -891,7 +928,7 @@ const stargateBoard = (() => {
     sourceTools();
     $("sbWarning").textContent=warning;
     $("sbActions").innerHTML=check("sbVary",vary,"种子递增","Increment seeds")+
-      (["ref2v","i2v","flf2v"].includes(state.mode) ? check("sbRelay",relay,"接上镜尾帧","Chain last frame") : "") +
+      (supportsFrame(draft)&&["ref2v","i2v","flf2v"].includes(state.mode) ? check("sbRelay",relay,"接上镜尾帧","Chain last frame") : "") +
       check("sbJoin",merge,"自动合并","Auto-join")+
       button("sbSubmit","加入队列","Queue shots",true);
     $("sbVary").onchange=e=>vary=e.target.checked;
@@ -925,7 +962,7 @@ const stargateBoard = (() => {
     $("sbAdd").onclick=()=>append(shot());
     $("sbParts").onclick=safe(()=>{
       const parts=splitPrompt(currentPrompt());
-      if (parts.length<2 || parts.length>128 || parts.some(s=>!s))
+      if (parts.length<2 || parts.some(s=>!s))
         fail("用 || 或 [Shot 1] 和 [Shot 2] 分隔工作台提示词","Separate workbench prompts with || or [Shot 1] and [Shot 2]");
       if (!confirm(tr("按提示词拆成 "+parts.length+" 镜，替换当前列表？","Replace the list with "+parts.length+" prompts?"))) return;
       rows=parts.map(shot);warning="";result="";edit();
@@ -945,9 +982,9 @@ const stargateBoard = (() => {
     const option=(value,zh,en)=>'<option value="'+value+'">'+label(zh,en)+'</option>';
     bulk.innerHTML='<header><h2 id="sbBulkTitle">'+label("批量设置选中镜头","Bulk settings for selected shots")+'</h2><button id="sbBulkClose" type="button">×</button></header>'+
       '<p>'+label("只填写勾选的生成镜头，不提交任务；逐项选择要修改的字段，未选择保持不变。","Edits selected generation shots only. No submission. Choose which fields to change.")+'</p>'+
-      '<section><label for="sbBulkDuration">'+label("时长","Duration")+'</label><select id="sbBulkDuration">'+option("keep","不修改","Leave unchanged")+option("fixed","指定秒数","Set seconds")+option("follow","跟随工作台","Follow workbench")+'</select><input id="sbBulkSeconds" type="number" min=".2" max="120" step=".1" aria-label="'+label("秒数","Seconds")+'" disabled></section>'+
+      '<section><label for="sbBulkDuration">'+label("时长","Duration")+'</label><select id="sbBulkDuration">'+option("keep","不修改","Leave unchanged")+option("fixed","指定秒数","Set seconds")+option("follow","跟随工作台","Follow workbench")+'</select><input id="sbBulkSeconds" type="number" min="0" step="any" aria-label="'+label("秒数","Seconds")+'" disabled></section>'+
       '<section><label for="sbBulkSeed">'+label("种子","Seed")+'</label><select id="sbBulkSeed">'+option("keep","不修改","Leave unchanged")+option("fixed","统一种子","Same seed")+option("increment","按已选顺序递增","Increment by selected order")+option("random","随机（审核显示实际值）","Random (actual seed shown in review)")+option("follow","跟随工作台","Follow workbench")+'</select><input id="sbBulkSeedValue" type="number" min="0" max="2147483647" aria-label="'+label("起始种子","Starting seed")+'" disabled></section>'+
-      '<section><label for="sbBulkCarry">'+label("承接上镜","Continue previous")+'</label><select id="sbBulkCarry">'+option("keep","不修改","Leave unchanged")+(autoModes.includes(base.params.mode)?option("auto","自动 · 上一镜末帧","Auto · previous last frame"):"")+option("off","无衔接","No continuation")+option("follow","跟随全局设置","Follow global setting")+(["t2v","ref2v"].includes(base.params.mode)?option("22","固定尾段 22 帧 · 0.92s","Fixed tail 22 frames · 0.92s")+option("39","固定尾段 39 帧 · 1.63s","Fixed tail 39 frames · 1.63s")+option("56","固定尾段 56 帧 · 2.33s","Fixed tail 56 frames · 2.33s"):"")+'</select><p>'+label("自动读取实际上一镜最后解码的可用画面；参考模式作为构图参考，文生模式改为首帧生视频。不等同于固定重叠帧。首个已选镜头无前镜。","Auto decodes the actual previous clip's last frame. Reference mode uses it for composition; Text mode becomes First frame. Unlike fixed tail overlap. The first selected shot has no predecessor.")+'</p></section>'+
+      '<section><label for="sbBulkCarry">'+label("承接上镜","Continue previous")+'</label><select id="sbBulkCarry">'+option("keep","不修改","Leave unchanged")+(supportsFrame(base)?option("auto","自动 · 上一镜末帧","Auto · previous last frame"):"")+option("off","无衔接","No continuation")+option("follow","跟随全局设置","Follow global setting")+(["t2v","ref2v"].includes(base.params.mode)?option("22","固定尾段 22 帧 · 0.92s","Fixed tail 22 frames · 0.92s")+option("39","固定尾段 39 帧 · 1.63s","Fixed tail 39 frames · 1.63s")+option("56","固定尾段 56 帧 · 2.33s","Fixed tail 56 frames · 2.33s"):"")+'</select><p>'+label("自动读取实际上一镜最后解码的可用画面；参考模式作为构图参考，文生模式改为首帧生视频。不等同于固定重叠帧。首个已选镜头无前镜。","Auto decodes the actual previous clip's last frame. Reference mode uses it for composition; Text mode becomes First frame. Unlike fixed tail overlap. The first selected shot has no predecessor.")+'</p></section>'+
       '<label class="sbBulkReplace"><input id="sbBulkReplace" type="checkbox">'+label("覆盖已有逐镜设置（默认只填写空白字段）","Replace existing per-shot settings (default: fill blanks only)")+'</label>'+
       '<p id="sbBulkSummary" role="status"></p><footer><button type="button" id="sbBulkCancel">'+label("取消","Cancel")+'</button><button type="button" class="sbPrimary" id="sbBulkApply">'+label("应用到选中镜头","Apply to selected shots")+'</button></footer>';
     document.body.append(bulk);
@@ -979,7 +1016,6 @@ const stargateBoard = (() => {
     summary();bulk.showModal();field("sbBulkDuration").focus();
   }
   function append(row) {
-    if (rows.length>=128) return message(tr("分镜数量已达上限","Shot limit reached"),true);
     rows.push(row); drawRows(); $("sbList").lastElementChild.querySelector("textarea").focus();
   }
   async function readFile(file) {
@@ -1014,7 +1050,7 @@ const stargateBoard = (() => {
   }
   function drawRows() {
     const list=$("sbList");
-    const source=draft?.params.source_video || draft?.params.refs?.videos?.[0]?.video;
+    const source=firstVideo(draft?.params);
     list.innerHTML=rows.map((r,i)=>{
       const info=[r.title || tr("分镜 ","Shot ")+(i+1),r.start!==null?tr("起点 ","Start ")+r.start+"s":"",
         r.pass?tr("原片直出","Source excerpt"):r.video===false?tr("无视频","No video"):"",
@@ -1025,10 +1061,10 @@ const stargateBoard = (() => {
         '<div class="sbLine"><label>'+tr("入点","In")+'<input class="sbIn" type="number" step="any" min="0"></label>'+
         check("sbPass"+i,r.pass,"原片直出","Use original")+button("sbWatch"+i,"预览原片","View source")+'</div>':"")+
         '<textarea rows="3" maxlength="100000" placeholder="'+tr("描述这一镜的动作和画面…","Describe the action in this shot…")+'"></textarea></section>'+
-        '<aside><label>'+tr("时长 (秒)","Seconds")+'<input type="number" step="any" min=".2" max="'+(r.pass?600:15)+'" class="sbDuration"></label>'+
+        '<aside><label>'+tr("时长 (秒)","Seconds")+'<input type="number" step="any" min="0" class="sbDuration"></label>'+
         '<label>'+tr("种子","Seed")+'<input type="number" min="-1" max="2147483647" class="sbSeed"></label>'+
-        (state.mode==="ref2v"&&!r.pass?'<label>'+tr("帧号=图号","Frame=picture")+'<input class="sbKeys" placeholder="0=1,24=2"></label>':'')+
-        (autoModes.includes(state.mode)&&!r.pass?'<label>'+tr("承接上镜","Continue previous")+'<select class="sbCarry"><option value="">'+tr("默认 / 跟随全局","Default / global")+'</option><option value="auto">'+tr("自动 · 上一镜末帧","Auto · last frame")+'</option><option value="off">'+tr("无衔接","No continuation")+'</option>'+(["t2v","ref2v"].includes(state.mode)?'<option value="22">22 · 0.92s</option><option value="39">39 · 1.63s</option><option value="56">56 · 2.33s</option>':"")+'</select></label>':'')+
+        (draft?.params.mode==="ref2v"&&!r.pass?'<label>'+tr("帧号=图号","Frame=picture")+'<input class="sbKeys" placeholder="0=1,24=2"></label>':'')+
+        (supportsFrame(draft)&&!r.pass?'<label>'+tr("承接上镜","Continue previous")+'<select class="sbCarry"><option value="">'+tr("默认 / 跟随全局","Default / global")+'</option><option value="auto">'+tr("自动 · 上一镜末帧","Auto · last frame")+'</option><option value="off">'+tr("无衔接","No continuation")+'</option>'+(["t2v","ref2v"].includes(draft?.params.mode)?'<option value="22">22 · 0.92s</option><option value="39">39 · 1.63s</option><option value="56">56 · 2.33s</option>':"")+'</select></label>':'')+
         '<div class="sbLine"><button data-up title="'+tr("上移","Move up")+'">↑</button><button data-copy title="'+tr("复制分镜","Duplicate")+'">＋</button><button data-down title="'+tr("下移","Move down")+'">↓</button>'+
         '<button data-drop title="'+tr("移除分镜","Remove shot")+'">×</button></div></aside></article>';
     }).join("");
@@ -1050,7 +1086,6 @@ const stargateBoard = (() => {
           updateCount();
         };
       }
-      if (state.mode==="viggle" && !r.pass) field(".sbDuration").max=120;
       field(".sbStage").textContent=r.note || "";
       const start=field(".sbIn");
       if (start) {
@@ -1072,7 +1107,6 @@ const stargateBoard = (() => {
       field("[data-down]").disabled=i===rows.length-1;
       field("[data-up]").onclick=()=>move(-1); field("[data-down]").onclick=()=>move(1);
       field("[data-drop]").onclick=()=>{rows.splice(i,1); if (!rows.length) rows.push(shot());drawRows();};
-      field("[data-copy]").disabled=rows.length>=128;
       field("[data-copy]").onclick=()=>{rows.splice(i+1,0,{...r,title:"",note:""});drawRows();};
     });
     $("sbList").inert=$("sbTools").inert=!!batch;
@@ -1093,8 +1127,6 @@ const stargateBoard = (() => {
     const chosen=rows.filter(r=>r.checked);
     if (!chosen.length) return;
     const base=videoDraft(true);
-    if (merge && chosen.reduce((n,r)=>n+Math.round(Number(r.duration||base.params.seconds||0)*24),0)>14400)
-      fail("自动合并最长 600 秒","Auto-join supports up to 600 seconds");
     const jobs=chosen.map((r,i)=>{
       try {
         const job=plan(r,base,vary?i:0);
@@ -1119,21 +1151,38 @@ const stargateBoard = (() => {
       if (!dialog.open || tab!=="shots") return;
     }
     cameraStop();
-    const request=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
     const entries=jobs.map((j,i)=>({...j,index:rows.indexOf(chosen[i]),title:chosen[i].title||tr("分镜 ","Shot ")+(rows.indexOf(chosen[i])+1),carry:j.carry||0}));
     message(tr("核对全部分镜、素材及计算资源…","Reviewing all shots, references and compute…"));
-    const report=await videoCloud.prepareStoryboard({op:"prepare",request,shots:entries,merge,relay});
+    return reviewEntries(entries,chosen,merge,relay);
+  }
+  async function queueLong(body){
+    if(batch||checking)fail("已有分镜批次正在运行或核对","A batch is running or under review");
+    checking=true;
+    try{
+      const entry={model:body.model,params:body.params,index:0,title:tr("长镜头","Long shot"),
+        source:firstVideo(body.params)||null,carry:"off",slice:false,pass:false,sound:""};
+      const id=await reviewEntries([entry],null,false,false);
+      if(id)toast(tr("长镜头已排队，可在分镜工作台查看进度","Queued. See Storyboard for progress."),"success");
+      return id;
+    }finally{checking=false}
+  }
+  async function reviewEntries(entries,chosen,join,chain){
+    const request=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+    const report=await videoCloud.prepareStoryboard({op:"prepare",request,shots:entries,merge:join,relay:chain});
     if(report.batch){viewingBatch=true;applyBatch(report.batch);if(tab==="shots"&&dialog.open)drawBatch();return;}
     if(!await approveBatch(report)){
       await batchPost({op:"discard",ticket:report.ticket});message(tr("已取消，未提交任务","Cancelled. Nothing submitted."));return;
     }
     // A failed review/transport must not uncheck unrelated later drafts.
-    boardRows={id:request,chosen};
-    const {batch:submitted}=await batchPost({op:"confirm",ticket:report.ticket});
+    boardRows=chosen?{id:request,chosen}:null;
+    const approvals=[...new Set(report.shots.filter(s=>s.needs_license).map(s=>s.index))];
+    const {batch:submitted}=await batchPost({op:"confirm",ticket:report.ticket,...(approvals.length?{licenses:approvals}:{})});
+    window.videoModelStudio?.afterSubmit?.();
     if(!submitted?.id)throw Error(tr("未返回批量编号，请重新打开分镜核对，勿重复提交","No batch ID returned. Reopen storyboard to verify before retrying."));
     viewingBatch=true;
     applyBatch(submitted);
     if(tab==="shots"&&dialog.open)drawBatch();
+    return submitted.id;
   }
   function approveBatch(plan){
     const review=document.createElement("dialog");review.id="sbBatchReview";review.setAttribute("aria-labelledby","sbBatchReviewTitle");
@@ -1145,7 +1194,7 @@ const stargateBoard = (() => {
     review.querySelector("#sbBatchScope").textContent=tr("按顺序排队：","Queue in order: ")+plan.count+tr(" 镜"," shots")+
       (paid?" · "+c.provider+" · "+c.gpu+" #"+c.index+" · "+plan.target:" · Mac");
     review.querySelector("#sbBatchCost").textContent=paid?
-      tr("付费镜头 ","Paid shots ")+plan.paid_count+" · "+tr("单镜时限 ","Timeout/shot ")+c.minutes+" min · "+
+      tr("付费任务 ","Paid jobs ")+plan.paid_count+" · "+tr("单段时限 ","Timeout/job ")+c.minutes+" min · "+
       tr("合计任务时限 ","Total render timeout ")+plan.timeout_minutes+" min · "+
       (plan.estimate==null?tr("费用未知","Rate unknown"):"USD $"+plan.estimate.toFixed(2)+tr(" 按时限估算"," timeout estimate"))+
       " · "+tr("模型全集最多约 ","Distinct model weights ~")+plan.download_gb+" GB · "+tr("若无缓存累计最多 ","Up to ")+(plan.max_download_gb??plan.download_gb)+" GB "+tr("（独立模型缓存"+(c.cache?"开":"关")+"）",c.cache?"(cache enabled)":"(cache disabled)"):
@@ -1153,13 +1202,27 @@ const stargateBoard = (() => {
     review.querySelector("#sbBatchNotice").textContent=tr("仅本次冻结的分镜及所列素材；失败或取消即停止剩余镜头。","Only these frozen shots and listed references; any failure or cancellation stops remaining shots.")+
       (plan.continuation?tr(" 已确认上一镜成功后生成的尾帧或指定衔接片段可用于下一镜。"," Approval includes generated prior-shot frames/tail segments for the next shot. "):"")+
       (paid?tr(" 节点租赁持续计费，等待及安装/下载可能增加实际费用；不自动换节点或扩展范围。"," Node rental continues while waiting; setup/download can add cost. No automatic node changes or expanded scope. "):"");
+    if(plan.shots.some(shot=>shot.silent&&shot.requested_audio)){
+      review.querySelector("#sbBatchNotice").textContent+=tr(" 分镜要求生成声音，但选定的无声模型不生成音轨。继续将导出无声视频。"," The board requests audio. This model is silent. Continuing will export video without audio.");
+    }
+    const licenseBoxes=new Map();
+    if(plan.executions>plan.count)review.querySelector("#sbBatchScope").textContent+=tr(" · 自动拆为 "+plan.executions+" 段，按镜头合并"," · "+plan.executions+" segments, joined per shot");
     for(const shot of plan.shots){
       const card=document.createElement("article"),heading=document.createElement("h3"),meta=document.createElement("p"),prompt=document.createElement("pre"),assets=document.createElement("p");
-      heading.textContent=(shot.index+1)+". "+shot.title;
-      meta.textContent=[shot.model,shot.seconds?.toFixed?.(2)+" s",shot.canvas?.join(" × "),shot.steps?shot.steps+tr(" 步"," steps"):"",shot.sampler,shot.windows>1?shot.windows+tr(" 窗"," windows"):"",shot.quality,shot.source_range?shot.source_range.start+"–"+shot.source_range.end+" s":"",shot.seed!=null?"Seed "+shot.seed:"",shot.continuation?(shot.continuation==="auto_frame"?tr("自动末帧","Auto last frame"):shot.continuation==="tail"?tr("固定尾段","Fixed tail"):tr("上一镜末帧","Previous last frame"))+(shot.predecessor_index!=null?" #"+(shot.predecessor_index+1):"")+(tail(shot.carry)?" · "+shot.carry+" frames":"")+(shot.continuation==="auto_frame"&&shot.result_mode==="i2v"?tr(" · 首帧生视频"," · First frame"):""):""].filter(Boolean).join(" · ");
+      heading.textContent=(shot.index+1)+". "+shot.title+(shot.pieces>1?" · "+shot.piece+"/"+shot.pieces:"");
+      meta.textContent=[shot.model,Number(shot.seconds?.toFixed?.(3))+" s",shot.seed!=null?"Seed "+shot.seed:"",shot.canvas?.join(" × "),shot.steps?shot.steps+tr(" 步"," steps"):"",shot.sampler,shot.windows>1?shot.windows+tr(" 窗"," windows"):"",shot.quality,shot.source_range?shot.source_range.start+"–"+shot.source_range.end+" s":"",shot.render_seconds?tr("实际采样后裁剪 · ","Sample then trim · ")+shot.render_seconds+" s":"",shot.continuation?(shot.continuation==="auto_frame"?tr("自动末帧","Auto last frame"):shot.continuation==="tail"?tr("固定尾段","Fixed tail"):tr("上一镜末帧","Previous last frame"))+(shot.predecessor_index!=null?" #"+(shot.predecessor_index+1):"")+(tail(shot.carry)?" · "+shot.carry+" frames":"")+(shot.continuation==="auto_frame"&&shot.result_mode==="i2v"?tr(" · 首帧生视频"," · First frame"):""):""].filter(Boolean).join(" · ");
       prompt.textContent=shot.prompt||tr("原片直出","Source excerpt");
       assets.textContent=tr("已冻结素材：","Frozen references: ")+(shot.assets?.join(", ")||"—");
+      if(shot.silent)meta.textContent+=tr(" · 此模型仅输出无声视频"," · Silent video only");
+      if(shot.negative)prompt.textContent+=tr("\n负面提示词 · ","\nNegative prompt · ")+shot.negative;
       card.append(heading,meta,prompt,assets);
+      if(shot.needs_license&&!licenseBoxes.has(shot.index)){
+        const label=document.createElement("label"),box=document.createElement("input");box.type="checkbox";
+        licenseBoxes.set(shot.index,box);
+        label.append(box,tr(" 已核对本镜及全部分段的模型许可、用途和适用地区"," I confirm the model licence, purpose and eligible locations for this shot and all its segments"));
+        card.append(label);
+        box.onchange=()=>review.querySelector("#sbBatchYes").disabled=[...licenseBoxes.values()].some(b=>!b.checked);
+      }
       if(shot.uploads?.length||shot.notes?.length){
         const detail=document.createElement("details"),label=document.createElement("summary"),info=document.createElement("p");
         label.textContent=tr("上传范围与模型说明","Uploads and model notes");
@@ -1167,6 +1230,7 @@ const stargateBoard = (() => {
       }
       review.querySelector("#sbBatchReviewRows").append(card);
     }
+    review.querySelector("#sbBatchYes").disabled=licenseBoxes.size>0;
     review.querySelector("#sbBatchCancel").textContent=tr("取消","Cancel");
     review.querySelector("#sbBatchYes").textContent=paid?tr("同意上传并使用付费算力（全部 "+plan.count+" 镜）","Upload and use paid compute (all "+plan.count+" shots)"):tr("加入队列（全部 "+plan.count+" 镜）","Queue all "+plan.count+" shots");
     document.body.append(review);
@@ -1200,7 +1264,7 @@ const stargateBoard = (() => {
     for(const shot of item.shots){
       const card=document.createElement("article");card.className="sbBatchRow";
       const title=document.createElement("strong"),status=document.createElement("span"),bar=document.createElement("progress");
-      title.textContent=(shot.index+1)+". "+shot.title;
+      title.textContent=(shot.index+1)+". "+shot.title+(shot.segments>1?" · "+(shot.segment||0)+"/"+shot.segments:"");
       status.textContent=tr(...(labels[shot.status]||[shot.status,shot.status]))+(shot.message?" · "+shot.message:"")+(shot.continuation_info?(" · "+tr("实际末帧","Actual last frame")+(shot.continuation_info.frame_index!=null?" #"+shot.continuation_info.frame_index+tr("（从0计）"," (0-based)")+(shot.continuation_info.count_basis==="container"?tr(" · 容器帧数"," · container count"):""):"")+(shot.continuation_info.fps?" · "+shot.continuation_info.fps+" fps":"")):"");
       if(shot.status==="running"&&shot.job_local!==true)status.textContent+=" · "+tr("其他工作台 · 实时采样未连接","Other window · live sampling not connected");
       bar.max=100;
@@ -1326,7 +1390,7 @@ const stargateBoard = (() => {
       await loadText(await file.text());
     }catch(err){toast(err.message,"error")}
   },true);
-  return {bulkSettings,recover:recoverBatch,liveSummary:()=>batch?{remaining:batch.shots.filter(s=>s.status!=="done").length,total:batch.count}:null,assetRefs:()=>[rows,draft],reorder,previewShots,parse, shot, plan, loadText, configure, status, preview, splitPrompt,
+  return {bulkSettings,queueLong,recover:recoverBatch,liveSummary:()=>batch?{remaining:batch.shots.filter(s=>s.status!=="done").length,total:batch.count}:null,assetRefs:()=>[rows,draft],reorder,previewShots,parse, shot, plan, loadText, configure, status, preview, splitPrompt,
     exit(){if(batch||checking) fail("请等待当前分镜结束","Wait for the active storyboard");dialog.close()},
     review(){if(!dialog.open||tab!=="shots"||batch||checking)fail("请先打开分镜","Open the storyboard first");
       $("sbSubmit").click()}};

@@ -47,8 +47,8 @@ def resolve(data,media,cloud=None):
     ratio=p.get("aspect");res=p.get("resolution")
     fps=p.get("fps");seconds=p.get("seconds")
     require(ratio in RATIOS and type(res) is int and res in AREAS,"MAGI-2 画布无效")
-    require(fps in (12.5,24,25,30) and type(seconds) in (int,float) and 1<=seconds<=15,"MAGI-2 支持 1–15 秒")
-    frames=round(fps*seconds)
+    require(fps in (12.5,24,25,30) and type(seconds) in (int,float) and 0<seconds<=15,"MAGI-2 单次采样时长需大于零且不超过 15 秒")
+    frames=max(1,round(fps*seconds))
     steps=p.get("steps");power=p.get("magi_lora",0)
     require(type(power) in (int,float) and 0<=power<=1.5 and type(steps) is int and
             ((power>0 and steps in (4,6,8)) or (not power and steps==16)),"加速须选 4、6 或 8 步，关闭 LoRA 请用 16 步")
@@ -139,6 +139,7 @@ def render(s,dest,expected=None):
         tmp=Path(scratch);batch=wb.Packet(s,tmp,expected)
         part={k:s[k] for k in ("width","height","frames","fps","prompt","seconds","steps","seed")}
         part.update(s["settings"])
+        part["seconds"]=math.ceil(part["seconds"])  # integer sampler; encode only the reviewed frame and sample counts
         part['images']=[batch.asset(f,"image") for f in s["images"]]
         part['videos']=[batch.asset(f,"movie_audio" if part["video_audio"] else "movie") for f,_ in s["videos"]]
         part['sounds']=[batch.asset(f,"sound") for f in s["sounds"]]

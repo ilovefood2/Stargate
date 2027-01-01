@@ -1003,17 +1003,14 @@ function videoDraft(forBoard=false) {
   requireMediaReady();
   if(state.catalogLoading)throw Error("正在同步模型，请稍候");
   if(window.magiStudio?.active?.()){
-    if(forBoard)throw Error(document.documentElement.lang==="en"?"MAGI-2 is single-shot only. Choose a supported H3 model to queue a storyboard.":"MAGI-2 仅支持单镜生成；请选择支持分镜的 H3 模型后排队。");
-    return window.magiStudio.draft();
+    return window.magiStudio.draft(forBoard);
   }
   if(window.precisionStudio?.active() && !window.precisionStudio.available())
     throw Error("BF16 高清需要 Hyperstack 标准 CUDA，请复核计算资源");
   currentModeModel();
   if(window.videoModelStudio?.active?.()){
-    if(forBoard)throw Error(document.documentElement.lang==="en"?"This model is single-shot only. Choose a supported H3 model to queue a storyboard.":"该模型仅支持单镜生成；请选择支持分镜的 H3 模型后排队。");
-    return window.videoModelStudio.draft();
+    return window.videoModelStudio.draft(forBoard);
   }
-  if(state.currentModel?.sulphur&&forBoard)throw Error(document.documentElement.lang==="en"?"Sulphur-3 requires per-shot licence confirmation. Choose a standard H3 model for a storyboard.":"Sulphur-3 分镜需单独确认许可，请先选择普通 H3");
   const a = 32 * Math.round((parseInt($("width").value) || 1344) / 32),
     s = 32 * Math.round((parseInt($("height").value) || 768) / 32),
     n =
@@ -1081,6 +1078,13 @@ async function generate() {
   }
   let r;
   try { r = videoDraft().params; } catch(err) { return toast(err.message,"error"); }
+  if(r.mode==="diffusers_video"&&r.seconds>(videoCloud.active()?5:3)){
+    state.submitting=true;syncGenerateButton();
+    try{return await stargateBoard.queueLong({model:e.name,params:r})}
+    catch(err){toast(err.message,"error")}
+    finally{state.submitting=false;syncGenerateButton()}
+    return;
+  }
   if(r.longform&&!r.prompt.includes("||")&&!r.longform.follow&&!studioLocale.confirm("每窗将重复同一段提示词，动作可能循环。继续生成？"))return;
   const correctFace=r.mode==="ref2v"&&$("woFace")?.checked&&!$("woFaceRow").hidden;
   if(correctFace&&(!r.refs?.images.length||e?.family!=="minimax-h3"||r.seconds>15||r.longform||videoCloud.active()||$("xaRelay")?.checked))

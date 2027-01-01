@@ -1,13 +1,13 @@
 # Additional video models
 
-Expert mode in the existing Video workbench shows these model families. Choose **Text to video** for any family, or **First frame** for VACE, LTX or Sulphur. The separate model parameters do not apply H3-specific LoRAs, audio, long-video extensions or storyboard rendering to the independent Diffusers models. Existing H3 settings remain intact.
+Expert mode in the existing Video workbench shows these model families. Choose **Text to video** for any family, or **First frame** for VACE, LTX or Sulphur. All families share the [storyboard queue](MODEL_ROUTES.md#分镜排队--storyboards). Durations below are per sampling pass. Enter a positive duration in seconds, including fractions. Stargate rounds to native frames, splits long shots for review and rejoins each shot at normal speed. Independent Diffusers models produce silent video and keep their own controls.
 
 | Model | local Mac | Standard CUDA nodes |
 |---|---|---|
-| [Wan 2.1 T2V 1.3B](https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B-Diffusers) | MPS, preview / 480p, 1–3 s | preview / 480p, 1–5 s |
-| [Wan 2.1 VACE 14B](https://huggingface.co/Wan-AI/Wan2.1-VACE-14B-diffusers/tree/db79b90c60bbb45ceec9e41b9d5a4df934538ac4) | Optional MPS, preview / 480p, 1–3 s, substantial memory required | Preview / 480p / 720p, 1–5 s, text, keyframes or references |
-| [LTX-Video 2B v0.9](https://huggingface.co/Lightricks/LTX-Video/tree/8984fa25007f376c1a299016d0957a37a2f797bb) · academic/research only | MPS, T2V/I2V, preview / 480p, 1–3 s | T2V/I2V, preview / 480p / 720-class, 1–5 s |
-| [Original HunyuanVideo 13B](https://github.com/Tencent-Hunyuan/HunyuanVideo) | Not supported in this release | T2V, verified 80GB-class A100/H100/H200, 1–5 s |
+| [Wan 2.1 T2V 1.3B](https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B-Diffusers) | MPS, preview / 480p, up to 3 s | preview / 480p, up to 5 s |
+| [Wan 2.1 VACE 14B](https://huggingface.co/Wan-AI/Wan2.1-VACE-14B-diffusers/tree/db79b90c60bbb45ceec9e41b9d5a4df934538ac4) | Optional MPS, preview / 480p, up to 3 s, substantial memory required | Preview / 480p / 720p, up to 5 s, text, keyframes or references |
+| [LTX-Video 2B v0.9](https://huggingface.co/Lightricks/LTX-Video/tree/8984fa25007f376c1a299016d0957a37a2f797bb) · academic/research only | MPS, T2V/I2V, preview / 480p, up to 3 s | T2V/I2V, preview / 480p / 720-class, up to 5 s |
+| [Original HunyuanVideo 13B](https://github.com/Tencent-Hunyuan/HunyuanVideo) | Not supported in this release | T2V, verified 80GB-class A100/H100/H200, up to 5 s |
 | [Sulphur-3](https://huggingface.co/SulphurAI/Sulphur-3) | H3 FL2VA, [Q4_K_M GGUF conversion](https://huggingface.co/Abiray/Sulphur-3-GGUF) | H3 FL2VA and Ref2VA, upstream BF16, verified 80GB-class GPU |
 
 Wan / LTX / Hunyuan videos are silent (no integrated audio). Their output is 16 / 24 / 24 fps respectively. Local MPS and full H3 require sufficient unified memory, free disk and verified models; a compatible architecture is not a speed or quality guarantee. The initial integration is validated by offline packet, UI, model integrity and pipeline import checks, not paid cloud generation.

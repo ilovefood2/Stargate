@@ -123,6 +123,16 @@ class Guide(unittest.TestCase):
         pixels=(self.tmp/"ellipse.pgm").read_bytes().split(b"\n",3)[-1]
         self.assertEqual((pixels[0],pixels[120*320+160]),(0,255))
 
+    def test_board_pads_short_selected_source_without_extending_range(self):
+        self.params.update(swap_engine="viggle",swap_start=4.75,swap_end=5,pad_short_source=True,prompt="Move")
+        plan=swap.plan(self.params,str)
+        self.assertEqual((plan["count"],plan["source_span"]),(90,.25))
+        guide=swap.prepare_source(plan,self.tmp)
+        info,length,audio=g.probe(guide)
+        self.assertEqual(int(info["nb_frames"]),90)
+        self.assertTrue(audio)
+        self.assertAlmostEqual(length,3.75,places=2)
+
     def test_silent_short_clip(self):
         self.params.update(swap_audio="mute",swap_end=.50,prompt="test")
         self.render()

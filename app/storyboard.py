@@ -17,7 +17,6 @@ from pipeline import CLEAN, GIB, probe, require, room
 # The service can run on a different port at each launch. Keep presets and
 # favorites with the project's media catalog, never in origin-specific storage.
 _edit_lock = threading.Lock()
-_MAX_SECONDS = 600
 _NAME = re.compile(r"\d{8}-\d{6}-[a-f0-9]{8}\.mp4")
 
 
@@ -30,19 +29,21 @@ def _library(body, assets):
             title = label(body.get("title"), 60)
             data = body.get("data")
             require(isinstance(data, dict) and data.get("mode") in
-                    ("t2v", "ref2v", "i2v", "flf2v", "viggle") and
+                    ("t2v", "ref2v", "i2v", "flf2v", "viggle", "magi2", "diffusers_video") and
                     isinstance(data.get("model"), str) and isinstance(data.get("prompt"), str),
                     "预设缺少视频参数")
             if "board" in data:
                 board = data["board"]
                 require(isinstance(board, dict) and isinstance(board.get("rows"), list) and
-                        1 <= len(board["rows"]) <= 128 and
-                        isinstance(board.get("prompts"), list) and 1 <= len(board["prompts"]) <= 128 and
+                        len(board["rows"]) > 0 and
+                        isinstance(board.get("prompts"), list) and len(board["prompts"]) > 0 and
                         all(isinstance(prompt, str) and len(prompt) <= 8000 for prompt in board["prompts"]) and
                         all(isinstance(row, dict) and type(row.get("prompt")) is int and
                             0 <= row["prompt"] < len(board["prompts"]) and type(row.get("checked")) is bool and
                             (not row.get("source") or content_type(row["source"]).startswith("video/"))
                             for row in board["rows"]), "分镜项目无效")
+            # Presets restore creative settings, never the previous use/region approval.
+            data={key:value for key,value in data.items() if not key.startswith("license_") and key not in ("cloud","cloud_render")}
             payload = json.dumps(data, ensure_ascii=False, allow_nan=False)
             require(len(payload.encode()) <= 120 * 1024, "预设超过 120 KiB")
             count = db.execute("SELECT COUNT(*) FROM shot_presets").fetchone()[0]
@@ -126,19 +127,19 @@ def _slice(body, assets, tmp):
     path = _source(body)
     video, duration, audio = probe(path)
     start, end = float(body["start"]), float(body["end"])
-    require(0 <= start < end <= duration + .045 and .05 <= end - start <= _MAX_SECONDS,
-            "截取范围超出素材或长度不在 0.05–600 秒内")
+    require(0 <= start < end <= duration + .045 and start < duration, "截取范围超出素材")
     length = min(duration, end) - start
+    timeout=max(300,math.ceil(length*2))
     source = ("-threads", "2", "-ss", str(start), "-i", path, "-t", str(length))
     if not video or (body.get("path") and content_type(body["path"]).startswith("audio/")):
         require(audio and body["op"] == "slice", "需要一段视频")
         out = tmp / "segment.wav"
-        _run(*source, "-map", "0:a:0", "-ar", "48000", "-ac", "2", "-vn", out)
+        _run(*source, "-map", "0:a:0", "-ar", "48000", "-ac", "2", "-vn", out,timeout=timeout)
     else:
         out = tmp / "segment.mp4"
         _run(*source, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "fps=24,pad=ceil(iw/2)*2:ceil(ih/2)*2",
              "-threads", "3", "-c:v", "libx264", "-crf", "14", "-preset", "fast", "-pix_fmt", "yuv420p",
-             "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out)
+             "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out,timeout=timeout)
         if body["op"] == "excerpt":
             return _publish(out, "excerpt", [body.get("path") or body["name"]], length, audio)
     require(abs(probe(out)[1] - length) < .105, "截取时长检查失败")
@@ -146,25 +147,40 @@ def _slice(body, assets, tmp):
         return assets.receive(f, out.stat().st_size, out.suffix[1:], f"{start:g}–{end:g}s{out.suffix}")
 
 
-def _merge(names, tmp):
-    require(isinstance(names, list) and 2 <= len(names) <= 128, "按播放顺序选择 2–128 条作品")
+def merge_batch(names):
+    # The storyboard queue owns read locks on every finished segment.
+    # Keep manual library actions and their existing limits independent.
+    with _edit_lock,tempfile.TemporaryDirectory(dir=jobs.HISTORY,prefix=".join-") as scratch:
+        return _merge(names,Path(scratch),batch=True)
+
+
+def _merge(names, tmp, *, batch=False):
+    require(isinstance(names,list) and len(names)>=2,"按播放顺序选择至少两条作品")
     files = [jobs.video_file(n) for n in names]
     infos = [probe(path) for path in files]
-    require(all(v and math.isfinite(d) and d > 0 for v, d, _ in infos)
-            and sum(d for _, d, _ in infos) <= _MAX_SECONDS, "成片总时长需在 600 秒内")
+    require(all(v and math.isfinite(d) and d > 0 for v, d, _ in infos), "请选择有效视频")
     first = infos[0][0]
     width, height = int(first["width"]), int(first["height"])
     require(0 < width*height <= 4096 * 2160, "合并支持最高 4K 输入")
-    fps = round(Fraction(first.get("avg_frame_rate", "24")))
-    if fps not in (24, 30, 60):
+    native_rate = Fraction(first.get("avg_frame_rate","24"))
+    fps = 25 if batch and native_rate==Fraction(25,2) else round(native_rate)
+    if fps not in ((16,24,25,30,60) if batch else (24,30,60)):
         fps = 24
     sound = any(a for _, _, a in infos)
     room(tmp, 4 * GIB + 2 * sum(Path(p).stat().st_size for p in files))
-    # Normalize one clip at a time to bound RAM even with 128 inputs. PCM
+    # Normalize one clip at a time to bound RAM for long lists. PCM
     # intermediates keep AAC priming delays out of the individual cuts.
     manifest, duration = [], 0
-    for i, (path, (_, seconds, audio)) in enumerate(zip(files, infos)):
-        length = max(1, round(seconds * fps)) / fps
+    # Accumulate frame boundaries rather than AAC container durations. This
+    # prevents independently rounded fractional cuts from drifting over time.
+    edge=Fraction(0)
+    for i, (path, (info, seconds, audio)) in enumerate(zip(files, infos)):
+        if batch and str(info.get("nb_frames","")).isdigit():
+            rate=Fraction(info["avg_frame_rate"])
+            if rate>0:seconds=int(info["nb_frames"])/rate
+        edge+=Fraction(str(seconds))*fps
+        count=max(1,round(edge)-round(duration*fps)) if batch else max(1,round(seconds*fps))
+        length=count/fps
         duration += length
         part = tmp / f"part{i}.mov"
         video_filter = (f"setpts=PTS-STARTPTS,fps={fps},scale={width}:{height}:force_original_aspect_ratio=decrease:"
@@ -177,14 +193,14 @@ def _merge(names, tmp):
                           f"asetpts=PTS-STARTPTS,apad,atrim=duration={length:.8f}", "-c:a", "pcm_s16le"]
         _run("-threads", "2", "-i", path, *extra, "-map", "0:v:0", "-vf", video_filter, *audio_opts,
              "-c:v", "libx264", "-threads", "3", "-crf", "15", "-preset", "fast", "-pix_fmt", "yuv420p",
-             "-video_track_timescale", "48000", "-map_metadata", "-1", part)
+             "-video_track_timescale", "48000", "-map_metadata", "-1", part,timeout=max(300,math.ceil(length*2)))
         manifest.append("file " + part.name + "\n")
         room(tmp, 4 * GIB + sum(p.stat().st_size for p in tmp.glob("*.mov")))
     playlist = tmp / "clips.txt"
     playlist.write_text("".join(manifest), encoding="ascii")
     out = tmp / "montage.mp4"
     _run("-f", "concat", "-safe", "1", "-i", playlist, "-c:v", "copy", "-c:a", "aac",
-         "-b:a", "256k", "-movflags", "+faststart", out)
+         "-b:a", "256k", "-movflags", "+faststart", out,timeout=max(300,math.ceil(duration)))
     return _publish(out, "montage", names, duration, sound)
 
 
@@ -200,7 +216,7 @@ def handle(body, assets):
         from finishing import scenes
         path = _source(body)
         video, duration, _ = probe(path)
-        require(video and 0 < duration <= 600, "请选择 10 分钟以内的源视频")
+        require(video and math.isfinite(duration) and duration>0, "请选择有效的源视频")
         with _edit_lock:
             return scenes(path, duration, float(body.get("threshold", .29)))
     if op == "timings":

@@ -105,7 +105,7 @@ const path=require("node:path");
   const changed=w.boardTest.bulkSettings(original,{...opts,replace:true,seedMode:"random",durationMode:"follow",carryMode:"off"},{params:{mode:"ref2v",refs:{images:["fixture"]}}});
   assert.equal(changed.rows[2].seed,"-1");assert.equal(changed.rows[2].duration,"");assert.equal(changed.rows[4].carry,"off");
   assert.throws(()=>w.boardTest.bulkSettings([{checked:false}],opts,{params:{mode:"t2v"}}));
-  assert.throws(()=>w.boardTest.bulkSettings(original,{...opts,durationValue:99},{params:{mode:"t2v"}}));
+  assert.throws(()=>w.boardTest.bulkSettings(original,{...opts,durationValue:-1},{params:{mode:"t2v"}}));
   const markdown=w.boardTest.parse("=== FEIHOU_SHOT 1 ===\n@range 0-1\n@carry off\nStart\n=== FEIHOU_SHOT 2 ===\n@range 1-2\n@carry auto\nContinue");
   assert.equal(markdown.rows[0].carry,"off");assert.equal(markdown.rows[1].carry,"auto");
   $("#sbVary").click();$("#sbRelay").click();

@@ -1,7 +1,7 @@
 """Pinned video-family registry. Local MPS or reviewed Hyperstack CUDA only."""
 from pathlib import Path
 from fractions import Fraction
-import functools,hashlib,json,os,secrets,tempfile
+import functools,hashlib,json,math,os,secrets,tempfile
 
 import pipeline as g
 from pipeline import require
@@ -263,7 +263,7 @@ def resolve(data,media,cloud=None):
     text=p.get("prompt")
     require(type(text) is str and 0<len(text.strip())<=4000 and "\0" not in text,"请输入提示词，最多 4000 字")
     steps,seconds,seed=p.get("steps"),p.get("seconds"),p.get("seed",-1)
-    require(type(steps) is int and 4<=steps<=60 and type(seconds) is int and 1<=seconds<=5,"时长为 1–5 秒，采样 4–60 步")
+    require(type(steps) is int and 4<=steps<=60 and type(seconds) in (int,float) and 0<seconds<=5,"单次采样时长需大于零且不超过 5 秒，采样 4–60 步")
     require(type(seed) is int and -1<=seed<2**31,"种子无效")
     if seed<0:seed=secrets.randbelow(2**31)
     res=p.get("resolution");portrait=p.get("portrait",False)
@@ -285,7 +285,12 @@ def resolve(data,media,cloud=None):
         require(res!="720" and seconds<=3,"本机支持预览或 480p，最多 3 秒")
         status=local_status()[key]
         require(status["ready"],"请确认模型目录完整校验且本机 video-mps 环境已安装")
-    fps=m["fps"];frames=seconds*fps+1
+    # The sampler needs stride*k+1 frames. Export only the requested frames
+    # at native speed; additional samples never extend the storyboard.
+    fps=m["fps"]
+    output_frames=max(1,math.floor(seconds*fps+.5))
+    seconds=output_frames/fps
+    frames=1+math.ceil(max(output_frames,fps)/m["stride"])*m["stride"]
     require((frames-1)%m["stride"]==0,"帧数不符合模型步长")
     p.update(seed=seed,width=w,height=h,length=frames,quality=quality,sampler_name="Diffusers",duration_mode="manual")
     spec=dict(mode="diffusers_video",video_diffusers=True,family=key,model=key,
@@ -372,15 +377,16 @@ def render(s,dest,expected=None):
         filters=[]
         # Diffusion requires 4n+1 frames. Keep both generated endpoints in
         # the exact-duration 4n-frame export when the user supplied a tail.
+        output_frames=round(s["seconds"]*s["fps"])
         if s.get("vace_mode")=="flf2v":
-            filters += [f"select='not(eq(n,{s['frames']-2}))'",f"setpts=N/({s['fps']}*TB)"]
+            filters += [f"select='lt(n,{output_frames-1})+eq(n,{s['frames']-1})'",f"setpts=N/({s['fps']}*TB)"]
         if s["quality"]=="1080":
             w,h=(1920,1080) if s["width"]>=s["height"] else (1080,1920)
             filters.append(f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1")
         args=["-vf",",".join(filters)] if filters else []
         movie=tmp/"final.mp4"
         g.say(f"STAGE 导出 · {s['fps']} fps")
-        g.ff("-i",native,"-an",*args,"-frames:v",str(s["seconds"]*s["fps"]),"-c:v","libx264","-pix_fmt","yuv420p","-crf","14","-movflags","+faststart",movie)
+        g.ff("-i",native,"-an",*args,"-frames:v",str(output_frames),"-c:v","libx264","-pix_fmt","yuv420p","-crf","14","-movflags","+faststart",movie)
         info,duration,audio=g.probe(movie)
         require(not audio and abs(duration-s["seconds"])<.065 and Fraction(info["avg_frame_rate"])==s["fps"],"成片时长或帧率不符")
         g.check_stop();movie.replace(dest/"video.mp4");g.say("RESULT "+str(dest/"video.mp4"))

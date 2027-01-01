@@ -2,6 +2,7 @@
 from pathlib import Path
 import importlib.metadata
 import json
+import math
 import re
 import os
 import subprocess
@@ -68,8 +69,9 @@ def validate(part):
             raise ValueError("Invalid VACE keyframes")
     if (part["mode"]!="diffusers_video" or type(w) is not int or type(h) is not int
         or (max(w,h),min(w,h)) not in ((320,192),(832,480),(1280,720 if key==VACE else 704))
-        or (key=="wan21" and max(w,h)>832) or part["fps"]!=fps or type(part["seconds"]) is not int
-        or not 1<=part["seconds"]<=5 or part["frames"]!=part["seconds"]*fps+1
+        or (key=="wan21" and max(w,h)>832) or part["fps"]!=fps or type(part["seconds"]) not in (float,int)
+        or not 0<part["seconds"]<=5 or round(part["seconds"]*fps)<1 or not math.isclose(part["seconds"]*fps,round(part["seconds"]*fps))
+        or part["frames"]!=1+math.ceil(max(fps,round(part["seconds"]*fps))/stride)*stride
         or (part["frames"]-1)%stride or type(part["steps"]) is not int or not 4<=part["steps"]<=60
         or type(part["seed"]) is not int or not 0<=part["seed"]<2**31
         or not isinstance(part["prompt"],str) or not 0<len(part["prompt"])<=4000

@@ -6,6 +6,14 @@
 
 Each new generative model needs a reviewed cloud-node path. Keep the selected device when changing a model. Never send local weights or API credentials inside a render packet. Keep image, video and assistant resources independent. Record exceptions in this table and add offline tests in [test_model_routes.py](app/test_model_routes.py).
 
+## 分镜排队 / Storyboards
+
+- 在「分镜批量」导入 MD 或 TXT，选择镜头并点「加入队列」。可用小数秒，未写时间段时沿用工作台时长。只要存在可运行的生成工作流，就应当让当前和未来的视频生成模型排队。新模型需通过 [分镜回归测试](app/test_storyboard_models.py)。
+- 每镜按模型帧率取整，最短输出一帧。长镜按当前模型和设备的单次采样能力自动拆分，保留原种子作为第一段种子，后续种子在核对页逐段列出。每镜的分段总会按原速拼回。「自动合并」另控制是否将选中的所有镜头合为一部作品。
+- 可用首帧时优先承接上段末帧。纯文生模型或参考位已满时分别生成，切点可能可见。原模型不具备的声音、关键帧、遮罩等能力不会凭空增加。无声模型遇到 `@sound generate` 会在核对页提示。
+- 模型与环境分开选择。可在兼容的本机环境或已验证的固定 Hyperstack / DeepInfra SSH 标准 CUDA 节点核对整批。MAGI-2 云端使用 Hyperstack 标准 CUDA。动态节点仍沿用单次确认流程。许可、存储、显存、素材有效性和用户设定的任务超时仍需满足。
+- There is no fixed generated shot count, duration or combined timeline ceiling. Native sampling windows apply to individual executions. The local service checks request size, planning memory and free disk space. It retains progress and referenced media IDs without duplicating segment prompts or persisting license approvals. Stopping or failing the batch prevents later submissions. Already completed clips stay in the gallery.
+
 ## 图片与视频
 
 下表中的标准节点包括 Hyperstack SSH、DeepInfra SSH、Colab、RunPod 和 Modal。可用性取决于已配置的运行环境、卡型、磁盘空间和模型许可。RunPod 和 Modal 使用工作台配置，手动指定的旧版云端预设仍按预设执行。

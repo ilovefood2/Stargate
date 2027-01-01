@@ -435,7 +435,9 @@ class Packet:
                 else:args+=["-fps_mode","passthrough"]
             if kind=="vace":
                 w,h=self.s["width"],self.s["height"]
-                args+=["-vf",f"fps=16,scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,tpad=stop_mode=clone:stop=3","-frames:v",str(limit)]
+                # Pad locally to the sampler stride without sending unreviewed frames.
+                take=round(self.s["seconds"]*16)
+                args+=["-vf",f"fps=16,trim=end_frame={take},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,tpad=stop_mode=clone:stop={limit}","-frames:v",str(limit)]
             if kind=="refine_source":
                 w,h=self.s["width"],self.s["height"]
                 args+=["-vf",f"fps=24,scale={w}:{h}:flags=lanczos:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,tpad=stop_mode=clone:stop=22","-frames:v",str(limit)]

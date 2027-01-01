@@ -24,9 +24,39 @@ w.fetch=async(url,req)=>{const route=new URL(url).pathname.split("/").pop();let 
  return {ok:true,json:async()=>data};};
 const scripts=read("webui.py").split("SCRIPTS = (")[1].split(")")[0].match(/[a-z_]+\.js/g).filter(n=>n!=="start.js");
 w.eval("const studioEnglish="+read("ui/en.json")+";\n"+scripts.map(f=>read("ui/"+f)).join("\n;\n")+
-  ";\nstartJobPolling=()=>{};addGenPlaceholder=()=>{};window.ui={state,videoDraft,loadModels,bindEvents,generate,setFrame,reuseSettings,syncGenerateButton};");
+  ";\nstartJobPolling=()=>{};addGenPlaceholder=()=>{};window.ui={board:stargateBoard,state,videoDraft,loadModels,bindEvents,generate,setFrame,reuseSettings,syncGenerateButton};");
 const change=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new w.Event("change",{bubbles:true}))};
 const mode=m=>w.document.querySelector('.seg[data-mode="'+m+'"]').click();
+async function checkStoryboard(model){
+  w.confirm=()=>true;
+  const board=w.ui.board;
+  const md=["0-4","4-10","10-12.25","12.25-15"].map((range,i)=>
+    "=== FEIHOU_SHOT "+(i+1)+" ===\n@range "+range+"\n@seed "+(61581+i)+"\n@video off\n@carry off\n@sound generate\nShot "+(i+1)).join("\n");
+  await board.loadText(md);await tick();
+  assert.ok(!$("sbSubmit").disabled && !$("sbBulk").disabled,"batch should be available for "+model);
+  assert.equal(w.document.querySelectorAll("#sbList textarea").length,4);
+  const plan=board.previewShots();
+  assert.deepEqual(Array.from(plan,p=>p.seconds),[4,6,2.25,2.75]);
+  assert.deepEqual(Array.from(plan,p=>p.seed),[61581,61582,61583,61584]);
+  assert.ok(plan.every(p=>p.model===model));
+  const original=w.stargateCompute.prepareStoryboard;
+  let reviewed;
+  w.stargateCompute.prepareStoryboard=async req=>{
+    reviewed=req;
+    return {ticket:"dry",count:req.shots.length,paid_count:0,shots:req.shots.map(s=>({
+      ...s,seconds:s.params.seconds,requested_audio:s.sound==="generate",silent:s.params.mode==="diffusers_video",
+      prompt:s.params.prompt,seed:s.params.seed}))};
+  };
+  $("sbSubmit").click();await tick();
+  assert.ok($("sbBatchReview")?.open);
+  assert.ok(reviewed.shots.every(s=>s.model===model&&s.sound==="generate"));
+  assert.equal(reviewed.merge,true);
+  assert.equal($("sbBatchReviewRows").children.length,4);
+  if(model==="wan_vace_14b")assert.match($("sbBatchNotice").textContent,/无声|without audio/);
+  $("sbBatchCancel").click();await tick();
+  w.stargateCompute.prepareStoryboard=original;
+  board.exit();await tick();
+}
 (async()=>{
   const {state,videoDraft,loadModels,bindEvents,generate,setFrame,reuseSettings,syncGenerateButton}=w.ui;
   let provider="local",tela=false,selection="local";
@@ -41,7 +71,7 @@ const mode=m=>w.document.querySelector('.seg[data-mode="'+m+'"]').click();
   assert.equal(videoDraft().params.length,49);
   assert.equal(videoDraft().params.sampler_name,undefined);
   assert.equal($("vmRes").querySelector('[value="720"]').disabled,true);
-  change("vmSec","4");assert.equal($("btnGenerate").disabled,true);
+  change("vmSec","4");assert.equal($("btnGenerate").disabled,false);assert.match($("vmInfo").textContent,/自动分段|Auto-split/);
   change("vmSec","2");assert.equal($("btnGenerate").disabled,false);
   await generate();assert.equal(calls.length,1);assert.equal(calls[0].model,"wan21");assert.equal(calls[0].auto_relay,false);
   mode("i2v");assert.equal($("modelSelect").querySelector('[value="wan21"]').disabled,true);
@@ -116,6 +146,7 @@ const mode=m=>w.document.querySelector('.seg[data-mode="'+m+'"]').click();
   assert.match($("vmError").textContent,/Hyperstack/);
   provider="hyperstack";vace.available=true;w.dispatchEvent(new w.Event("computechange"));await tick();
   assert.ok(!$("btnGenerate").disabled);
+  await checkStoryboard(vace.name);
   assert.equal($("vmSteps").value,"50");assert.equal(videoDraft().params.vace_mode,"t2v");
   assert.equal(videoDraft().params.image_path,undefined);
   change("vmRes","720");change("vmSec","5");
