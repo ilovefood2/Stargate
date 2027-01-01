@@ -1134,7 +1134,8 @@ const stargateBoard = (() => {
     sourceTools();
     $("sbRestorePortable").onclick=safe(restorePortable);updatePortableNotice();
     $("sbWarning").textContent=warning;
-    $("sbActions").innerHTML=check("sbVary",vary,"种子递增","Increment seeds")+
+    $("sbActions").innerHTML=button("sbBulkFooter","批量改参数","Edit selected")+
+      check("sbVary",vary,"种子递增","Increment seeds")+
       (hasPortable()?'<span class="sb-anchor-chain" id="sbAnchorChain">'+tr("独立关键帧 · 不跨镜接尾","Independent anchors · no cross-shot chaining")+'</span>':
       supportsFrame(draft)&&["ref2v","i2v","flf2v"].includes(state.mode)?check("sbRelay",relay,"接上镜尾帧","Chain last frame"):"") +
       check("sbJoin",merge,"自动合并","Auto-join")+
@@ -1176,12 +1177,17 @@ const stargateBoard = (() => {
       rows=parts.map(shot);portablePreset=null;warning="";result="";edit();
     });
     $("sbCapture").onclick=()=>append(shot(currentPrompt()));
-    $("sbBulk").onclick=safe(openBulkSettings);
+    for(const id of ["sbBulk","sbBulkFooter"]){
+      const trigger=$(id);
+      trigger.title=tr("批量修改勾选镜头的时长、种子和承接上镜","Edit duration, seed and continuation for selected shots");
+      trigger.setAttribute("aria-haspopup","dialog");
+      trigger.onclick=safe(()=>openBulkSettings(trigger));
+    }
     $("sbAll").onclick=()=>{rows.forEach(r=>r.checked=true);drawRows();};
     $("sbInvert").onclick=()=>{rows.forEach(r=>r.checked=!r.checked);drawRows();};
     drawRows();
   }
-  function openBulkSettings(){
+  function openBulkSettings(trigger){
     if(batch||checking)fail("请先等待当前任务","Wait for the current task");
     if(!rows.some(r=>r.checked))fail("请先勾选分镜","Select shots first");
     const base=videoDraft(true),bulk=document.createElement("dialog");
@@ -1214,7 +1220,7 @@ const stargateBoard = (() => {
     for(const id of ["sbBulkDuration","sbBulkSeconds","sbBulkSeed","sbBulkSeedValue","sbBulkCarry","sbBulkReplace"]){
       field(id).addEventListener("input",summary);field(id).addEventListener("change",summary);
     }
-    bulk.onclose=()=>{bulk.remove();$("sbBulk")?.focus()};
+    bulk.onclose=()=>{bulk.remove();trigger.focus({preventScroll:true})};
     field("sbBulkClose").onclick=field("sbBulkCancel").onclick=()=>bulk.close("no");
     field("sbBulkApply").onclick=safe(()=>{
       if(batch||checking)fail("已有任务，未修改","A batch is active; no settings changed");
@@ -1325,7 +1331,12 @@ const stargateBoard = (() => {
       (result?" · "+result:hasPortable()?" · "+tr("独立时序关键帧，按帧锁定","Independent frame-locked anchors"):" · "+tr("留空沿用工作台设置","Leave fields blank to inherit current settings")),!!issue);
     updatePortableNotice();
     $("sbSubmit").disabled=!draft||!picked.length||!!batch||checking||blockedByScope()||!!portableIssue();
-    if($("sbBulk"))$("sbBulk").disabled=!draft||!picked.length||!!batch||checking;
+    const bulkDisabled=!draft||!picked.length||!!batch||checking;
+    if($("sbBulk"))$("sbBulk").disabled=bulkDisabled;
+    const footer=$("sbBulkFooter");
+    if(!footer)return;
+    footer.disabled=bulkDisabled;
+    footer.textContent=tr("批量改参数","Edit selected")+" ("+picked.length+")";
   }
   function drawRows() {
     const list=$("sbList");
