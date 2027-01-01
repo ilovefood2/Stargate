@@ -107,6 +107,7 @@ No model weights are bundled; availability is not permission to use a model. The
 
 ## Credits
 
+- Special thanks to **老路 (Lao Lu)**, whose [观星 (StarGazer Studio)](https://lusdaily.com/guanxing-2-character-replace-one-click-hd/) helped inspire Stargate.
 - Thank you to **小肥猴 (FX-FeiHou)** for [H3-tela Studio](https://github.com/FX-FeiHou/H3-tela-Studio). Its character swap and storyboard workflows helped shape Stargate’s Mac interface.
 - Thank you to **Sfumato AI** for [tela](https://github.com/sfumato-ai/tela), the C++20/CUDA inference engine that powers Stargate’s optional native tela backend for MiniMax H3.
 

@@ -26,6 +26,7 @@
 
 ## 致谢
 
+- 开发 Stargate 时，我们参考了 **老路** 的 [观星（StarGazer Studio）](https://lusdaily.com/guanxing-2-character-replace-one-click-hd/)，在此特别致谢。
 - 感谢 **小肥猴（FX-FeiHou）** 开发的 [H3-tela Studio](https://github.com/FX-FeiHou/H3-tela-Studio)。Stargate 的 Mac 界面设计借鉴了其中的人物替换与分镜工作流。
 - 感谢 **Sfumato AI** 开发的 [tela](https://github.com/sfumato-ai/tela)。Stargate 的可选原生 tela 后端使用这套 C++20/CUDA 引擎运行 MiniMax H3 推理。
 
