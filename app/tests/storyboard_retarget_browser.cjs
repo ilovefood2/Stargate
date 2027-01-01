@@ -1,0 +1,48 @@
+const assert=require("node:assert/strict");
+const r=require("../ui/storyboard_retarget.js");
+const p={family:"ltx25",controls:{vmQuality:"720",vmAspect:"landscape"}};
+let id=0;
+const rows=[[65,[0,64]],[96,[0,17,39,55,95]],[80,[0,39,79]]].map(([n,frames],i)=>({
+ exact:{frames:n,fps:24},duration:n/24,carry:"off",pass:false,video:false,title:"Synthetic "+i,start:[0,65/24,161/24][i],
+ seed:"42",prompt:"Test shot",anchorFrames:frames.map(frame=>({frame,path:(++id).toString(16).padStart(32,"0")+".png"}))
+}));
+const c={provider:"hyperstack",gpu:"A6000",standard:true,mode:"flf2v"};
+const base={model:"sulphur3_q4_k_m.gguf",params:{mode:"flf2v",width:1280,height:736,quality:"native",seed:42}};
+const timed=r.build(rows,base,p,c,"timed");
+assert.equal(timed.entries.length,3);
+assert.equal(timed.total,241);
+assert.deepEqual(timed.description.output,[1280,720]);
+assert.deepEqual(timed.entries[1].entry.params.guides.map(k=>k.frame),[17,39,55]);
+assert.deepEqual(timed.entries[2].entry.params.guides.map(k=>k.frame),[39]);
+assert.ok(timed.entries.every(x=>x.entry.params.mute&&x.entry.carry==="off"));
+assert.deepEqual(timed.entries.map(x=>x.entry.exact.sample_frames),[65,96,80]);
+assert.throws(()=>r.describe({...base,model:"sulphur3_bf16.safetensors"},p,c),/80GB/);
+assert.equal(r.describe({...base,model:"sulphur3_bf16.safetensors"},p,{...c,gpu:"H100"}).options[0],"timed");
+const flash={...base,model:"minimax_h3_fl2va_hyperflow_flash_14b-Q4_K_M.gguf"};
+assert.deepEqual(r.describe(flash,p,c).options,["split"]);
+const split=r.build(rows,flash,p,c,"split");
+assert.equal(split.entries.length,7);assert.equal(split.total,241);
+assert.deepEqual(split.entries.map(k=>k.entry.exact.sample_frames),[65,18,23,17,41,40,41]);
+assert.deepEqual(split.entries.map(k=>k.entry.exact.trim_head),[0,0,1,1,1,0,1]);
+assert.ok(split.entries[1].entry.params.prompt!==rows[1].prompt);
+const ltx={model:"ltx25_distilled_22b",params:{mode:"diffusers_video",width:1280,height:768,quality:"720",resolution:"720",ltx25_mode:"flf2v",ltx25_strength:.8,steps:11,seed:42}};
+const lt=r.build(rows,ltx,p,c,"timed");assert.equal(lt.total,241);
+assert.deepEqual(lt.entries[1].entry.params.ltx25_keyframe_indices,[0,17,39,55,95]);
+assert.equal(lt.entries[1].entry.params.ltx25_mode,"ref2v");assert.deepEqual(lt.description.output,[1280,720]);
+const high=r.build(rows,{...ltx,params:{...ltx.params,resolution:"1080",quality:"1080",width:1920,height:1088}},p,c,"timed");
+assert.equal(high.total,241);assert.equal(high.entries.length,5);assert.deepEqual(high.description.output,[1920,1080]);
+const vace={model:"wan_vace_14b",params:{mode:"diffusers_video",vace_mode:"flf2v",width:1280,height:720,quality:"native",resolution:"720",seed:42}};
+assert.throws(()=>r.build(rows,vace,p,c,"split"),/帧率/);
+const converted=r.build(rows,vace,p,c,"split",true);
+assert.ok(converted.fpsChanged);assert.equal(converted.sourceFPS,24);assert.equal(converted.originalTotal,241);assert.equal(converted.total,161);assert.equal(converted.entries.length,7);
+assert.deepEqual(converted.entries[1].mapping,[[0,0],[17,11]]);
+const i2v={model:"wan22_ti2v_5b",params:{mode:"diffusers_video",width:1280,height:736,quality:"720",resolution:"720",seed:42}};
+const start=r.build(rows,i2v,p,{...c,mode:"i2v"},"start");
+assert.ok(start.loss);assert.equal(start.total,241);assert.deepEqual(start.entries[1].dropped,[17,39,55,95]);
+assert.throws(()=>r.build(rows,i2v,p,{...c,mode:"i2v"},"timed"));
+const text=r.build(rows,{...base,params:{...base.params,mode:"t2v"}},p,c,"text");
+assert.equal(text.total,241);assert.ok(text.loss);assert.equal(text.entries[1].dropped.length,5);
+const close=structuredClone(rows);close[1].anchorFrames[1].frame=1;
+assert.throws(()=>r.build(close,flash,p,c,"split"),/太短/);
+assert.equal(rows[1].anchorFrames.length,5);
+console.log("PASS portable current-model retargeting: H3/Sulphur timed, Flash split, LTX exact, loss preview, FPS/hardware/interval guards");

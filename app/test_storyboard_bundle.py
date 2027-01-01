@@ -74,12 +74,17 @@ class PortableBundle(unittest.TestCase):
         self.assertEqual(stored["board"]["portable_preset"],self.m["preset"])
         self.assertEqual(asset_trash.ids(stored["board"]),set(result["assets"].values()))
         self.assertNotIn("node_id",json.dumps(stored["board"]["portable_preset"]))
-        for alter in (lambda d:d.update(model="another-model"),lambda d:d["board"].update(relay=True),
+        modified=copy.deepcopy(data);modified.update(model="selected-other-model",mode="flf2v")
+        changed=storyboard.handle(dict(op="save",title="Independent target",data=modified),self.library)
+        other=next(p["data"] for p in changed["presets"] if p["title"]=="Independent target")
+        self.assertEqual(other["model"],"selected-other-model")
+        self.assertEqual(other["board"]["portable_preset"],self.m["preset"])
+        for alter in (lambda d:d["board"].update(relay=True),
                       lambda d:d["board"]["rows"][1]["anchorFrames"][2].update(frame=17),
                       lambda d:d["board"]["portable_preset"]["compute"].update(node_id="forbidden")):
             bad=copy.deepcopy(data);alter(bad)
             with self.assertRaises(ValueError):storyboard.handle(dict(op="save",title="Invalid",data=bad),self.library)
-        self.assertEqual(len(storyboard.handle(dict(op="list"),self.library)["presets"]),1)
+        self.assertEqual(len(storyboard.handle(dict(op="list"),self.library)["presets"]),2)
     def test_strict_zip_and_unchanged_library(self):
         def symlink(z):
             info=zipfile.ZipInfo("anchors/link.png");info.create_system=3;info.external_attr=(stat.S_IFLNK|0o777)<<16;z.writestr(info,b"target")

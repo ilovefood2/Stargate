@@ -418,9 +418,10 @@ class Packet:
             if self.s.get("family")=="ltx25_distilled_22b":
                 w,h=self.s["width"],self.s["height"]
                 ow,oh=self.s["output_width"],self.s["output_height"]
-                vf=(f"scale={ow}:{oh}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
-                    f"pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2:color=black,"
-                    f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=rgba")
+                vf=g.fit_timeline_anchor(w,h,ow,oh)
+            elif self.s.get("portable_timeline"):
+                x=self.s["portable_timeline"]
+                vf=g.fit_timeline_anchor(self.s["width"],self.s["height"],x["width"],x["height"])
             args+=["-map","0:v:0","-frames:v","1","-an","-vf",vf]
         elif kind=="sound":
             args+=["-map","0:a:0","-vn","-ac","2","-ar","44100","-c:a","pcm_s16le"]
@@ -762,4 +763,4 @@ def render(s,expected,dest):
         src=dest/"native.mp4"
         if s.get("dub_copy"):os.link(src,dest/"video.mp4")
         else:g.export(src,dest/"video.mp4",s["quality"],s["seconds"],s["source_movie"] if s.get("magi_refine") else s.get("soundtrack"),
-                      mute=s.get("mute",False),crf=s["crf"],keep_end=mode=="flf2v" and not s.get("longform"))
+                      mute=s.get("mute",False),crf=s["crf"],keep_end=mode=="flf2v" and not s.get("longform"),timeline=bool(s.get("portable_timeline")))

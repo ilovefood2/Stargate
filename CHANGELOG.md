@@ -2,6 +2,13 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.46.0 · Build 89
+- Portable storyboard model retargeting: retain the original preset as an optional restore point, choose the current compatible model/mode and sampling, and review actual per-shot conditioning and exact output before the normal single batch confirmation. Preserve independent cuts and never silently change the model, node, source references or approval.
+- Use native H3/Sulphur/LTX timed conditioning when available. Endpoint-only workflows explicitly split at adjacent anchors, review editable segment prompts and remove one shared boundary frame. Verify raw and final frame count, FPS, canvas, silent output, and total joined timeline; preserve raw renders and the original anchors.
+- Support explicit first-frame, text or appearance-only conversions when a target cannot use timed guides. Show omitted anchors, acknowledge loss, and explicitly review cross-FPS frame/time mapping when necessary. MAGI-2 native audio is discarded locally in a converted timeline; unsupported fractional-rate, source-editing and hardware routes remain clearly blocked. Existing license and upload/compute reviews remain mandatory.
+- Saved projects can retain a changed target while keeping the original import preset. Offline native UI, real resolver, normalized CUDA packet, mocked worker conditioning and synthetic exact-frame queue tests; no claim of live GPU visual quality.
+- 便携分镜导入后不再锁定模型；按当前模型明确核对关键帧、兼容转换、画幅与实际时长。保留原始预设，标准 H3/Sulphur/LTX 保留定时引导，首尾帧模型可按真实锚点分段去重，有损参考或变帧率须主动确认。保留原节点、付费审批与许可，不自动提交。
+
 ## 2.45.2 · Build 88
 - Portable storyboard retains its original full generation preset, separately from the current model and runtime. Show the imported model and settings, block mismatched submission, and offer explicit **Restore imported settings** without altering any shot prompt, seed, anchor or cloud connection. Saved portable storyboard projects carry the original preset; legacy projects without it can reimport their original ZIP without duplicating media.
 - If a catalog refresh delays applying the approved import, retain the imported local shots and anchors and let the user restore the exact preset. Catalog reloads preserve the most recent compatible selected model and its controls; an unavailable exact selection is not silently switched to another model.

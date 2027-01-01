@@ -50,7 +50,6 @@ def _library(body, assets):
                             type(row["exact"]["fps"]) is int and type(row["exact"]["frames"]) is int and
                             2<=row["exact"]["frames"]<=360 for row in anchored),"便携分镜帧数无效")
                     fps=anchored[0]["exact"]["fps"];family=storyboard_bundle.preset(portable,fps)
-                    require(data["model"]==portable["model"] and data["mode"]==("flf2v" if family=="h3" else "diffusers_video"),"保存分镜项目之前请恢复原始模型和模式")
                     require(all(row.get("bundleModel")==portable["model"] and row.get("bundleFamily")==family and
                             row["exact"]["fps"]==fps and row.get("carry")=="off" and type(row.get("anchorFrames")) is list and
                             2<=len(row["anchorFrames"])<=(5 if family=="ltx25" else 2) and
@@ -165,6 +164,23 @@ def _slice(body, assets, tmp):
     require(abs(probe(out)[1] - length) < .105, "截取时长检查失败")
     with out.open("rb") as f:
         return assets.receive(f, out.stat().st_size, out.suffix[1:], f"{start:g}–{end:g}s{out.suffix}")
+
+
+def retarget_clip(name,raw,final,head):
+    """Exact local crop/overlap removal of a verified generated clip."""
+    fps=raw["fps"]
+    require(head in (0,1) and final["frames"]==raw["frames"]-head
+            and 0<final["width"]<=raw["width"] and 0<final["height"]<=raw["height"],"精确分镜裁剪无效")
+    with _edit_lock,tempfile.TemporaryDirectory(dir=jobs.HISTORY,prefix=".retarget-") as scratch:
+        out=Path(scratch)/"clip.mp4"
+        filters=f"trim=start_frame={head}:end_frame={raw['frames']},setpts=N/({fps}*TB),crop={final['width']}:{final['height']},setsar=1"
+        _run("-i",jobs.video_file(name),"-map","0:v:0","-vf",filters,"-frames:v",str(final["frames"]),"-an",
+             "-threads","3","-c:v","libx264","-crf","14","-preset","fast","-pix_fmt","yuv420p","-movflags","+faststart",out)
+        info,_,audio=probe(out)
+        from fractions import Fraction
+        require(int(info.get("nb_frames",0))==final["frames"] and Fraction(info["avg_frame_rate"])==fps
+                and (info["width"],info["height"])==(final["width"],final["height"]) and not audio,"精确分镜裁剪核验失败")
+        return _publish(out,"excerpt",[name],final["frames"]/fps,False)["name"]
 
 
 def merge_batch(names):

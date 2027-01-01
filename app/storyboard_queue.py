@@ -258,6 +258,32 @@ def supports_frame(model,p):
     return p.get("mode")=="diffusers_video" and (model in ("ltx",vm.VACE,vm.WAN22) or model==vm.LTX25 and p.get("ltx25_mode")!="ref2v")
 
 
+def exact_sample(e,spec):
+    """Check frozen raw and presentation contracts independently."""
+    x=e["exact"];fps=x["fps"];sample=x.get("sample_frames",x["frames"])
+    require(math.isclose(float(spec["seconds"])*fps,sample,abs_tol=1e-6) and spec.get("fps",24)==fps
+            and spec.get("frames",0)>=sample and spec.get("windows",1)==1,
+            "模型无法保持分镜精确帧数或采样范围")
+    final=dict(frames=x["frames"],fps=fps)
+    if spec.get("video_diffusers"):
+        w,h=spec.get("output_width",spec["width"]),spec.get("output_height",spec["height"])
+        if spec["quality"]=="1080":w,h=(1920,1080) if w>=h else (1080,1920)
+        final.update(width=w,height=h,silent=True)
+    if "sample_frames" not in x:return final,None
+    if spec.get("magi"):
+        raw=dict(frames=sample,fps=fps,width=spec["width"],height=spec["height"],silent=False)
+        require(x["output"]==[raw["width"],raw["height"]],"MAGI-2 成片画幅已改变")
+    elif spec.get("video_diffusers"):
+        raw=dict(final,frames=sample)
+        require(x["output"]==[raw["width"],raw["height"]],"转换后模型导出画幅已改变")
+    else:
+        q=spec.get("portable_timeline")
+        require(q==dict(zip(("width","height"),x["output"])) and spec.get("mute") and spec["quality"]=="native","精确时间轴或导出设置已改变")
+        raw=dict(frames=sample,fps=fps,width=spec["width"],height=spec["height"],silent=True)
+    final.update(width=x["output"][0],height=x["output"][1],silent=True)
+    return final,raw
+
+
 def normalize_entry(raw,i):
     require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound","exact"} and
             type(raw.get("index")) is int and 0<=raw["index"] and isinstance(raw.get("title"),str) and len(raw["title"])<=180,
@@ -277,15 +303,34 @@ def normalize_entry(raw,i):
     e["carry"]=carry or 0
     if "exact" in e:
         x=e["exact"];model=e["model"]
-        fps=16 if model==vm.VACE else 24
-        supported=(p["mode"]=="flf2v" and model not in vm.MODELS and p.get("quality") not in ("60","4k","fit60")
-                   or p["mode"]=="diffusers_video" and (model==vm.VACE and p.get("vace_mode")=="flf2v"
-                       or model==vm.LTX25 and p.get("ltx25_mode") in ("flf2v","ref2v")))
-        require(type(x) is dict and set(x)=={"frames","fps"} and type(x["fps"]) is int and x["fps"]==fps
-                and type(x["frames"]) is int and (5 if p["mode"]=="flf2v" else 2)<=x["frames"]<=360
-                and type(p.get("seconds")) in (float,int) and math.isclose(p["seconds"]*fps,x["frames"],abs_tol=1e-6)
-                and supported and not e["pass"] and not e["slice"] and e["carry"]=="off" and not e.get("source")
-                and not e.get("sound") and not p.get("longform"),"精确分镜帧数或模式无效")
+        retarget=type(x) is dict and "sample_frames" in x
+        magi=p["mode"]=="magi2";fps=vm.MODELS[model]["fps"] if model in vm.MODELS else p.get("fps") if magi else 24
+        h3=p["mode"] in AUTO_MODES and model not in vm.MODELS
+        mode=p.get("magi_mode") if magi else p.get("ltx25_mode") if model==vm.LTX25 else p.get("vace_mode") if model==vm.VACE else p["mode"] if h3 else ("i2v" if p.get("image_path") else "t2v")
+        supported=(p["mode"]=="flf2v" and h3 and p.get("quality") not in ("60","4k","fit60")
+                   or p["mode"]=="diffusers_video" and (model==vm.VACE and mode=="flf2v" or model==vm.LTX25 and mode in ("flf2v","ref2v")))
+        require(type(x) is dict and type(x.get("fps")) is int and x["fps"]==fps and type(x.get("frames")) is int
+                and not e["pass"] and not e["slice"] and e["carry"]=="off" and not e.get("source") and not e.get("sound") and not p.get("longform"),
+                "精确分镜帧数或模式无效")
+        if retarget:
+            strategy=x.get("strategy");sample=x["sample_frames"];head=x.get("trim_head");output=x.get("output")
+            require(set(x)=={"frames","fps","sample_frames","trim_head","output","strategy"}
+                    and fps in (16,24,25,30) and type(sample) is int and (5 if h3 else 2)<=sample<=(15*fps if magi else 360)
+                    and type(head) is int and head in (0,1) and x["frames"]==sample-head
+                    and type(output) is list and len(output)==2 and all(type(v) is int and 0<v<=4096 and v%2==0 for v in output)
+                    and (h3 or magi or p["mode"]=="diffusers_video" and model in vm.MODELS) and
+                    (strategy=="timed" and (mode=="flf2v" or mode=="ref2v" and (h3 or model==vm.LTX25))
+                     or strategy=="split" and mode=="flf2v"
+                     or strategy=="start" and mode=="i2v" and (h3 or magi or model in ("ltx",vm.WAN22,vm.LTX25,vm.VACE))
+                     or strategy=="text" and mode=="t2v"
+                     or strategy=="refs" and (h3 or magi or model==vm.VACE) and mode=="ref2v")
+                    and (not head or strategy in ("split","timed"))
+                    and (not h3 or p.get("portable_timeline")==dict(zip(("width","height"),output)) and p.get("mute") is True),
+                    "转换分镜的帧数、模式或画幅无效")
+        else:
+            sample=x["frames"]
+            require(set(x)=={"frames","fps"} and (5 if h3 else 2)<=sample<=360 and supported,"精确分镜帧数或模式无效")
+        require(type(p.get("seconds")) in (int,float) and math.isclose(p["seconds"]*fps,sample,abs_tol=1e-6),"转换分镜采样时长无效")
     licensed=e["model"] in (*vm.SULPHUR_MODELS,"hunyuan","ltx",vm.LTX25)
     fields={k for k in p if k.startswith("license_")}
     require(fields<=vm.LICENSE_FIELDS and (not fields or licensed),"无效的模型许可信息")
@@ -485,15 +530,9 @@ def preflight(server,body):
                 require(len(p.get("refs",{}).get("images",[]))<9,"下一镜需要留出上一镜尾帧位置")
             expect=dict(backend=spec["backend"],weights=weight_signature(spec),mode=p["mode"],result_mode=result_mode,seconds=seconds,windows=spec.get("windows",1))
             if "exact" in e:
-                x=e["exact"]
-                require(math.isclose(seconds*x["fps"],x["frames"],abs_tol=1e-6) and spec.get("fps",24)==x["fps"]
-                        and spec.get("frames",0)>=x["frames"] and spec.get("windows",1)==1,
-                        "模型无法保持分镜精确帧数或采样范围")
-                expect["exact"]=x.copy()
-                if spec.get("video_diffusers"):
-                    w,h=spec.get("output_width",spec["width"]),spec.get("output_height",spec["height"])
-                    if spec.get("quality")=="1080" and spec["family"]==vm.VACE:w,h=(1920,1080) if w>=h else (1080,1920)
-                    expect["exact"].update(width=w,height=h,silent=True)
+                final,raw=exact_sample(e,spec)
+                expect["exact"]=final
+                if raw:expect["render_exact"]=raw
             e["expected"]=expect
             if cfg:
                 require(spec.get("workbench") and spec["cloud"]==cfg,"批量不能改变已核对的节点或执行方式")
@@ -518,13 +557,16 @@ def preflight(server,body):
         e["seconds"]=seconds
         output_seconds=e.get("trim",seconds)
         sample_seconds=seconds if e.get("trim") else None
+        if "sample_frames" in e.get("exact",{}):
+            output_seconds=e["exact"]["frames"]/e["exact"]["fps"]
+            if output_seconds!=seconds:sample_seconds=seconds
         if p["mode"]=="magi2" and not e["pass"]:
             output_seconds=spec["frames"]/spec["fps"]
             if output_seconds!=math.ceil(seconds):sample_seconds=math.ceil(seconds)
         total_seconds+=output_seconds
         rows.append(dict(index=e["index"],title=e["title"],piece=e["piece"],pieces=e["pieces"],
                          needs_license=e.get("needs_license",False),negative=p.get("negative_prompt",""),
-                         silent=p["mode"]=="diffusers_video" and not e["pass"],requested_audio=bool(e.get("sound")),model=item.get("model",e["model"]),seconds=output_seconds,
+                         silent=(p["mode"]=="diffusers_video" or bool(p.get("portable_timeline")) or "sample_frames" in e.get("exact",{})) and not e["pass"],requested_audio=bool(e.get("sound")),model=item.get("model",e["model"]),seconds=output_seconds,
                          render_seconds=sample_seconds,
                          prompt=p.get("prompt","") if not e["pass"] else "",seed=p.get("seed"),
                          canvas=[item.get("width",p.get("width")),item.get("height",p.get("height"))],steps=item.get("steps",p.get("steps")),
@@ -654,13 +696,8 @@ def check_scope(server,rec,entry,body):
     # never increase the requested output length beyond frame rounding.
     require(seconds<=entry["seconds"]+.1+(entry["carry"]/24 if entry["carry"] in TAILS else 0),"分镜时长超出已确认范围")
     if "exact" in exp:
-        x=exp["exact"]
-        require(math.isclose(seconds*x["fps"],x["frames"],abs_tol=1e-6) and spec.get("fps",24)==x["fps"]
-                and spec.get("frames",0)>=x["frames"],"精确分镜采样范围已改变")
-        if "width" in x:
-            w,h=spec.get("output_width",spec["width"]),spec.get("output_height",spec["height"])
-            if spec.get("quality")=="1080" and spec["family"]==vm.VACE:w,h=(1920,1080) if w>=h else (1080,1920)
-            require((w,h)==(x["width"],x["height"]),"精确分镜导出画幅已改变")
+        final,raw=exact_sample(entry,spec)
+        require(final==exp["exact"] and raw==exp.get("render_exact"),"精确分镜采样范围或导出画幅已改变")
     return spec
 
 def stopped(server,rec):
@@ -755,6 +792,13 @@ def run(server,rec,fd,legacy_fd=None):
             if entry.get("trim"):
                 name=storyboard.handle(dict(op="excerpt",name=name,start=0,end=entry["trim"]),server.assets)["name"]
                 holds.enter_context(work_hold.hold(server.HISTORY/name[:-4]))
+            raw=entry["expected"].get("render_exact")
+            if raw:
+                final=entry["expected"]["exact"]
+                verify_exact(name,raw)
+                if raw!=final:
+                    name=storyboard.retarget_clip(name,raw,final,entry["exact"]["trim_head"])
+                    holds.enter_context(work_hold.hold(server.HISTORY/name[:-4]))
             if "exact" in entry["expected"]:verify_exact(name,entry["expected"]["exact"])
             parts.append(name)
             # All files are already in the gallery. Keep only current status

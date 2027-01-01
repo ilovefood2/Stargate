@@ -484,6 +484,14 @@ def resolve(data, *, remote=False, cloud_sheet=False):
         local_extras.configure(spec,p,native and not flash,single)
     if ref and native:spec["fl_base"]=str(mp.path(cfg,"fl2va"))
     if ref and native:validate_reference_audio(spec)
+    if "portable_timeline" in p:
+        x=p["portable_timeline"]
+        require(type(x) is dict and set(x)=={"width","height"} and
+                all(type(x[k]) is int and 0<x[k]<=spec[k] and x[k]%2==0 and spec[k]-x[k]<=64 for k in x)
+                and spec["mode"] in ("flf2v","ref2v","i2v","t2v") and spec["quality"]=="native" and spec.get("mute")
+                and not any(spec.get(k) for k in ("longform","refine","soundtrack","control","refmods","finish_op","reuse","state","swap")),
+                "精确分镜仅支持无声原始导出、有限对齐裁剪及标准生成")
+        spec["portable_timeline"]=x.copy()
     return spec
 
 
@@ -875,6 +883,20 @@ def work(data,dest):
     if data["params"].get("duration_mode")=="auto":say(f"PLAN 自动时长 · {s['seconds']:.3g} 秒 · {s['frames']} 帧采样")
     g.room(dest,(5 if s["quality"]=="4k" else 3)*GIB)
     with local_resource_context(s),tempfile.TemporaryDirectory(dir=dest,prefix=".scratch-") as scratch:
+        if "portable_timeline" in s:
+            # Normalize each reviewed input privately and consistently with CUDA.
+            x=s["portable_timeline"];normalized={}
+            def fit(source):
+                if source not in normalized:
+                    out=Path(scratch)/f"anchor-{len(normalized)}.png"
+                    g.ff("-protocol_whitelist","file,pipe","-i",source,"-map_metadata","-1","-frames:v","1","-an",
+                         "-vf",g.fit_timeline_anchor(s["width"],s["height"],x["width"],x["height"]),out)
+                    normalized[source]=str(out)
+                return normalized[source]
+            for key in ("first","last"):
+                if s.get(key):s[key]=fit(s[key])
+            if s.get("images"):s["images"]=[fit(src) for src in s["images"]]
+            if s.get("guides"):s["guides"]=[dict(item,path=fit(item["path"])) for item in s["guides"]]
         if s.get("live_preview"):s["preview_file"]=str(dest/"preview.jpg")
         if s.get("spectral"):
             import metal_passes
@@ -931,7 +953,7 @@ def work(data,dest):
             require(g.probe(source)[0],"未生成有效视频")
             os.link(source,dest/"video.mp4")
         else:g.export(source,dest/"video.mp4",s["quality"],s.get("seconds") or g.probe(source)[1],s.get("soundtrack"),mute=s.get("mute",False),crf=s.get("crf",14),
-                      keep_end=s["mode"]=="flf2v" and not s.get("longform"))
+                      keep_end=s["mode"]=="flf2v" and not s.get("longform"),timeline=bool(s.get("portable_timeline")))
 if __name__=="__main__":
     signal.signal(signal.SIGTERM,g.stop)
     try:work(json.load(sys.stdin),sys.argv[1])

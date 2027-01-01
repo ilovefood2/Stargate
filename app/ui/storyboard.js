@@ -563,7 +563,7 @@ const stargateBoard = (() => {
   const hasSelectedPortable=()=>rows.some(r=>r.checked&&r.exact);
   const perShotFields=new Set(["prompt","seed","vmSeed","duration","vmSec"]);
   const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
-  function portableIssue(selectedOnly=true){
+  function portableDifference(selectedOnly=true){
     if(selectedOnly?!hasSelectedPortable():!hasPortable())return "";
     if(!portablePreset)return tr("旧版分镜缺少原始完整参数。请重新导入原 ZIP；已导入关键帧保留在本机素材库。","This older project has no original full preset. Reimport its ZIP; existing anchors remain in the local library.");
     if(state.catalogLoading)return tr("正在同步模型目录，请稍候。","Synchronizing the model catalog.");
@@ -578,6 +578,84 @@ const stargateBoard = (() => {
       return tr("当前采样参数与导入参数不一致。请恢复分镜导入参数。","Sampling settings differ from the imported preset. Restore imported shot settings.");
     return "";
   }
+  function conversionChoices(selected,base){
+    if(selected.some(r=>!r.exact))fail("便携时间轴和普通分镜请选择分开核对批次。","Review portable timelines and ordinary shots as separate batches.");
+    const compute={...videoCloud.publicTarget(),mode:state.mode,vary,modelInfo:state.models.find(m=>m.name===base.model)};
+    const desc=stargateRetarget.describe(base,portablePreset,compute);
+    const options=[],errors=[];
+    for(const strategy of desc.options){
+      try{options.push(stargateRetarget.build(selected,base,portablePreset,compute,strategy,selected.some(r=>r.exact.fps!==desc.fps)));}
+      catch(e){errors.push(e.message);}
+    }
+    if(!options.length)throw Error(errors[0]||tr("当前模型不支持转换","Current model cannot retarget"));
+    return options;
+  }
+  function portableIssue(selectedOnly=true){
+    if(selectedOnly?!hasSelectedPortable():!hasPortable())return "";
+    if(state.catalogLoading)return tr("正在同步模型目录，请稍候。","Synchronizing the model catalog.");
+    if(!portableDifference(selectedOnly))return "";
+    try{conversionChoices(rows.filter(r=>!selectedOnly||r.checked),videoDraft(true));return "";}
+    catch(e){return e.message;}
+  }
+  function approveConversion(options){
+    const modal=document.createElement("dialog");modal.id="sbRetargetReview";modal.setAttribute("aria-labelledby","sbRetargetTitle");
+    modal.innerHTML='<header><h2 id="sbRetargetTitle"></h2><button type="button" id="sbRetargetNo">×</button></header>'+
+      '<p id="sbRetargetModel"></p><label id="sbRetargetLabel"><select id="sbRetargetChoice"></select></label>'+
+      '<p id="sbRetargetSummary"></p><p id="sbRetargetWarn"></p><div id="sbRetargetRows"></div>'+
+      '<label id="sbRetargetAckRow" hidden><input type="checkbox" id="sbRetargetAck"><span></span></label>'+
+      '<footer><button type="button" id="sbRetargetCancel"></button><button class="sbPrimary" type="button" id="sbRetargetYes"></button></footer>';
+    const f=id=>modal.querySelector("#"+id),d=options[0].description;
+    const labels={timed:tr("定时关键帧（全部保留）","Timed anchors (all retained)"),split:tr("相邻首尾帧分段（全部保留）","Adjacent endpoint segments (all retained)"),start:tr("只使用每镜首帧 · 会丢失后续时序控制","First frame only · loses later timing"),text:tr("仅提示词 · 不使用关键帧","Text only · no anchors"),refs:tr("仅外观参考 · 不锁定时序","Appearance references · no timed anchors")};
+    f("sbRetargetTitle").textContent=tr("核对当前模型的分镜转换","Review storyboard retargeting");
+    f("sbRetargetModel").textContent=d.model+" · "+d.mode+" · "+d.native.join("×")+" → "+d.output.join("×")+" · "+d.fps+" fps";
+    f("sbRetargetLabel").prepend(document.createTextNode(tr("关键帧转换方式 ","Anchor conversion ")));
+    for(const [i,o] of options.entries())f("sbRetargetChoice").add(new Option(labels[o.strategy]+(o.fpsChanged?" · "+o.sourceFPS+" → "+d.fps+" fps":""),String(i)));
+    f("sbRetargetCancel").textContent=tr("取消","Cancel");
+    f("sbRetargetYes").textContent=tr("确认转换 · 下一步核对任务","Use conversion · review jobs next");
+    f("sbRetargetAckRow").querySelector("span").textContent=tr("理解此策略会改变原始帧率/时间或失去时序、图像约束。","I understand this strategy changes original FPS/timing or loses timed/image constraints.");
+    let active=options[0];
+    function refresh(){
+      active=options[Number(f("sbRetargetChoice").value)];
+      const total=active.total,sampled=active.entries.reduce((n,x)=>n+x.entry.exact.sample_frames,0);
+      f("sbRetargetSummary").textContent=active.entries.length+tr(" 次生成 · "," renders · ")+total+tr(" 成片帧 / "," final frames / ")+
+        (total/d.fps).toFixed(3)+"s · "+sampled+(active.fpsChanged?tr(" 导出前帧 · 原镜头硬切按目标帧率对齐 · 无音轨"," sampled export frames · original cuts aligned to target FPS · silent"):tr(" 导出前帧 · 原始镜头硬切保留 · 无音轨"," sampled export frames · original hard cuts preserved · silent"));
+      f("sbRetargetWarn").textContent=(active.loss?tr("此转换不保留全部时间锚点。","This conversion does not preserve all timed anchors."):active.entries.some(x=>x.parts>1)?
+        tr("相邻段共享锚点：每个后续段删除一帧重复边界。独立生成可能产生接缝；短段效果不保证。","Adjacent segments share an anchor: each later segment drops one overlap frame. Independent renders may show seams; short-segment quality is not guaranteed."):
+        tr("原关键帧作为模型条件，生成效果不保证像素完全相同。","Original anchors condition the model; pixel-exact reproduction is not guaranteed."))+
+        (d.magi?tr(" MAGI-2 原生生成音轨会在本机导出时移除。本批不会将新音轨合入最终无声时间轴。"," MAGI-2 native audio will be removed locally; no generated audio enters the final silent timeline."):"")+
+        (active.strategy==="timed"&&d.h3?tr(" H3 中间帧使用原生引导强度（无独立数值）。"," H3 uses the model's native guide strength (no individual slider)."):
+        active.strategy==="timed"&&d.strength!=null?" · "+tr("LTX 时序强度 ","LTX timeline strength ")+d.strength:"")+
+        (active.fpsChanged?tr(" 帧率转换：不再是原始 "," FPS conversion: no longer original ")+active.originalTotal+" frames @ "+active.sourceFPS+"fps / "+(active.originalTotal/active.sourceFPS).toFixed(3)+"s → "+active.total+" frames @ "+d.fps+"fps / "+(active.total/d.fps).toFixed(3)+"s. "+tr("按目标帧率就近映射锚点及镜头边界，需要主动确认。要保留原音轨精确时长，请使用原帧率。","Anchors and cuts map to the nearest target timeline frames; explicit approval required. Use the original FPS for exact original audio length."):"")+
+        tr(" 转换会使用当前参数、替换本批参考图并保持原导入包不变；原声可合并后本地恢复。"," Uses current settings and replaces this batch's references only; original import stays unchanged. Original sound can be muxed locally afterward.");
+      const list=f("sbRetargetRows");list.replaceChildren();
+      for(const item of active.entries){
+        const card=document.createElement("article");card.className="sbShot";
+        const title=document.createElement("strong");title.textContent=item.entry.title;
+        const info=document.createElement("p"),x=item.entry.exact;
+        info.textContent=(active.fpsChanged?tr("目标镜帧 ","Target shot frames "):tr("原镜帧 ","Source frames "))+item.from+"–"+item.to+" · "+tr("使用锚点 ","Anchors ")+(item.keys.join(", ")||"—")+
+          (item.dropped.length?" · "+tr("不使用 ","Omitted ")+item.dropped.join(", "):"")+
+          (active.fpsChanged?" · "+tr("锚点映射 ","Anchor mapping ")+item.mapping.map(([a,b])=>a+"→"+b).join(", "):"")+
+          " · "+x.sample_frames+" → "+x.frames+tr(" 帧"," frames")+(x.trim_head?tr(" · 去掉共享首帧"," · trim shared first frame"):"");
+        const field=document.createElement("textarea");field.value=item.entry.params.prompt;
+        field.setAttribute("aria-label",item.entry.title+" "+tr("本段提示词","Segment prompt"));field.rows=3;field.maxLength=d.h3?8000:4000;
+        const refWarning=document.createElement("p");refWarning.textContent=tr("若提示词引用图片/视频/音频编号，请依据本段实际素材核对并调整。","If the prompt uses numbered media tags, verify them against this segment's actual references.");
+        refWarning.hidden=!/(?:<|@)\s*(?:Picture|Image|Video|Audio|图片|图像|视频|音频)\s*\d+/i.test(field.value);
+        field.oninput=()=>{item.entry.params.prompt=field.value;refWarning.hidden=!/(?:<|@)\s*(?:Picture|Image|Video|Audio|图片|图像|视频|音频)\s*\d+/i.test(field.value);sync()};
+        card.append(title,info,field,refWarning);
+        if(item.parts>1){const details=document.createElement("details"),summary=document.createElement("summary"),text=document.createElement("p");summary.textContent=tr("原整镜提示词（参考）","Original full-shot prompt (reference)");text.textContent=item.originalPrompt;details.append(summary,text);card.append(details);}
+        list.append(card);
+      }
+      f("sbRetargetAck").checked=false;f("sbRetargetAckRow").hidden=!(active.loss||active.fpsChanged);sync();
+    }
+    function sync(){f("sbRetargetYes").disabled=(active.loss||active.fpsChanged)&&!f("sbRetargetAck").checked||active.entries.some(x=>!x.entry.params.prompt.trim()||x.entry.params.prompt.length>(d.h3?8000:4000));}
+    f("sbRetargetAck").onchange=sync;f("sbRetargetChoice").onchange=refresh;
+    document.body.append(modal);refresh();
+    return new Promise(resolve=>{
+      modal.onclose=()=>{const result=modal.returnValue==="yes"?active:null;modal.remove();resolve(result)};
+      f("sbRetargetNo").onclick=f("sbRetargetCancel").onclick=()=>modal.close("no");
+      f("sbRetargetYes").onclick=()=>modal.close("yes");modal.showModal();f("sbRetargetCancel").focus();
+    });
+  }
   function updatePortableNotice(){
     const card=$("sbPortableCard");
     if(!card)return;
@@ -588,7 +666,8 @@ const stargateBoard = (() => {
       ?window.stargatePreset.summary(portablePreset)
       :model+" · "+tr("缺少原始完整参数","Original full settings missing");
     const issue=portableIssue(false);
-    $("sbPortableState").textContent=issue||tr("当前模型、模式与原导入采样参数匹配。逐镜提示词、种子、原生时长独立。","Model, mode and sampling match the import. Each shot retains its own prompt, seed and exact timing.");
+    $("sbPortableState").textContent=issue||(portableDifference(false)?tr("可自由切换当前模型和采样参数。加入队列时先核对当前模型的转换方案，原始设置可选恢复。","Change model and sampling freely. Queue opens a conversion review for the current model. Restoring original settings is optional."):tr("当前模型与导入参数匹配。也可以自由切换模型和参数。","Current settings match the import. You can also change model and parameters freely."));
+    if($("sbSubmit")&&hasSelectedPortable())$("sbSubmit").textContent=portableDifference()?tr("核对当前模型并入队","Review current model & queue"):tr("加入队列","Queue shots");
     $("sbPortableState").classList.toggle("bad",!!issue);
     if($("sbRestorePortable"))$("sbRestorePortable").disabled=!portablePreset||!!batch||checking||!!state.catalogLoading;
   }
@@ -625,13 +704,14 @@ const stargateBoard = (() => {
       result="";warning=copy.warning||"";
       if(portable){
         relay=false;
-        // Opening a saved anchored project is explicit consent to restore
-        // its original creative settings, not any runtime or paid approval.
-        if(portablePreset)try{
-          if(copy.rows.some(r=>!r.exact))reuseSettings(data);
-          window.stargatePreset.apply(portablePreset)
+        // A saved project preserves its selected workbench, independently
+        // of the immutable original-import preset. Restore is optional.
+        try{
+          if(selectable)reuseSettings(data);
+          else if(portablePreset&&data.model===portablePreset.model)window.stargatePreset.apply(portablePreset);
+          else throw Error(tr("保存的模型不可用，请选择兼容模型。","Saved model unavailable; select a compatible model."));
         }
-        catch(e){warning=tr("已加载分镜与关键帧；尚未应用原始参数。","Shots and anchors loaded; original settings not yet applied.")+" "+e.message}
+        catch(e){warning=tr("已加载分镜与关键帧，可选择兼容模型或恢复原始参数。","Shots and anchors loaded. Select a compatible model or restore the import.")+" "+e.message}
       }
       show("shots");
     } else dialog.close();
@@ -696,7 +776,6 @@ const stargateBoard = (() => {
       const title = $("sbTitleField").value.trim();
       if (!title) return message(tr("请输入名称","Enter a name"),true);
       if (presets.some(p=>p.title===title) && !confirm(tr("替换同名预设？","Replace this preset?"))) return;
-      if(saveProject&&hasPortable()&&portableIssue(false))fail("请先恢复分镜导入参数再保存项目。","Restore imported shot settings before saving the project.");
       const {model,params} = videoDraft(saveProject);
       if (!model) fail("请选择模型","Select a model");
       if (params.mode==="ref2v" && !params.refs) params.refs={images:[],videos:[],audios:[]};
@@ -1208,7 +1287,7 @@ const stargateBoard = (() => {
         window.stargatePreset.apply(portablePreset);
         warning=tr("已导入独立时序锚点，时长按帧锁定。请核对运行环境与模型许可，再一次确认批量生成。未提交任务。","Imported timed shot anchors. Duration is frame-locked. Review runtime and model licence, then confirm the batch once. Nothing submitted.");
       }catch(e){
-        warning=tr("分镜和关键帧已经导入本机，但原始参数尚未应用。请点击恢复分镜导入参数。未提交任务。","Shots and anchors were imported locally; original settings have not been applied. Restore imported settings. Nothing submitted.")+" "+e.message;
+        warning=tr("分镜和关键帧已经导入本机，但原始参数尚未应用。可选兼容模型转换，或恢复原始设置。未提交任务。","Shots and anchors were imported locally; original settings have not been applied. Choose a compatible current model or restore original settings. Nothing submitted.")+" "+e.message;
       }
       edit();$("sbList").scrollTop=0;
     }finally{
@@ -1240,7 +1319,7 @@ const stargateBoard = (() => {
   function updateCount() {
     const picked=rows.filter(r=>r.checked);
     const total=picked.every(r=>Number(r.duration)>0) ? " · "+(+picked.reduce((n,r)=>n+Number(r.duration),0).toFixed(2))+"s" : "";
-    const issue=portableIssue(),eta=!issue&&draft&&estimate(picked,draft,state.history,timings);
+    const issue=portableIssue(),eta=!issue&&!portableDifference()&&draft&&estimate(picked,draft,state.history,timings);
     message(issue||tr("已选 ","Selected ")+picked.length+" / "+rows.length+total+
       (eta?tr(" · 按历史估算约 "+eta+" 分钟"," · Est. "+eta+" min based on history"):"")+
       (result?" · "+result:hasPortable()?" · "+tr("独立时序关键帧，按帧锁定","Independent frame-locked anchors"):" · "+tr("留空沿用工作台设置","Leave fields blank to inherit current settings")),!!issue);
@@ -1340,6 +1419,17 @@ const stargateBoard = (() => {
     const chosen=rows.filter(r=>r.checked);
     if (!chosen.length) return;
     const base=videoDraft(true);
+    if(hasSelectedPortable()&&portableDifference()){
+      const scope=JSON.stringify(videoCloud.storyboardScope()),snapshot=JSON.stringify(base),selected=JSON.stringify(chosen.map(r=>({...r}))),join=merge;
+      const converted=await approveConversion(conversionChoices(chosen,base));
+      if(!converted){message(tr("已取消转换，未提交任务","Conversion cancelled. Nothing submitted."));return;}
+      if(!dialog.open||tab!=="shots"||batch||JSON.stringify(videoCloud.storyboardScope())!==scope||
+         JSON.stringify(videoDraft(true))!==snapshot||JSON.stringify(rows.filter(r=>r.checked))!==selected||join!==merge)
+        fail("核对期间模型、节点或分镜已改变，请重新核对。","Model, node or shots changed during review. Review again.");
+      const entries=converted.entries.map((x,index)=>({...x.entry,index}));
+      const owners=converted.entries.map(x=>chosen[x.owner]);
+      return reviewEntries(entries,chosen,join,false,owners);
+    }
     const jobs=chosen.map((r,i)=>{
       try {
         const job=plan(r,base,vary?i:0);
@@ -1379,7 +1469,7 @@ const stargateBoard = (() => {
       return id;
     }finally{checking=false}
   }
-  async function reviewEntries(entries,chosen,join,chain){
+  async function reviewEntries(entries,chosen,join,chain,owners=null){
     const request=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
     const report=await videoCloud.prepareStoryboard({op:"prepare",request,shots:entries,merge:join,relay:chain});
     if(report.batch){viewingBatch=true;++batchRevision;applyBatch(report.batch);if(tab==="shots"&&dialog.open)drawBatch();return;}
@@ -1387,7 +1477,7 @@ const stargateBoard = (() => {
       await batchPost({op:"discard",ticket:report.ticket});message(tr("已取消，未提交任务","Cancelled. Nothing submitted."));return;
     }
     // A failed review/transport must not uncheck unrelated later drafts.
-    boardRows=chosen?{id:request,chosen}:null;
+    boardRows=chosen?{id:request,chosen,owners}:null;
     const approvals=[...new Set(report.shots.filter(s=>s.needs_license).map(s=>s.index))];
     let submitted;
     try{
@@ -1437,7 +1527,11 @@ const stargateBoard = (() => {
       meta.textContent=[shot.model,Number(shot.seconds?.toFixed?.(3))+" s",shot.seed!=null?"Seed "+shot.seed:"",shot.canvas?.join(" × "),shot.steps?shot.steps+tr(" 步"," steps"):"",shot.sampler,shot.windows>1?shot.windows+tr(" 窗"," windows"):"",shot.quality,shot.source_range?shot.source_range.start+"–"+shot.source_range.end+" s":"",shot.render_seconds?tr("实际采样后裁剪 · ","Sample then trim · ")+shot.render_seconds+" s":"",shot.continuation?(shot.continuation==="auto_frame"?tr("自动末帧","Auto last frame"):shot.continuation==="tail"?tr("固定尾段","Fixed tail"):tr("上一镜末帧","Previous last frame"))+(shot.predecessor_index!=null?" #"+(shot.predecessor_index+1):"")+(tail(shot.carry)?" · "+shot.carry+" frames":"")+(shot.continuation==="auto_frame"&&shot.result_mode==="i2v"?tr(" · 首帧生视频"," · First frame"):""):""].filter(Boolean).join(" · ");
       prompt.textContent=shot.prompt||tr("原片直出","Source excerpt");
       assets.textContent=tr("已冻结素材：","Frozen references: ")+(shot.assets?.join(", ")||"—");
-      if(shot.exact)meta.textContent+=" · "+shot.exact.frames+" frames / "+shot.exact.fps+" fps";
+      if(shot.exact){
+        meta.textContent+=" · "+shot.exact.frames+" frames / "+shot.exact.fps+" fps";
+        if(shot.exact.output)meta.textContent+=" · "+tr("成片 ","Export ")+shot.exact.output.join("×")+
+          (shot.exact.trim_head?tr(" · 去掉共享首帧"," · trim shared first frame"):"");
+      }
       if(shot.silent)meta.textContent+=tr(" · 此模型仅输出无声视频"," · Silent video only");
       if(shot.negative)prompt.textContent+=tr("\n负面提示词 · ","\nNegative prompt · ")+shot.negative;
       card.append(heading,meta,prompt,assets);
@@ -1539,7 +1633,12 @@ const stargateBoard = (() => {
     else if(old||boardRows?.id===item.id){
       const own=old?.owner_local===true||boardRows?.id===item.id;
       if(boardRows?.id===item.id){
-        for(const shot of item.shots)if(shot.status==="done"&&boardRows.chosen.includes(rows[shot.index]))rows[shot.index].checked=false;
+        if(boardRows.owners){
+          for(const row of new Set(boardRows.owners)){
+            const indices=boardRows.owners.flatMap((owner,index)=>owner===row?[index]:[]);
+            if(rows.includes(row)&&indices.every(index=>item.shots.some(shot=>shot.index===index&&shot.status==="done")))row.checked=false;
+          }
+        }else for(const shot of item.shots)if(shot.status==="done"&&boardRows.chosen.includes(rows[shot.index]))rows[shot.index].checked=false;
         boardRows=null;
       }
       const outcome=tr("完成 ","Completed ")+item.shots.filter(s=>s.status==="done").length+" / "+item.count;
@@ -1622,6 +1721,10 @@ const stargateBoard = (() => {
     if(!dialog.open||tab!=="shots")fail("请先打开分镜","Open the storyboard first");
     const issue=portableIssue();if(issue)throw Error(issue);
     const base=videoDraft(true);
+    if(hasSelectedPortable()&&portableDifference())return conversionChoices(rows.filter(r=>r.checked),base).map(p=>({
+      model:base.model,strategy:p.strategy,requires_conversion_review:true,frames:p.total,fps:p.description.fps,original_fps:p.sourceFPS,original_frames:p.originalTotal,changed_fps:p.fpsChanged,
+      shots:p.entries.map(s=>({title:s.entry.title,exact:s.entry.exact,anchors:s.keys,omitted:s.dropped}))
+    }));
     return rows.filter(r=>r.checked).map((r,i)=>{
       const j=plan(r,base,vary?i:0);
       return {model:j.model,mode:j.params.mode,seconds:j.params.seconds,seed:j.params.seed,

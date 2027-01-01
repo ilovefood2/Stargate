@@ -136,6 +136,21 @@ class Pipeline(unittest.TestCase):
             stream=pipeline.archive_entry(s,Path(t)/"models.zip.001","test")
             self.assertEqual(stream.read(),bytes(range(256))*25)
 
+    def test_timed_export_keeps_indices_and_final_native_anchor(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as temp:
+            src=Path(temp)/"native.mp4";out=Path(temp)/"timed.mp4"
+            pipeline.ff("-f","lavfi","-i","nullsrc=s=32x32:r=24,geq=lum=16+3*N:cb=128:cr=128","-frames:v","69",
+                        "-c:v","libx264","-crf","0","-pix_fmt","yuv420p",src)
+            pipeline.export(src,out,"native",65/24,mute=True,crf=0,keep_end=True,timeline=True)
+            info,_,audio=pipeline.probe(out)
+            self.assertEqual((int(info["nb_frames"]),info["avg_frame_rate"],audio),(65,"24/1",False))
+            def luma(path):
+                result=subprocess.check_output(["ffmpeg","-v","error","-i",str(path),"-pix_fmt","yuv420p","-f","rawvideo","-"])
+                return list(result[::32*32*3//2])
+            original=luma(src);actual=luma(out)
+            self.assertEqual(actual,original[:64]+original[-1:])
+
     @patch.object(pipeline,"BIN",pipeline.ROOT/"Stargate.app/Contents/MacOS/StargateRender")
     def test_media(self):
         with tempfile.TemporaryDirectory() as temp:

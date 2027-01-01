@@ -57,8 +57,10 @@ class Board(unittest.TestCase):
         fps=spec.get("fps",24)
         frames=max(1,round(spec["seconds"]*fps))
         if getattr(self,"bad_exact",False):frames-=1
-        w,h=(spec["output_width"],spec["output_height"]) if body["model"]==vm.LTX25 else (192,128)
-        g.ff("-f","lavfi","-i",f"color=red:s={w}x{h}:r={fps}","-frames:v",str(frames),
+        exact=bool(spec.get("portable_timeline") or getattr(self,"retarget_diff",False))
+        w,h=(spec.get("output_width",spec["width"]),spec.get("output_height",spec["height"])) if exact or body["model"]==vm.LTX25 else (192,128)
+        sound=["-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-c:a","aac","-t",str(frames/fps)] if exact and spec.get("magi") else []
+        g.ff("-f","lavfi","-i",f"color=red:s={w}x{h}:r={fps}",*sound,"-frames:v",str(frames),
              "-pix_fmt","yuv420p","-c:v","libx264",folder/"video.mp4")
         return dict(job_id=key)
 
@@ -215,6 +217,115 @@ class Board(unittest.TestCase):
                 p.update(license_use_confirmed=True,license_use="license_permitted",
                          license_region_confirmed=True,license_user_region="CA",license_node_region="CA")
         return request
+
+    def retarget_h3(self,split=False):
+        from test_storyboard_bundle import fixture
+        m,files=fixture();self.cfg.update(gpu="A6000",minutes=60,rate=.55)
+        request=self.h3(vm.SULPHUR,[65/24,96/24,80/24])
+        request["cloud"]=self.cfg.copy();ids={}
+        for n,(filename,data) in enumerate(files.items()):
+            ident=f"{n+1:032x}.png";ids[filename]=ident;(self.server.RT/ident).write_bytes(data)
+        entries=[]
+        for e,shot in zip(request["shots"],m["shots"]):
+            keys=shot["keyframes"]
+            for i,span in enumerate([keys[j:j+2] for j in range(len(keys)-1)] if split else [keys]):
+                import copy
+                row=copy.deepcopy(e);q=row["params"];a,b=span[0]["frame"],span[-1]["frame"];n=b-a+1
+                q.update(mode="flf2v",seconds=n/24,width=224,height=128,mute=True,
+                         length=n+(5-n)%17,portable_timeline=dict(width=192,height=128),
+                         image_path=ids[span[0]["file"]],last_image_path=ids[span[-1]["file"]])
+                if len(span)>2:q["guides"]=[dict(frame=k["frame"]-a,path=ids[k["file"]]) for k in span[1:-1]]
+                row.update(index=len(entries),sound="",exact=dict(frames=n-int(i>0),fps=24,sample_frames=n,trim_head=int(i>0),
+                          output=[192,128],strategy="split" if split else "timed"))
+                entries.append(row)
+        request["shots"]=entries
+        return request
+
+    def test_retarget_sulphur_timed_guides_queue_packet_and_merge(self):
+        import colab_workbench as wb,cuda_workbench as cw
+        import sys
+        from types import ModuleType
+        from unittest.mock import Mock
+        req=self.retarget_h3()
+        with patch.object(ssh_node,"saved",return_value={"cards":[dict(uuid=link_for(self.cfg)["uuid"],gpu="A6000",total=46068,driver=570)]}):
+            for case in (req["shots"][0],req["shots"][1]):
+                spec=cloud.resolve(dict(model=case["model"],params=case["params"],cloud=req["cloud"]),jobs.media)
+                with tempfile.TemporaryDirectory() as tmp:
+                    packet=wb.Packet(spec,Path(tmp),wb.stamp(spec))
+                    packet(spec,Path(tmp),None)
+                    part=packet.parts[0]
+                    self.assertEqual([x[0] for x in part["guides"]],[g["frame"] for g in case["params"].get("guides",[])])
+                    self.assertTrue(all((Path(tmp)/name).is_file() for _,name in part["guides"]))
+                    # Simulate native H3 node calls, asserting actual worker
+                    # conditioning receives each normalized asset at its time.
+                    h3=SimpleNamespace(MiniMaxH3ImageToVideo=SimpleNamespace(execute=Mock(return_value=SimpleNamespace(result=("positive","latent")))),
+                        MiniMaxH3AddGuide=SimpleNamespace(execute=Mock(return_value=("positive",))))
+                    comfy=ModuleType("comfy_extras");comfy.nodes_minimax_h3=h3
+                    with patch.dict(sys.modules,{"torch":ModuleType("torch"),"node_helpers":ModuleType("node_helpers"),"comfy_extras":comfy}),patch.object(cw,"picture",side_effect=lambda name:name):
+                        cw.condition(part,"clip","vae","audio",None)
+                    self.assertEqual([(c.args[2],c.kwargs["image"]) for c in h3.MiniMaxH3AddGuide.execute.call_args_list],[tuple(x) for x in part["guides"]])
+            review=queue.command(self.server,req)
+            self.assertEqual(review["paid_count"],3)
+            self.assertEqual([len(r["assets"]) for r in review["shots"]],[2,5,3])
+            self.assertEqual(self.calls,[])
+            result=self.finish(review,[0,1,2])
+            self.assertEqual([g["frame"] for g in self.calls[1]["params"]["guides"]],[17,39,55])
+            v,_,a=g.probe(jobs.video_file(result["output"]))
+            self.assertEqual((v["width"],v["height"],v["nb_frames"],v["avg_frame_rate"],a),(192,128,"241","24/1",False))
+
+    def test_retarget_overlap_split_and_bf16_gate(self):
+        req=self.retarget_h3(True)
+        with patch.object(ssh_node,"saved",return_value={"cards":[dict(uuid=link_for(self.cfg)["uuid"],gpu="A6000",total=46068,driver=570)]}):
+            from copy import deepcopy
+            bad=deepcopy(req);bad["shots"][0]["model"]=vm.SULPHUR_CLOUD
+            with self.assertRaisesRegex(ValueError,"80GB"):queue.command(self.server,bad)
+            review=queue.command(self.server,req)
+            self.assertEqual(review["paid_count"],7)
+            self.assertEqual([r["exact"]["sample_frames"] for r in review["shots"]],[65,18,23,17,41,40,41])
+            self.assertEqual(sum(r["exact"]["frames"] for r in review["shots"]),241)
+            result=self.finish(review,list(range(7)))
+            v,_,a=g.probe(jobs.video_file(result["output"]))
+            self.assertEqual((v["width"],v["height"],v["nb_frames"],v["avg_frame_rate"],a),(192,128,"241","24/1",False))
+
+    def test_generic_retarget_catalog_modes_and_explicit_fps(self):
+        import json,subprocess,shutil
+        from test_storyboard_bundle import fixture
+        if not shutil.which("node"):self.skipTest("Node unavailable")
+        m,files=fixture();ids={}
+        for n,(filename,data) in enumerate(files.items()):
+            ident=f"{n+1:032x}.png";ids[filename]=ident;(self.server.RT/ident).write_bytes(data)
+        rows=[];position=0
+        for shot in m["shots"]:
+            rows.append(dict(title="Synthetic",prompt=shot["prompt"],start=position/24,duration=shot["frames"]/24,
+                             seed="42",exact=dict(frames=shot["frames"],fps=24),carry="off",video=False,
+                             anchorFrames=[dict(frame=k["frame"],path=ids[k["file"]]) for k in shot["keyframes"]]))
+            position+=shot["frames"]
+        self.retarget_diff=True
+        diff=dict(mode="diffusers_video",resolution="preview",quality="native",width=320,height=192,seed=42,steps=30,portrait=False)
+        cases=[
+            (vm.VACE,dict(diff,vace_mode="flf2v",guidance=5,conditioning_scale=1),"flf2v","split",161,16),
+            (vm.VACE,dict(diff,vace_mode="ref2v",guidance=5,conditioning_scale=1),"ref2v","refs",161,16),
+            (vm.WAN22,diff,"i2v","start",241,24),
+            ("wan21",diff,"t2v","text",161,16),
+            (next(iter(magi_fetch.VARIANTS)),dict(mode="magi2",magi_mode="i2v",fps=24,aspect="16:9",resolution=352,
+                       magi_lora=1,steps=6,seed=42,magi_second=False),"i2v","start",241,24)
+        ]
+        script="const fs=require('fs'),r=require(process.argv[1]),x=JSON.parse(fs.readFileSync(0,'utf8'));console.log(JSON.stringify(r.build(x.rows,x.base,x.original,x.compute,x.strategy,true)))"
+        for i,(model,p,mode,strategy,total,fps) in enumerate(cases):
+            with self.subTest(model=model,strategy=strategy):
+                data=dict(rows=rows,base=dict(model=model,params=p),original=m["preset"],
+                          compute=dict(provider="hyperstack",gpu="H100",standard=True,mode=mode),strategy=strategy)
+                plan=json.loads(subprocess.check_output(["node","-e",script,str(Path(__file__).with_name("ui")/"storyboard_retarget.js")],
+                            input=json.dumps(data).encode()))
+                self.assertEqual(plan["total"],total)
+                req=dict(op="prepare",request=f"{i+10:032x}",cloud=self.cfg.copy(),merge=True,relay=False,
+                         shots=[dict(item["entry"],index=j) for j,item in enumerate(plan["entries"])])
+                prior=len(self.calls);review=queue.command(self.server,req)
+                self.assertEqual(review["paid_count"],len(req["shots"]))
+                self.assertEqual(len(self.calls),prior)
+                result=self.finish(review)
+                v,_,a=g.probe(jobs.video_file(result["output"]))
+                self.assertEqual((int(v["nb_frames"]),v["avg_frame_rate"],a),(total,f"{fps}/1",False))
 
     def test_h3_and_sulphur_segment_review(self):
         for i,model in enumerate((jobs.FL,jobs.FL_INT8,vm.SULPHUR_CLOUD)):

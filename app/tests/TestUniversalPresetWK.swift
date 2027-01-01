@@ -137,9 +137,29 @@ let test="""
    check(!$("sbRelay")&&$("sbAnchorChain")&&!stargateBoard.status().relay,"Timed anchors cannot chain hard cuts");
    const originalAnchors=[...document.querySelectorAll(".sbImportedAnchors img")].map(x=>x.src);
    const originalPrompts=[...document.querySelectorAll("#sbList textarea")].map(x=>x.value);
-   $("sbClose").click();pick("mock","flf2v");$("prompt").value="Independent workbench draft";
+   $("sbClose").click();pick("mock","flf2v");change("macExport","native");change("width","1280");change("height","736");$("prompt").value="Independent workbench draft";
    await window.openStoryboard("shots");
-   check($("modelSelect").value==="mock"&&$("sbSubmit").disabled&&$("sbRestorePortable")&&!$("sbRestorePortable").disabled,"Wrong model must block queue with recovery action");
+   check($("modelSelect").value==="mock"&&!$("sbSubmit").disabled&&$("sbRestorePortable")&&!$("sbRestorePortable").disabled,"Compatible current model should be freely reviewable: "+$("sbNote").textContent);
+   const conversion=stargateBoard.previewShots();
+   check(conversion[0].strategy==="timed"&&conversion[0].frames===241&&conversion[0].shots.length===3,"Native retarget timed plan wrong");
+   $("sbSubmit").click();for(let i=0;i<100&&!$("sbRetargetReview")?.open;i++)await new Promise(r=>setTimeout(r,20));
+   check($("sbRetargetReview")?.open&&$("sbRetargetRows").querySelectorAll("article").length===3,"Native conversion review missing");
+   check($("sbRetargetModel").textContent.includes("1280×720"),"Native exact crop wrong");
+   $("sbRetargetChoice").value="1";$("sbRetargetChoice").dispatchEvent(new Event("change"));
+   check($("sbRetargetRows").querySelectorAll("article").length===7,"Native endpoint fallback missing");
+   const rect=$("sbRetargetYes").getBoundingClientRect();check(rect.width>0&&rect.left>=-1&&rect.right<=innerWidth+1,"Native conversion action clipped");
+   $("sbRetargetCancel").click();for(let i=0;i<100&&$("sbRetargetReview");i++)await new Promise(r=>setTimeout(r,20));
+   check($("modelSelect").value==="mock"&&document.querySelectorAll(".sbImportedAnchors figure").length===10&&!window.renderRequests,"Cancelling conversion altered draft or submitted");
+   // Save the current target independently of the canonical imported timeline.
+   $("sgBoard").querySelector('[data-tab="presets"]').click();const retargetName="Retarget fixture "+lang+theme;
+   $("sbTitleField").value=retargetName;$("sbSaveBoard").click();
+   for(let i=0;i<100&&!window.fixturePresets?.some(p=>p.title===retargetName);i++)await new Promise(r=>setTimeout(r,20));
+   const changed=window.fixturePresets.find(p=>p.title===retargetName)?.data;
+   check(changed?.model==="mock"&&changed.board.portable_preset.model==="ltx25_distilled_22b"&&changed.board.rows.map(r=>r.exact.frames).join(",")==="65,96,80","Retarget save lost selected target or original import");
+   $("sbClose").click();pick("ltx25_distilled_22b","flf2v");await window.openStoryboard("presets");
+   window.confirm=()=>true;$("sgBoard").querySelector('[data-use="'+window.fixturePresets.findIndex(p=>p.title===retargetName)+'"]').click();
+   check($("modelSelect").value==="mock"&&document.querySelectorAll(".sbImportedAnchors figure").length===10,"Retarget project did not restore independent selected target");
+   check(JSON.stringify([...document.querySelectorAll(".sbImportedAnchors img")].map(x=>x.src))===JSON.stringify(originalAnchors)&&JSON.stringify([...document.querySelectorAll("#sbList textarea")].map(x=>x.value))===JSON.stringify(originalPrompts),"Retarget save/load changed canonical anchors or prompts");
    window.confirm=()=>false;$("sbRestorePortable").click();await new Promise(r=>setTimeout(r,20));
    check($("modelSelect").value==="mock","Cancel restore changed workbench");
    window.confirm=()=>true;$("sbRestorePortable").click();await new Promise(r=>setTimeout(r,20));
@@ -241,7 +261,13 @@ let test="""
    }else{
      $("sbClose").click();pick("wan_vace_14b","flf2v");await window.openStoryboard("shots");
    }
-   check($("sbSubmit").disabled&&!$("sbRestorePortable").disabled,"Universal restore not available after model drift");
+   check(!$("sbRestorePortable").disabled,"Universal restore not available after model drift");
+   // A different native FPS is a deliberate conversion, never silent.
+   if(!$("sbSubmit").disabled){
+     $("sbSubmit").click();for(let i=0;i<100&&!$("sbRetargetReview")?.open;i++)await new Promise(r=>setTimeout(r,20));
+     check($("sbRetargetReview")?.open&&$("sbRetargetYes").disabled&&!$("sbRetargetAckRow").hidden,"Cross-FPS conversion missing separate explicit acknowledgement");
+     $("sbRetargetCancel").click();for(let i=0;i<100&&$("sbRetargetReview");i++)await new Promise(r=>setTimeout(r,20));
+   }
    window.confirm=()=>true;$("sbRestorePortable").click();
    const plan=stargateBoard.previewShots();
    check(plan.length===1&&plan[0].model===model&&plan[0].exact.frames===frames&&plan[0].exact.fps===fps,"Universal exact restored mode/timing mismatch");

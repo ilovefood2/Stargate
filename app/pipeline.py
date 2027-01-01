@@ -201,7 +201,12 @@ def model_view(folder, ref, spec):
             if config.is_file():(dest/part/"config.json").symlink_to(config)
     return folder
 
-def export(source,dest,quality,duration=None,audio=None,mute=False,crf=14,keep_end=False):
+def fit_timeline_anchor(w,h,ow,oh):
+    return (f"scale={ow}:{oh}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+            f"pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2:color=black,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=rgba")
+
+def export(source,dest,quality,duration=None,audio=None,mute=False,crf=14,keep_end=False,timeline=False):
     data, length, sound = probe(source)
     require(data, "没有可用的视频流。")
     w,h = int(data["width"]),int(data["height"])
@@ -213,9 +218,15 @@ def export(source,dest,quality,duration=None,audio=None,mute=False,crf=14,keep_e
         frames=int(data.get("nb_frames") or round(length*24))
         target=round(duration*24)
         if 1<target<frames:
-            tempo=frames/target
-            ratio=f"{target-1}/{frames-1}"
-            vf += [f"select='eq(n,round(round(n*{ratio})*{frames-1}/{target-1}))'","setpts=N/(24*TB)"]
+            if timeline:
+                # Preserve explicitly timed guides at their requested indices;
+                # retain the native terminal anchor rather than resampling time.
+                require(mute and not audio and quality=="native","精确时间轴必须无音轨、原始导出")
+                vf += [f"select='lt(n,{target-1})+eq(n,{frames-1})'","setpts=N/(24*TB)"]
+            else:
+                tempo=frames/target
+                ratio=f"{target-1}/{frames-1}"
+                vf += [f"select='eq(n,round(round(n*{ratio})*{frames-1}/{target-1}))'","setpts=N/(24*TB)"]
             say(f"STAGE 保留首尾帧 · {frames} → {target} 帧")
     if quality=="2x":
         require(w*h<=4096*2160, "2× 放大支持最高 4K 输入。")

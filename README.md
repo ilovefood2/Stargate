@@ -8,7 +8,7 @@
 
 <p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.45.2">v2.45.2 · Build 88</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.46.0">v2.46.0 · Build 89</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 
 <p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
 
@@ -51,7 +51,7 @@ The app is ad hoc signed and **not notarized**. The download does not contain mo
 
 This earlier demonstration was rendered on a Mac with H3 FL2VA, pi-H3 1.5, four Euler steps and seed 42. The two 3-second clips use a 1344 × 768 canvas and a 1080p export at 24 fps. The example was first published with v2.38 and is included unchanged in v2.44.2.
 
-1. **Render both shots.** In **Text to Video**, open **Shots & presets → Import shots**. Import the storyboard, select both shots, enable **Auto-join** and click **Queue shots**. Import is always visible in the storyboard header. Reopening after a completed or failed batch starts in the editor; select **View last batch** to review the record. Import is disabled with an explanation while a batch runs. A project-wide batch owned by another window is labelled as such and does not become a local queue item. Batch generation uses supported H3 workflows; other expert models can still import/edit a shot list but require their own single-shot submission.
+1. **Render both shots.** In **Text to Video**, open **Shots & presets → Import shots**. Import the storyboard, select both shots, enable **Auto-join** and click **Queue shots**. Import is always visible in the storyboard header. Reopening after a completed or failed batch starts in the editor; select **View last batch** to review the record. Import is disabled with an explanation while a batch runs. A project-wide batch owned by another window is labelled as such and does not become a local queue item. Compatible generation models can queue selected shots on their verified runtime. Portable ZIP imports keep their original anchors separate from the current model: switch model and settings freely, review the actual conversion (timed guides, endpoint segments, or a deliberately lossy input strategy), then approve the batch once. Model license, runtime and hardware constraints remain in force.
 2. **Change the ending.** Edit just the second prompt. Try *A silver fish breaks the surface beside the leaf and disappears.* Select only that shot to render a new take.
 3. **Continue the journey.** Open the train clip in **Gallery** and click **Continue from Last Frame**. Try *The camera holds as the last carriage leaves the bridge. Steam drifts across the empty tracks.*
 
