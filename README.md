@@ -107,7 +107,6 @@ No model weights are bundled; availability is not permission to use a model. The
 
 ## Credits
 
-- Special thanks to **观星**.
 - Thank you to **小肥猴 (FX-FeiHou)** for [H3-tela Studio](https://github.com/FX-FeiHou/H3-tela-Studio). Its character swap and storyboard workflows helped shape Stargate’s Mac interface.
 - Thank you to **Sfumato AI** for [tela](https://github.com/sfumato-ai/tela), the C++20/CUDA inference engine that powers Stargate’s optional native tela backend for MiniMax H3.
 

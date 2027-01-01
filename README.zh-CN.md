@@ -26,7 +26,6 @@
 
 ## 致谢
 
-- 特别感谢 **观星**。
 - 感谢 **小肥猴（FX-FeiHou）** 开发的 [H3-tela Studio](https://github.com/FX-FeiHou/H3-tela-Studio)。Stargate 的 Mac 界面设计借鉴了其中的人物替换与分镜工作流。
 - 感谢 **Sfumato AI** 开发的 [tela](https://github.com/sfumato-ai/tela)。Stargate 的可选原生 tela 后端使用这套 C++20/CUDA 引擎运行 MiniMax H3 推理。
 
