@@ -355,6 +355,15 @@ class Workbench(unittest.TestCase):
             self.assertTrue((out/"image.png").is_file())
             self.assertEqual(self.received[-1]["parts"][0]["image_engine"],engine)
 
+    def test_external_relay_import(self):
+        self.samples()
+        original=(self.root/self.movie).read_bytes()
+        out=self.render(request("viggle_2x",source_video=self.movie))
+        v,d,a=g.probe(out/"video.mp4")
+        self.assertEqual((v["width"],v["height"],d,a),(384,256,4.5,True))
+        self.assertEqual(self.received[-1]["parts"][0]["slot"],"relay")
+        self.assertEqual((self.root/self.movie).read_bytes(),original)
+
     def test_scaling_and_refinement(self):
         self.samples()
         for mode,slot in [("metal_scale","swiftvr"),("metal_scale","seedvr2"),("viggle_2x","relay")]:

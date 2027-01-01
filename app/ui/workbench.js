@@ -1499,6 +1499,55 @@ async function loadHistory() {
   }
 }
 
+async function queueRelayVideo(source) {
+  const job=await videoCloud.submit({params:{mode:"viggle_2x",source_video:source,seed:-1}});
+  if (!job?.job_id) throw Error(job?.error || "RelayVSR · "+(document.documentElement.lang==="en"?"Could not queue":"提交失败"));
+  state.activeJobs.push(job.job_id);
+  addGenPlaceholder(job.job_id, "RelayVSR · 2×");
+  startJobPolling();
+  toast("已加入放大队列","success");
+}
+
+function bindExternalRelay() {
+  const tr=(zh,en)=>document.documentElement.lang==="en"?en:zh;
+  const button=document.createElement("button"),picker=document.createElement("input");
+  button.type="button";button.id="relayExternal";button.className="text-btn";
+  picker.type="file";picker.hidden=true;picker.accept=".mp4,.mov,.m4v,.webm,.mkv,.avi";
+  $("histCount").after(button,picker);
+  function label(){
+    button.textContent=button.disabled?tr("正在导入…","Importing…"):tr("⤢ 外部视频 2×","⤢ External video 2×");
+    button.title=tr("RelayVSR · 选择外部视频放大，另存到作品库","RelayVSR · Upscale a video file and save a new gallery video");
+  }
+  label();
+  new MutationObserver(label).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
+  button.onclick=()=>{
+    if(!state.serviceReady)return toast("本地服务尚未就绪，请稍候再试","error");
+    picker.click();
+  };
+  picker.onchange=async()=>{
+    const file=picker.files[0];picker.value="";
+    if(!file||button.disabled)return;
+    if(!/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(file.name)||!file.size||file.size>2**31)
+      return toast(tr("请选择不超过 2 GiB 的视频文件","Choose a video up to 2 GiB")+" · "+picker.accept,"error");
+    const key=videoCloud.selectionKey(),target=videoCloud.publicTarget();
+    const cloud=target.provider!=="local";
+    const device=cloud?[target.provider,target.gpu].filter(Boolean).join(" · "):tr("本机 Mac","Local Mac");
+    const limit=cloud?"1080p":"4K";
+    if(!window.confirm("RelayVSR 2× · "+device+"\n"+file.name+"\n"+
+      tr("输入上限 "+limit+" / 120 秒。导入本机素材库，另存 24 fps 成片到作品库，原文件不变。",
+         "Up to "+limit+" / 120 s. Import locally and save a separate 24 fps gallery video. The original stays unchanged.")+
+      (cloud?tr("\n下一步核对云端任务，确认后才上传。","\nReview the cloud job before any remote upload."):"")))return;
+    button.disabled=true;label();
+    try{
+      const source=await uploadRefFile(file);
+      if(key!==videoCloud.selectionKey())throw Error(tr("运行环境已改变，未提交。请重新选择视频。","Environment changed. Nothing queued. Select the file again."));
+      await queueRelayVideo(source);
+    }catch(error){toast(error.message,"error")}
+    finally{button.disabled=false;label()}
+  };
+}
+bindExternalRelay();
+
 $("historyStrip").addEventListener("click", async event => {
   const card = event.target.closest(".hist-card");
   if (!card) return;
@@ -1524,16 +1573,8 @@ $("historyStrip").addEventListener("click", async event => {
     event.stopPropagation();
     if (!state.serviceReady) return toast("本地服务尚未就绪，请稍候再试", "error");
     if (!studioLocale.confirm(`用 RelayVSR 把「${item.name}」放大 2 倍？\n（后台任务，完成后出现在作品库）`)) return;
-    try {
-      const job = await videoCloud.submit({params:{mode:"viggle_2x",source_video:item.name,seed:-1}});
-      if (job.error) throw new Error(job.error);
-      state.activeJobs.push(job.job_id);
-      addGenPlaceholder(job.job_id, "视频放大 · 2×");
-      startJobPolling();
-      toast("已加入放大队列", "success");
-    } catch (error) {
-      toast("提交失败: " + error.message, "error");
-    }
+    try { await queueRelayVideo(item.name); }
+    catch (error) { toast("提交失败: " + error.message, "error"); }
   }
 });
 

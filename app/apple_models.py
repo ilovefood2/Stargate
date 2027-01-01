@@ -242,9 +242,9 @@ def encode(dest,blocks,audio=None):
     print(f'STAGE 媒体检查通过 · {w}×{h} · {n} 帧 · 音轨 {has}')
 
 def upscale(s,dest):
-    info,seconds,a=probe(s['source'])
+    from pipeline import relay_probe
+    info,seconds,a=relay_probe(s['source'])
     w,h=info['width'],info['height']
-    require(w*h<=4096*2160 and seconds<=120,'RelayVSR 支持最高 4K / 120s 输入')
     print('STAGE RelayVSR · 载入原版模型及 Flash 解码器')
     model=getmodel(s['relay'])
     decoder=vae(s['decoder'])

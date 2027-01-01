@@ -138,7 +138,7 @@ def resolve(data,media):
     ideo=image and t["image"]=="ideogram"
     if scale:
         if mode=="viggle_2x":
-            info,length,track=g.probe(s["source"])
+            info,length,track=g.relay_probe(s["source"])
             require(info and length<=120 and info["width"]*info["height"]<=1920*1080,"RelayVSR 支持 120 秒以内、1080p 以下素材")
             s.update(width=info["width"]*2,height=info["height"]*2,seconds=length,frames=round(length*24),audio=track,fps="24",slot="relay")
             weights.update(base=cat["relay"],video=cat["decoder"])

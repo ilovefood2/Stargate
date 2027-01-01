@@ -131,6 +131,16 @@ def probe(path):
     audio = any(s["codec_type"] == "audio" for s in data["streams"])
     return video, duration, audio
 
+def relay_probe(path):
+    video,duration,audio=probe(path)
+    require(video and 0<duration<=120 and round(duration*24)>0,"RelayVSR 需要可读取的视频，最长 120 秒")
+    w,h=video["width"],video["height"]
+    require(0<w*h<=4096*2160,"RelayVSR 支持最高 4K 输入")
+    # FFmpeg autorotates phone footage before local sampling and cloud staging.
+    if any(int(item.get("rotation",0))%180==90 for item in video.get("side_data_list",[])):
+        video=dict(video,width=h,height=w)
+    return video,duration,audio
+
 def ff(*args):
     run(["ffmpeg", "-nostdin", "-n", "-v", "error", *args])
 

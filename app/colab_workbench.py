@@ -183,7 +183,7 @@ def resolve(data,cfg):
         s.update(width=s["swap"]["width"],height=s["swap"]["height"],frames=n+(5-n)%17,
                  steps=6,sampler="euler",sounds=[],videos=[])
     if s["mode"]=="viggle_2x":
-        info,length,track=g.probe(s["source"])
+        info,length,track=g.relay_probe(s["source"])
         require(length<=120 and info and info["width"]*info["height"]<=1920*1080,"RelayVSR 最长 120 秒，成片上限 4K")
         s.update(width=2*info["width"],height=2*info["height"],frames=round(length*24),
                  fps="24",seconds=length,audio=track,slot="relay")
@@ -740,8 +740,12 @@ def render(s,expected,dest):
             batch(s,tmp,tmp)
             batch.finish()
             out=tmp/"restored.mp4"
+            # External clips may carry PCM or other audio unsuitable for MP4.
+            audio_args=["-c:a","copy"]
+            if mode=="viggle_2x" and s["audio"] and Path(s["source"]).name!="video.mp4":
+                audio_args=["-af","asetpts=PTS-STARTPTS,apad","-c:a","aac","-b:a","256k","-t",str(s["frames"]/24)]
             g.ff("-i",tmp/"native.mp4","-i",s["source"],"-map","0:v:0","-map","1:a:0?",
-                 "-c:v","copy","-c:a","copy","-movflags","+faststart",out)
+                 "-c:v","copy",*audio_args,"-movflags","+faststart",out)
             info,duration,sound=g.probe(out)
             require(abs(duration-s["seconds"])<.065 and sound==s["audio"],"放大结果时长或声音不符")
             out.replace(dest/"video.mp4")

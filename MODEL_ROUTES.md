@@ -34,7 +34,8 @@ Each new generative model needs a reviewed cloud-node path. Keep the selected de
 | LTX 2.5 22B Distilled | 云端专用 | Hyperstack 标准 CUDA，48GB级 BF16，已验证独立临时盘、5份经授权预置模型文件（不自动下载），8+3双阶段，原生1080p裁剪；实际推理未验证。 |
 | HunyuanVideo | 无原版本机后端 | 标准节点，指定 80 GB 级 GPU 并确认地区和用途。 |
 | MAGI-2 | QTIP 实验模式 | Hyperstack 专用运行环境下载并校验 INT8、W4A8 或 QTIP 分片。H3 精修须单独确认。 |
-| SwiftVR、SeedVR2、RelayVSR、潜空间二采 | 支持本机版本 | 标准节点按相应清单下载。原生 tela 的专用规格按其模型清单执行。 |
+| RelayVSR 2×（作品库或外部视频） | 外部文件先导入本机素材库，原件不改。最长 120 秒，输入最高 4K，输出 24 fps | 沿用所选环境与审核，云端输入最高 1080p。确认后只传无声视频，按原清单获取 RelayVSR 和解码器，原声在本机合回，新成片进入作品库。 |
+| SwiftVR、SeedVR2、潜空间二采 | 支持本机版本 | 标准节点按相应清单下载。原生 tela 的专用规格按其模型清单执行。 |
 | 人物设定图 | Qwen / H3 | 独立的 Hyperstack 标准 CUDA 配置。Mac 保留分栏检查、恢复和合成。 |
 
 ## 边界与验证

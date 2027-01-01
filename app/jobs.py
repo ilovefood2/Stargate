@@ -129,6 +129,14 @@ def location(name,folder):
 def media(name):
     require(isinstance(name,str) and re.fullmatch(r"[a-f0-9]{32}\.[a-z0-9]{2,6}",name),"找不到上传的素材")
     return location(name,UPLOADS)
+def relay_source(name):
+    # Gallery IDs remain separate from managed uploads. Never open a client path.
+    if isinstance(name,str) and re.fullmatch(r"[0-9a-f]{32}\.(mp4|mov|m4v|webm|mkv|avi)",name):
+        path=media(name)
+        g.relay_probe(path)
+        return path
+    return video_file(name)
+
 def video_file(name):
     require(isinstance(name,str) and re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{8}\.mp4",name),"作品名无效")
     folder=HISTORY/name[:-4]
@@ -244,7 +252,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
     require(type(crf) is int and crf in (0,8,12,14,16,20),"成片 CRF 无效")
     spec=dict(mode=mode,seed=seed,quality=quality,crf=crf)
     if mode=="viggle_2x":
-        return dict(spec,backend="mps",source=video_file(p["source_video"]),relay=chosen("relay"),decoder=chosen("decoder"))
+        return dict(spec,backend="mps",source=relay_source(p["source_video"]),relay=chosen("relay"),decoder=chosen("decoder"))
     models,clips,vaes,loras=catalog(cfg)
     if remote:
         import colab_workbench as wb

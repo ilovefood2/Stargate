@@ -21,6 +21,25 @@ ROOT = Path(__file__).parent
 
 
 class ModelRoutes(unittest.TestCase):
+    def test_external_relay_route(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jobs,"UPLOADS",Path(tmp)), \
+             patch.object(mp,"read",return_value={}),patch.dict(mp.DEFAULTS,{k:Path(tmp)/k for k in ("relay","decoder")}):
+            clip=Path(tmp)/("c"*32+".mp4")
+            clip.write_bytes(b"fixture")
+            req=dict(params=dict(mode="viggle_2x",source_video=clip.name,seed=12))
+            cfg=dict(provider="hyperstack",gpu="H100",profile="workbench",cache=True)
+            info=dict(width=1920,height=1080,side_data_list=[dict(rotation=90)])
+            with patch.object(jobs.g,"probe",return_value=(info,5,True)):
+                spec=wb.resolve(req,cfg)
+                self.assertEqual((spec["slot"],spec["width"],spec["height"]),("relay",2160,3840))
+                self.assertEqual(spec["weights"],dict(base=wb.CATALOG["relay"],video=wb.CATALOG["decoder"]))
+                self.assertEqual(spec["source"],str(clip.resolve()))
+                self.assertTrue(spec["cloud"]["cache"])
+            for invalid in (str(clip),"../"+clip.name,"c"*32+".png"):
+                with self.assertRaises(ValueError):jobs.relay_source(invalid)
+            with patch.object(jobs.g,"probe",return_value=(info,121,True)):
+                with self.assertRaisesRegex(ValueError,"120"):jobs.relay_source(clip.name)
+
     def test_every_workbench_family_has_a_cloud_route(self):
         # New picker entries need an explicit, tested node route here.
         image_js=(ROOT/"ui/image_studio.js").read_text()
