@@ -149,3 +149,129 @@ html:lang(en) .studio-statusbar .res-bar[data-stale="true"]::before{content:"Las
 .topbar .brand-title{display:flex;align-items:center;white-space:nowrap}
 .topbar .brand-text h1{white-space:nowrap}
 .topbar .brand-text .ver-badge{font-weight:500;font-size:10px;color:var(--accent-text);border-color:var(--border-light);background:var(--panel-2)}
+
+/* Prompt editor. Keep the tools visible in the 320–430px control rail. */
+#promptPanel{
+  --tool-fill:#22293b;
+  --tool-line:#4c5874;
+  --tool-icon:#c5c0ff;
+  --tool-note:#b0bcd6;
+  container-type:inline-size;
+}
+.sgLight #promptPanel{
+  --tool-fill:#f3f5fb;
+  --tool-line:#a5b1c9;
+  --tool-icon:#5846b4;
+  --tool-note:#465370;
+}
+#promptPanel #charCount{margin-left:auto;color:var(--tool-note);font-size:12px;font-variant-numeric:tabular-nums}
+#promptPanel .prompt-tools,#scmTools,.scmBody,.scmPair,.scmRow{display:grid;gap:8px;min-width:0}
+#promptPanel .prompt-tools{display:flex;flex-wrap:wrap;margin-top:9px;gap:7px}
+#promptPanel .prompt-tools>button{flex:1 1 auto}
+#promptPanel #woAt{flex:0 0 36px;font-size:16px;padding-inline:0}
+#scmTools{margin-top:8px}
+.scmPair{grid-template-columns:repeat(2,minmax(0,1fr))}
+#promptPanel :is(.prompt-tools,#scmTools) button{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  min-width:0;min-height:36px;padding:7px 10px;border-radius:8px;
+  font-family:inherit;font-size:13px;font-weight:600;line-height:1.35;
+  color:var(--text);background:var(--tool-fill);border:1px solid var(--tool-line);
+  text-align:center;cursor:pointer;
+}
+#promptPanel :is(.prompt-tools,#scmTools) button[hidden],#scmTools [hidden]{display:none!important}
+#promptPanel :is(.prompt-tools,#scmTools) svg{color:var(--tool-icon);flex:none;pointer-events:none}
+#promptPanel :is(.prompt-tools,#scmTools) button:enabled:hover{
+  background:var(--hover);border-color:var(--accent-2);color:var(--text);
+}
+#promptPanel :is(.prompt-tools,#scmTools) button:enabled:active{background:var(--selected)}
+#promptPanel :is(.prompt-tools,#scmTools) button:disabled{
+  opacity:1;color:var(--muted);border-color:var(--border-light);background:var(--bg-2);cursor:not-allowed;
+}
+#promptPanel #scmTools button:disabled svg{color:inherit}
+#promptPanel :is(button,summary,select,input,textarea):focus-visible{
+  outline:2px solid var(--accent-2);outline-offset:2px;
+}
+#promptPanel #scmTools .scmAccent{background:var(--selected);border-color:var(--accent-2);color:var(--selected-text)}
+#promptPanel #scmTools .scmAccent:hover{border-color:var(--accent-text)}
+#promptPanel #scmTools .scmPrimary{
+  background:var(--accent);color:white;border-color:transparent;width:100%;font-size:14px;min-height:40px;
+}
+#promptPanel #scmTools .scmPrimary svg{color:inherit}
+#promptPanel #scmTools .scmPrimary:hover{background:var(--accent-hover)}
+#scmComposer,#scmPreset{border:1px solid var(--border-light);background:var(--bg-2);border-radius:10px}
+#scmTools summary,.scmHeading{
+  display:flex;align-items:center;gap:8px;color:var(--text);font-size:13px;font-weight:600;line-height:1.4;
+}
+#scmTools summary{cursor:pointer;list-style:none;min-height:36px}
+#scmTools summary::-webkit-details-marker{display:none}
+#scmTools summary::after{
+  content:"";width:7px;height:7px;flex:none;margin-left:auto;margin-right:3px;transform:rotate(45deg);
+  border:solid currentColor;border-width:0 1.8px 1.8px 0;position:relative;top:-2px;
+}
+#scmTools details[open]>summary::after{transform:rotate(225deg);top:2px}
+#scmTools summary:hover{color:var(--accent-text)}
+#scmTools #scmToggle{padding:10px 12px;font-size:14px;border-radius:9px}
+#scmToggle:hover{background:var(--hover)}
+#scmToggle span{color:var(--tool-note);font-size:12px;font-weight:400}
+.scmBody{padding:2px 11px 12px}
+#scmTools :is(input:not([type=checkbox]),select,textarea){
+  width:100%;min-width:0;margin:0;background-color:var(--inset);color:var(--text);
+  border:1px solid var(--border-light);border-radius:7px;font-size:13px;min-height:35px;
+}
+#scmTools :is(input,textarea)::placeholder{color:var(--tool-note);opacity:1}
+#scmTools #scmDraft{min-height:90px;height:100px;line-height:1.55;resize:vertical;padding:9px}
+.scmBody>#scmDraftBlock{margin-top:5px}
+#scmMeta,.scmHint{line-height:1.55;font-size:12px;color:var(--tool-note);margin:0;overflow-wrap:anywhere}
+#scmMeta label{display:flex;align-items:center;gap:6px;color:var(--text);margin-top:4px}
+#scmTemplates{border-block:1px solid var(--border-light);margin-top:4px}
+.scmRow{grid-template-columns:minmax(0,1fr) auto auto;margin:2px 0 8px}
+.scmRow:last-child{grid-template-columns:minmax(0,1fr) auto}
+#promptPanel #scmTools #scmDelete{color:var(--danger-text)}
+#promptPanel #scmTools #scmDelete:enabled:hover{background:var(--danger-bg);border-color:var(--red)}
+#scmPreset{padding:10px 12px 12px;border-color:var(--accent-2);scroll-margin-block:10px}
+#scmPreset:focus{outline:none}
+#scmPresetTitle{color:var(--accent-text)}
+#scmPreset{margin:0}
+.scmPending{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--amber)}
+.scmPending::before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
+.scmActions{display:grid;gap:8px;grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+#scmDraftBlock{display:grid;gap:6px;min-width:0}
+#scmPreset #scmDraft{min-height:64px;height:70px;font-size:12.5px}
+#scmStats{display:flex;align-items:stretch;flex-wrap:wrap;gap:8px;margin:10px 0;padding:9px 5px;border-radius:7px;background:var(--panel-2)}
+#scmStats:empty{display:none}
+#scmStats>div{flex:1 1 auto;min-width:0;text-align:center;overflow-wrap:anywhere;padding-inline:4px}
+#scmStats dt{color:var(--tool-note);font-size:12px;line-height:1.4}
+#scmStats dd{margin:3px 0 0;color:var(--text);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+#scmPendingJump:not([hidden]){
+  display:flex;align-items:center;justify-content:center;gap:7px;width:100%;min-height:34px;
+  color:var(--selected-text);background:var(--selected);border:1px solid var(--accent-2);border-radius:7px;
+  font-size:13px;font-weight:600;cursor:pointer
+}
+#scmPendingJump:hover{border-color:var(--accent-text)}
+#scmPresetModel{font-size:15px;font-weight:650;color:var(--text);overflow-wrap:anywhere;margin:1px 0 9px}
+#scmFacts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 18px;margin:0;font-size:13px;line-height:1.45}
+#scmFacts dt{color:var(--tool-note)}
+#scmFacts dd{color:var(--text);margin:0;text-align:right;font-weight:550;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#scmDetails{margin-top:9px;border-top:1px solid var(--border-light)}
+#scmDetails summary{color:var(--accent-text);font-size:12px}
+#scmPresetSummary{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:4px 10px;
+  overflow-wrap:anywhere;max-height:176px;overflow:auto;padding:8px;margin:0 0 8px;border-radius:6px;
+  background:var(--inset);color:var(--tool-note);font:12px/1.5 ui-monospace,monospace;
+}
+#scmPresetSummary dd{margin:0;text-align:right;color:var(--text)}
+#scmPreset .scmHint{margin:2px 0 10px}
+@container (max-width:350px){
+  #promptPanel :is(.prompt-tools,#scmTools) button{padding-inline:5px;gap:4px;font-size:12px}
+  #promptPanel :is(.prompt-tools,#scmTools) svg{width:15px;height:15px}
+  #promptPanel .prompt-tools{gap:5px}
+  #promptPanel #woAt{flex-basis:30px}
+  html:lang(en) #promptPanel .prompt-tools:has(#woAt:not([hidden])) svg{display:none}
+  html:lang(en) #scmTools .scmPair button{padding-inline:4px}
+  html:lang(en) #promptPanel #scmTools .scmPrimary{font-size:12px}
+  #scmStats{gap:3px;padding-inline:3px}
+  #scmStats>div{padding-inline:2px}
+  #scmTools :is(input:not([type=checkbox]),textarea){padding-inline:6px;font-size:12px}
+  .scmPair,.scmRow{gap:6px}
+  .scmBody{padding-inline:8px}
+}

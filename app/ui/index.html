@@ -194,8 +194,10 @@
         </section>
 
         <!-- Prompt -->
-        <section class="section">
-          <div class="section-head"><span class="sec-num">02</span><h2 id="promptTitle">提示词</h2></div>
+        <section class="section" id="promptPanel">
+          <div class="section-head"><span class="sec-num">02</span><h2 id="promptTitle">提示词</h2>
+            <span class="char-count" id="charCount">0 字</span>
+          </div>
           <textarea id="prompt" class="prompt" aria-labelledby="promptTitle" placeholder="描述你想生成的画面…&#10;例如：夕阳下，一位街头音乐人坐在石板路上弹奏吉他，镜头缓缓推进，电影感光影"></textarea>
           <div class="vg-skel" id="vgSkeletons" style="display:none">
             <span class="vg-skel-label">骨架模板：</span>
@@ -206,8 +208,7 @@
             <span class="vg-skel-hint">中文版直接替换【】里的内容；记号与段名请勿改动</span>
           </div>
           <div class="prompt-tools">
-            <button type="button" class="inspiration-btn" id="btnInspiration">✨ 灵感库</button>
-            <span class="char-count" id="charCount">0 字</span>
+            <button type="button" class="inspiration-btn" id="btnInspiration">灵感库</button>
           </div>
         </section>
 

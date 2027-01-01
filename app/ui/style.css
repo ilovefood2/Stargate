@@ -2889,4 +2889,3 @@ html:lang(en) .vg-skel { flex-wrap: wrap; }
 
 #imageStudio .im-preset-actions,#imageStudio #imPresetReview .im-row{flex-wrap:wrap}
 #imageStudio #imPresetSummary{overflow-wrap:anywhere;max-height:104px;overflow:auto}
-#scmPresetSummary{overflow-wrap:anywhere;max-height:104px;overflow:auto}

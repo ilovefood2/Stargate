@@ -20,8 +20,27 @@
     "素材已移除，请核对提示词和分镜":"Reference removed. Review the prompt and storyboard.",
     "云端模式":"Cloud mode","本机服务已连接":"Local service connected","本地服务未连接":"Local service disconnected",
   });
-  // These buttons are created by their own features. Move the original
-  // elements, retaining listeners, IDs, native commands, and localization.
+  // Decorate the original prompt controls after the editor and AI tools mount.
+  // Paths are bundled constants; imported prompts and presets are text only.
+  const promptIcons={
+    btnInspiration:"M10 3l2.4 6.6L19 12l-6.6 2.4L10 21l-2.4-6.6L1 12l6.6-2.4L10 3ZM19 2v6m-3-3h6",
+    sgGlimmer:"M12 3v4m-2-4h4M4 10a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3ZM1 12v3m22-3v3M9 12v2m6-2v2M10 17h4",
+    woSpeech:"M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6",
+    scmImport:"M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4",
+    scmExportVideoPreset:"M12 15V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4",
+    scmPendingJump:"M10 18l-6-6 6-6M4 12h10a6 6 0 0 1 6 6",
+    scmToggle:"M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M7 4h4v4H7Zm6 6h4v4h-4Zm-6 6h4v4H7Z",
+    scmBuild:"m3 17 12-12 4 4L7 21H3ZM12 8l4 4M5 2v6M2 5h6m11 10v6m-3-3h6",
+    scmRead:"M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9ZM8 12h8m-8 4h5",
+    scmAppend:"M5 12h14M12 5v14",
+    scmReplace:"M3 8h17l-4-4m5 12H4l4 4",
+    scmApplyVideoPreset:"m4 12 5 5L20 6"
+  };
+  for(const [id,d] of Object.entries(promptIcons)){
+    $(id)?.insertAdjacentHTML("afterbegin",`<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`);
+  }
+  $("woAt")?.setAttribute("aria-label","参考素材标签");
+  // Move the original elements, retaining listeners, IDs and native commands.
   const creation=$("creationNav"),status=$("statusActions"),menu=$("moreStudioMenu");
   if (creation && $("sgBoardOpen")) creation.insertBefore($("sgBoardOpen"),$("mediaBrowse"));
   if (status && $("tmOpen")) status.prepend($("tmOpen"));

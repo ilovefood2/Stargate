@@ -171,18 +171,23 @@ const sgComposerData = (() => {
 
 (() => {
   Object.assign(studioEnglish,{
-    "提示词工具 · 草稿与模板":"Prompt composer · Drafts & templates",
-    "主体与外貌":"Subject and appearance","服饰与配件":"Clothing and accessories",
-    "场景与时间":"Setting and time","动作与方向":"Action and direction",
-    "镜头与构图":"Camera and framing","光影与色彩":"Lighting and colour",
-    "组合为草稿":"Build draft","读取当前提示词":"Copy current prompt",
-    "导出完整参数…":"Export full settings…","请先选 Wan 2.2 与已验证的 Hyperstack 标准 CUDA 运行环境，并检查参数。":"Select Wan 2.2 and a verified standard Hyperstack CUDA runtime, then check settings.","已导出参数 · 不包含节点地址、密钥和媒体路径":"Preset exported · no node address, keys or media paths included","应用完整参数":"Apply full settings","将切换模型、模式、提示词及采样参数；单独选择首帧和已验证的 GPU。不会更改云端连接或开始生成。":"Applies model, mode, prompt and sampling settings. Choose the first frame and verified GPU separately. No cloud connection change or render.",
+    "提示词工具":"Prompt tools","草稿与模板":"Drafts & templates",
+    "参数预览":"Preset preview","尚未应用":"Pending","预设环境":"Saved runtime",
+    "查看详细参数":"View details","采样尺寸":"Size","导入的提示词":"Imported prompt","草稿预览":"Prompt draft",
+    "应用会更新模型、提示词和采样设置，不会切换连接或开始生成。":"Applies the model, prompt and sampling settings. Your connection stays unchanged and no render starts.",
+    "可拖入 MP4、PNG 或 JSON 文件。仅读取本机文件。":"Drop an MP4, PNG or JSON on the prompt. Files stay on this device.",
+    "本地模板":"Local templates","参考素材标签":"Reference tags","选择模板":"Select template",
+    "载入":"Load","放弃预览":"Discard","查看待应用的导入参数":"Review pending preset","存为模板":"Save template","删除所选模板":"Delete selected template",
+    "主体与外貌":"Subject & look","服饰与配件":"Outfit & props",
+    "场景与时间":"Setting & time","动作与方向":"Action & motion",
+    "镜头与构图":"Camera & framing","光影与色彩":"Light & colour",
+    "组合为草稿":"Build draft","读取当前提示词":"Copy prompt",
+    "导出完整参数…":"Export preset…","请先选 Wan 2.2 与已验证的 Hyperstack 标准 CUDA 运行环境，并检查参数。":"Select Wan 2.2 and a verified standard Hyperstack CUDA runtime, then check settings.","已导出参数 · 不包含节点地址、密钥和媒体路径":"Preset exported · no node address, keys or media paths included","应用完整参数":"Apply full settings","将切换模型、模式、提示词及采样参数；单独选择首帧和已验证的 GPU。不会更改云端连接或开始生成。":"Applies model, mode, prompt and sampling settings. Choose the first frame and verified GPU separately. No cloud connection change or render.",
     "Wan 2.2 参数已载入。请单独选择首帧（如适用），并核对计算资源、上传和费用。":"Wan 2.2 settings loaded. Choose a first frame if needed, then review compute, uploads and costs.",
     "Wan 2.2 模型不可用，请先更新模型目录。":"Wan 2.2 unavailable. Refresh the model catalog.",
-    "导入参数":"Import metadata","在这里预览和修改草稿":"Preview and edit your draft here",
+    "导入参数":"Import preset","在这里预览和修改草稿":"Preview and edit your draft here",
     "一并应用兼容参数":"Apply compatible settings too",
-    "仅预览提示词与可用参数，保留模型、模式和参考素材。":"Preview prompt and compatible settings. Models, mode and references stay unchanged.",
-    "追加到提示词":"Append to prompt","替换提示词":"Replace prompt",
+    "追加到提示词":"Append","替换提示词":"Replace",
     "模板名称":"Template name","保存草稿为模板":"Save draft as template",
     "选择本地模板":"Choose a local template","载入草稿":"Load draft","删除模板":"Delete template",
     "要覆盖同名模板吗？":"Overwrite the existing template?","要删除所选模板吗？":"Delete this template?",
@@ -190,36 +195,71 @@ const sgComposerData = (() => {
     "请填写模板名和草稿。上限 100 份，共 128 KiB。":"Enter a name and draft. Limit of 100 templates and 128 KiB combined.",
     "无法读写本地模板":"Could not access local templates.",
     "没有可读取的提示词。请选择含生成参数的 MP4、PNG 或 JSON，参数上限 1 MiB。":"No readable prompt. Choose an MP4, PNG or JSON with generation metadata up to 1 MiB.",
-    "将 MP4、PNG 或 JSON 拖到提示词框也可预览参数。仅本机读取，不上传文件。":"Drop an MP4, PNG or JSON on the prompt to preview its settings. Files stay on this device.",
     "当前模式或加速设置不支持部分参数，已跳过":"Some settings were skipped due to the current mode or accelerator."
   });
-  const box=document.createElement("details");
-  box.className="sgAdvanced";
-  box.innerHTML=`
-    <summary>提示词工具 · 草稿与模板</summary>
-    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
-      ${["主体与外貌","服饰与配件","场景与时间","动作与方向","镜头与构图","光影与色彩"].map(label=>
-        `<input class="input sm" style="min-width:0;width:100%" data-composer-field maxlength="1000" placeholder="${label}" aria-label="${label}">`).join("")}
+  const tools=document.createElement("div");
+  tools.id="scmTools";
+  tools.innerHTML=`
+    <div class="scmPair">
+      <button type="button" id="scmImport">导入参数</button>
+      <button type="button" id="scmExportVideoPreset">导出完整参数…</button>
     </div>
-    <div class="sgLine"><button type="button" class="text-btn" id="scmBuild">组合为草稿</button>
-      <button type="button" class="text-btn" id="scmRead">读取当前提示词</button>
-      <button type="button" class="text-btn" id="scmImport">导入参数</button>
-      <button type="button" class="text-btn" id="scmExportVideoPreset">导出完整参数…</button>
-      <input id="scmFile" type="file" accept=".mp4,.png,.json,video/mp4,image/png,application/json" hidden></div>
-    <div id="scmPreset" hidden><p class="preset-pending" role="status">导入参数已读取 · 尚未应用</p><p id="scmPresetSummary" class="sgMuted"></p><p class="sgMuted">当前工作台仍使用原模型和提示词。应用完整参数或放弃预览后才可生成。应用不会更改云端连接、上传素材或开始任务。</p><div class="sgLine"><button type="button" class="inspiration-btn" id="scmApplyVideoPreset">应用完整参数</button><button type="button" class="text-btn" id="scmDiscardVideoPreset">放弃预览</button></div></div>
-    <div class="sgMuted">将 MP4、PNG 或 JSON 拖到提示词框也可预览参数。仅本机读取，不上传文件。</div>
-    <div class="sgLine"><select class="select sm" id="scmList" aria-label="选择本地模板"></select>
-      <button type="button" class="text-btn" id="scmLoad">载入草稿</button>
-      <button type="button" class="text-btn" id="scmDelete">删除模板</button></div>
-    <textarea id="scmDraft" class="prompt" style="min-height:88px;height:100px" maxlength="8000" placeholder="在这里预览和修改草稿"></textarea>
-    <div class="sgLine"><input id="scmName" class="input sm" style="min-width:0;flex:1" maxlength="60" placeholder="模板名称">
-      <button type="button" class="text-btn" id="scmSave">保存草稿为模板</button></div>
-    <div id="scmMeta" hidden><div class="sgMuted" id="scmSummary"></div>
-      <label><input id="scmApply" type="checkbox"> 一并应用兼容参数</label></div>
-    <div class="sgMuted">仅预览提示词与可用参数，保留模型、模式和参考素材。</div>
-    <div class="sgLine"><button type="button" class="inspiration-btn" id="scmAppend">追加到提示词</button>
-      <button type="button" class="text-btn" id="scmReplace">替换提示词</button></div>`;
-  $("prompt").closest("section").append(box);
+    <input id="scmFile" type="file" accept=".mp4,.png,.json,video/mp4,image/png,application/json" hidden>
+    <section id="scmPreset" hidden tabindex="-1" aria-labelledby="scmPresetTitle">
+      <div class="scmHeading">
+        <strong id="scmPresetTitle">参数预览</strong>
+        <span class="scmPending" role="status">尚未应用</span>
+      </div>
+      <div id="scmPresetModel" translate="no"></div>
+      <dl id="scmFacts"></dl>
+      <dl id="scmStats"></dl>
+      <details id="scmDetails"><summary>查看详细参数</summary>
+        <dl id="scmPresetSummary" translate="no"></dl>
+      </details>
+      <p class="scmHint">应用会更新模型、提示词和采样设置，不会切换连接或开始生成。</p>
+      <div class="scmActions">
+        <button type="button" id="scmDiscardVideoPreset">放弃预览</button>
+        <button type="button" class="scmPrimary" id="scmApplyVideoPreset">应用完整参数</button>
+      </div>
+    </section>
+    <details id="scmComposer">
+      <summary id="scmToggle">提示词工具<span>草稿与模板</span></summary>
+      <div class="scmBody">
+        <div class="scmPair">
+          ${["主体与外貌","服饰与配件","场景与时间","动作与方向","镜头与构图","光影与色彩"].map(label=>
+            `<input class="input sm" data-composer-field maxlength="1000" placeholder="${label}" aria-label="${label}">`).join("")}
+        </div>
+        <div class="scmPair">
+          <button type="button" class="scmAccent" id="scmBuild">组合为草稿</button>
+          <button type="button" id="scmRead">读取当前提示词</button>
+        </div>
+        <div id="scmDraftBlock">
+          <label id="scmDraftLabel" class="scmHeading" for="scmDraft">草稿预览</label>
+          <textarea id="scmDraft" class="prompt" maxlength="8000" placeholder="在这里预览和修改草稿"></textarea>
+        </div>
+        <div id="scmMeta" hidden><div id="scmSummary" translate="no"></div>
+          <label><input id="scmApply" type="checkbox"> 一并应用兼容参数</label></div>
+        <div class="scmPair">
+          <button type="button" class="scmAccent" id="scmAppend">追加到提示词</button>
+          <button type="button" id="scmReplace">替换提示词</button>
+        </div>
+        <details id="scmTemplates">
+          <summary>本地模板</summary>
+          <div class="scmRow">
+            <select class="select sm" id="scmList" aria-label="选择本地模板"></select>
+            <button type="button" id="scmLoad">载入</button>
+            <button type="button" id="scmDelete" aria-label="删除所选模板" title="删除所选模板">删除</button>
+          </div>
+          <div class="scmRow">
+            <input id="scmName" class="input sm" maxlength="60" placeholder="模板名称" aria-label="模板名称">
+            <button type="button" id="scmSave">存为模板</button>
+          </div>
+        </details>
+        <p class="scmHint">可拖入 MP4、PNG 或 JSON 文件。仅读取本机文件。</p>
+      </div>
+    </details>`;
+  $("prompt").closest("section").append(tools);
+  const box=$("scmComposer");
   const {readMetadata,compose,save,valid}=sgComposerData;
   const draft=$("scmDraft"),list=$("scmList"),name=$("scmName"),field=$("prompt");
   let settings={},items=[],busy=false,loaded=false,preset=null,reading=false;
@@ -228,7 +268,12 @@ const sgComposerData = (() => {
   const jump=document.createElement("button");
   jump.type="button";jump.className="text-btn";jump.id="scmPendingJump";jump.hidden=true;
   jump.textContent="查看待应用的导入参数";$("workflowReady").after(jump);
-  function reveal(){box.open=true;if(preset){$("scmApplyVideoPreset").scrollIntoView?.({block:"nearest"});$("scmApplyVideoPreset").focus();}}
+  function reveal(){
+    if(!preset)return;
+    $("scmPreset").focus({preventScroll:true});
+    $("scmPreset").scrollIntoView?.({block:"nearest"});
+    $("scmApplyVideoPreset").scrollIntoView?.({block:"nearest"});
+  }
   jump.onclick=reveal;
   function pendingChanged(){
     const on=!!preset||reading;
@@ -237,18 +282,65 @@ const sgComposerData = (() => {
     for(const id of ["scmAppend","scmReplace","scmBuild","scmRead","scmExportVideoPreset"])$(id).disabled=on;
     sync();syncGenerateButton();
   }
-  function clearPending(){preset=null;reading=false;pendingChanged();}
+  function clearPending(){
+    preset=null;reading=false;
+    showPreset(null);pendingChanged();
+    $("scmImport").focus({preventScroll:true});
+  }
   window.videoPresetPreview={pending:()=>!!preset||reading,reading:()=>reading,reason,reveal};
 
+  function showPreset(p) {
+    // Use a single editable draft for imported presets and the composer.
+    // Move the editor with its existing bindings instead of copying the text.
+    const facts=$("scmFacts"),stats=$("scmStats");
+    $(p?"scmDetails":"scmMeta").before($("scmDraftBlock"));
+    $("scmDraftLabel").textContent=p?"导入的提示词":"草稿预览";
+    facts.replaceChildren();stats.replaceChildren();
+    $("scmPresetModel").textContent=$("scmPresetSummary").textContent="";
+    $("scmDetails").open=false;
+    if(!p)return;
+    // Keep imported text inert and separate from the UI translation catalog.
+    const controls=p.controls||p.params;
+    const modes={t2v:"文生视频",i2v:"首帧生成",flf2v:"首尾帧",ref2v:"参考生成",viggle:"角色替换"};
+    const providers={local:"Mac",hyperstack:"Hyperstack",colab:"Colab",deepinfra_ssh:"DeepInfra SSH",deepinfra:"DeepInfra",modal:"Modal",runpod:"RunPod"};
+    $("scmPresetModel").textContent=state.models?.find(m=>m.name===p.model)?.label||p.model;
+    function fact(label,value,target=stats,localize=false) {
+      if(value==null||value==="")return;
+      const term=document.createElement("dt"),desc=document.createElement("dd");
+      term.textContent=label;
+      if(!localize)desc.setAttribute("translate","no");
+      desc.textContent=value;
+      if(target===facts)facts.append(term,desc);
+      else{
+        const pair=document.createElement("div");
+        pair.append(term,desc);stats.append(pair);
+      }
+    }
+    fact("生成模式",modes[p.mode]||p.mode,facts,!!modes[p.mode]);
+    fact("预设环境",[providers[p.compute.provider]||p.compute.provider,p.compute.gpu].filter(Boolean).join(" · "),facts);
+    const seconds=controls.vmSec??controls.miSec??controls.seconds??(controls.lvOn?controls.lvSecs:controls.duration);
+    const res=controls.vmRes??controls.resolution;
+    const size=controls.width&&controls.height?controls.width+" × "+controls.height:
+      /^\d+$/.test(res)?res+"p":res??controls.miRes;
+    if(seconds)fact("时长",Number(seconds)>0?seconds+" s":seconds);
+    fact("采样尺寸",size);
+    fact("步数",controls.vmSteps??controls.miSteps??controls.steps);
+    fact("随机种子",controls.vmSeed??controls.miSeed??controls.swSeed??controls.seed);
+    const details=$("scmPresetSummary");
+    const entries=p.version===2?window.stargatePreset.summaryFields(p):
+      [["resolution",p.sampling.width+" × "+p.sampling.height],["fps",24],["CFG",5],["precision","BF16"],
+       ["offload","Auto CPU"],["engine","Standard CUDA"],["quality",p.params.quality]];
+    for(const [key,value] of [["model",p.model],["mode",p.mode],...entries]){
+      const k=document.createElement("dt"),v=document.createElement("dd");
+      k.textContent=key;v.textContent=String(value);details.append(k,v);
+    }
+  }
   function stage(prompt,meta={},title="",native=null) {
     if (!native&&!valid(prompt)) return toast("请填写草稿，最多 8000 字","error");
     draft.value=prompt;
     name.value=title;
     settings=meta;preset=native;
-    $("scmPreset").hidden=!preset;
-    $("scmPresetSummary").textContent=preset?.version===2?window.stargatePreset.summary(preset):preset?[preset.model,preset.mode,preset.sampling.width+" × "+preset.sampling.height+" @24fps",
-      preset.params.seconds+"s",preset.params.steps+" steps","CFG 5 · BF16 · Auto CPU offload",
-      preset.compute.provider+" · "+preset.compute.gpu+" · Standard CUDA",preset.params.quality==="720"?"1280×720 crop (no upscale)":preset.params.quality].join(" · "):"";
+    showPreset(preset);
     $("scmSummary").textContent=Object.entries(meta).map(([k,v])=>k+" "+v).join(" · ");
     $("scmMeta").hidden=!Object.keys(meta).length;
     $("scmApply").checked=false;pendingChanged();
@@ -268,8 +360,8 @@ const sgComposerData = (() => {
     if (!data) return toast("没有可读取的提示词。请选择含生成参数的 MP4、PNG 或 JSON，参数上限 1 MiB。","error");
     if(data.preset?.version===2&&data.preset.kind!=="video")return toast(tr("请在图片生成工作台导入这份图片参数。","Open Image Studio to import this image preset."),"error");
     stage(data.prompt,data.settings,"",data.preset||null);
-    box.open=true;
-    if(preset)reveal();else draft.focus();
+    if(preset)reveal();
+    else {box.open=true;draft.focus();}
   }
   $("scmFile").onchange=e=>{
     const file=e.target.files[0]; e.target.value="";
@@ -345,7 +437,7 @@ const sgComposerData = (() => {
       const data=await api("/api/templates",next?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({items:next})}:undefined);
       items=next||data.items;
       if (!Array.isArray(items)) throw Error();
-      list.replaceChildren(new Option("选择本地模板",""));
+      list.replaceChildren(new Option("选择模板",""));
       items.forEach((item,i)=>{const opt=new Option(item.name,String(i));opt.setAttribute("translate","no");list.add(opt)});
       loaded=true;
       if (next && next[0]?.name===name.value.trim()) list.value="0";
@@ -363,6 +455,5 @@ const sgComposerData = (() => {
     if (list.value!=="" && studioLocale.confirm("要删除所选模板吗？")) templates(items.filter((_,i)=>String(i)!==list.value));
   };
   box.addEventListener("toggle",()=>{if(box.open) templates()});
-  Object.assign(studioEnglish,{"导入参数已读取 · 尚未应用":"Imported settings · not applied","当前工作台仍使用原模型和提示词。应用完整参数或放弃预览后才可生成。应用不会更改云端连接、上传素材或开始任务。":"The workbench still uses its original model and prompt. Apply full settings or discard this preview before rendering. Applying does not change cloud connections, upload media or start tasks.","放弃预览":"Discard preview","查看待应用的导入参数":"Review pending imported settings"});
   sync();
 })();

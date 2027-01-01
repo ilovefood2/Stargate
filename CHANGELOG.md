@@ -2,6 +2,11 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.44.2 · Build 85
+
+- 视频提示词工具采用带图标的高对比按钮，导入和导出入口始终可见。预览中可核对模型、预设环境和采样设置，编辑导入的提示词，再选择应用或放弃。
+- Separate prompt actions from preset review. Keep import and export visible when the composer is collapsed, show the editable prompt alongside the pending settings, and retain explicit confirmation before applying.
+
 ## 2.44.1 · Build 84
 - Make imported full-generation settings explicitly pending in both video and image workbenches. The original model, prompt and media remain unchanged until the user selects **Apply full settings** and confirms; the preview can be discarded without changing the existing draft.
 - Block new render submission from a pending preview, including MCP and storyboard paths derived from the current video form. The active queue and existing jobs are unaffected. Hide LTX 2.5-specific controls when a different model is selected.

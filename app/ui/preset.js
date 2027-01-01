@@ -179,7 +179,8 @@ window.stargatePreset=(()=>{
       c.provider+(c.gpu?" · "+c.gpu:"")+
       tr("。未改变云端连接，未提交任务。",". Cloud connection unchanged; no job submitted.");
   }
-  const summary=p=>[p.kind,p.model,p.mode,p.compute.provider,p.compute.gpu,...Object.entries(p.controls).filter(([k])=>!["prompt","imPrompt","xaNegative","imNegative","vmNegative"].includes(k)).map(([k,v])=>k+"="+v)].filter(Boolean).join(" · ");
+  const summaryFields=p=>Object.entries(p.controls).filter(([k])=>!["prompt","imPrompt","xaNegative","imNegative","vmNegative"].includes(k));
+  const summary=p=>[p.kind,p.model,p.mode,p.compute.provider,p.compute.gpu,...summaryFields(p).map(([k,v])=>k+"="+v)].filter(Boolean).join(" · ");
   async function exportPreset(kind){
     try{
       const p=capture(kind),text=JSON.stringify(p,null,2)+"\n";
@@ -211,6 +212,6 @@ window.stargatePreset=(()=>{
     try{imNote(apply(imPending));$("imPresetClose").click()}
     catch(e){imNote(e.message,true)}
   };
-  Object.assign(studioEnglish,{"导出完整参数…":"Export full settings…","应用完整参数":"Apply full settings","应用完整参数或放弃预览后才可生成。原图片设置尚未改动。":"Apply full settings or discard the preview before rendering. Original image settings remain unchanged."});
-  return {parse,capture,apply,summary,exportPreset,imagePending:()=>!!imPending||imReading,imageReading:()=>imReading,imagePendingReason};
+  Object.assign(studioEnglish,{"导出完整参数…":"Export preset…","应用完整参数":"Apply full settings","应用完整参数或放弃预览后才可生成。原图片设置尚未改动。":"Apply full settings or discard the preview before rendering. Original image settings remain unchanged."});
+  return {parse,capture,apply,summary,summaryFields,exportPreset,imagePending:()=>!!imPending||imReading,imageReading:()=>imReading,imagePendingReason};
 })();

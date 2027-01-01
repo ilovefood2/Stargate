@@ -28,6 +28,15 @@ window.fetch=async(url,req)=>({ok:true,json:async()=>{
 let test="""
 (async()=>{
  const check=(ok,s)=>{if(!ok)throw Error(s)},change=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new Event("change",{bubbles:true}))};
+ function checkButton(id){
+   const e=$(id),rect=e.getBoundingClientRect(),style=getComputedStyle(e);
+   const lum=color=>color.match(/[0-9.]+/g).slice(0,3).map(v=>v/255)
+      .map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+      .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+   const fg=lum(style.color),bg=lum(style.backgroundColor);
+   check((Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)>=4.5,"Low contrast "+id);
+   check(rect.height>=34&&rect.width>0&&e.scrollWidth<=e.clientWidth+1,"Hidden or clipped "+id);
+ }
  bindEvents();await loadModels();state.expertMode=true;applyExpertMode();
  const loadPreset=async(id,p,wait)=>{const transfer=new DataTransfer();transfer.items.add(new File([JSON.stringify(p)],"fixture.json",{type:"application/json"}));const e=$(id);e.files=transfer.files;e.dispatchEvent(new Event("change"));for(let i=0;i<100&&!wait();i++)await new Promise(r=>setTimeout(r,20));check(wait(),"Native preset file import failed")};
  const pick=(model,mode)=>{document.querySelector('#modeGroup [data-mode="'+mode+'"]').click();change("modelSelect",model)};
@@ -46,12 +55,27 @@ let test="""
    change("vmSeed","9");stargatePreset.apply(l);check($("vmSeed").value==="42"&&!$("vmLicenseCheck").checked,"LTX 2.5 roundtrip without consent");
    pick("ltx","t2v");$("prompt").value="Original prompt retained";change("vmSeed","19");
    check(getComputedStyle($("vmLtx25")).display==="none","Nonapplicable LTX 2.5 controls must be hidden");
+   $("scmComposer").open=false;
+   for(const id of ["btnInspiration","sgGlimmer","woSpeech","scmImport","scmExportVideoPreset"])checkButton(id);
    await loadPreset("scmFile",l,()=>!$("scmPreset").hidden);
+   check($("scmPreset").contains($("scmDraft"))&&$("scmDraft").value===l.controls.prompt,"Draft is not in the preview");
+   check($("scmStats").textContent.includes("1080p")&&$("scmStats").textContent.includes("42"),"Missing preset summary");
+   check($("scmPresetSummary").textContent.includes("vmLtxOffload")&&!$("scmPresetSummary").textContent.includes(l.controls.prompt),"Preset details must omit prompts");
+   check($("scmTools").scrollWidth<=$("scmTools").clientWidth+1,"Preset overflow");
+   for(const id of ["scmApplyVideoPreset","scmDiscardVideoPreset","scmPendingJump"])checkButton(id);
    check(videoPresetPreview.pending()&&$("btnGenerate").disabled&&!$("scmPendingJump").hidden,"Native video preview must block old generation");
    check($("modelSelect").value==="ltx"&&$("prompt").value==="Original prompt retained"&&$("vmSeed").value==="19","Preview changed old model or draft");
    await generate();check(!window.renderRequests,"Preview submitted old task");
    window.confirm=()=>false;$("scmApplyVideoPreset").click();check(videoPresetPreview.pending()&&$("modelSelect").value==="ltx","Cancel confirmation applied preset");
    $("scmDiscardVideoPreset").click();check(!videoPresetPreview.pending()&&$("prompt").value==="Original prompt retained"&&$("vmSeed").value==="19","Discard lost original draft");
+   $("scmComposer").open=true;
+   check($("scmComposer").contains($("scmDraft")),"Draft lost after discard");
+   for(const id of ["scmBuild","scmRead","scmAppend","scmReplace"])checkButton(id);
+   $("scmRead").click();check($("scmDraft").value===$("prompt").value,"Copy prompt");
+   const parts=document.querySelectorAll("[data-composer-field]");
+   parts[0].value="Forest";parts[1].value="Blue";
+   $("scmBuild").click();check($("scmDraft").value==="Forest"+String.fromCharCode(10)+"Blue","Build draft");
+   check($("prompt").value==="Original prompt retained","Building changed original prompt");
    await loadPreset("scmFile",l,()=>!$("scmPreset").hidden);
    window.confirm=()=>true;$("scmApplyVideoPreset").click();
    check(!videoPresetPreview.pending()&&$("scmPreset").hidden&&$("modelSelect").value==="ltx25_distilled_22b"&&$("prompt").value===l.controls.prompt&&$("vmSeed").value==="42","Native complete application failed");
