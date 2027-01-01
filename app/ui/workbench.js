@@ -1499,11 +1499,13 @@ async function loadHistory() {
   }
 }
 
-async function queueRelayVideo(source) {
-  const job=await videoCloud.submit({params:{mode:"viggle_2x",source_video:source,seed:-1}});
+async function queueRelayVideo(source,output="2x") {
+  const params={mode:"viggle_2x",source_video:source,seed:-1};
+  if(output!=="2x")params.relay_output=output;
+  const job=await videoCloud.submit({params});
   if (!job?.job_id) throw Error(job?.error || "RelayVSR · "+(document.documentElement.lang==="en"?"Could not queue":"提交失败"));
   state.activeJobs.push(job.job_id);
-  addGenPlaceholder(job.job_id, "RelayVSR · 2×");
+  addGenPlaceholder(job.job_id, "RelayVSR · "+(output==="2x"?"2×":output));
   startJobPolling();
   toast("已加入放大队列","success");
 }
@@ -1513,9 +1515,18 @@ function bindExternalRelay() {
   const button=document.createElement("button"),picker=document.createElement("input");
   button.type="button";button.id="relayExternal";button.className="text-btn";
   picker.type="file";picker.hidden=true;picker.accept=".mp4,.mov,.m4v,.webm,.mkv,.avi";
-  $("histCount").after(button,picker);
+  const group=document.createElement("span"),size=document.createElement("select");
+  group.className="relayExternalGroup";group.setAttribute("translate","no");
+  size.id="relayOutput";size.className="select sm";
+  for(const [value,label] of [["2x","2×"],["1080p","1080p · 1920 × 1080"],["2K","2K · 2560 × 1440"],
+      ["4K","4K · 3840 × 2160"],["8K","8K · 7680 × 4320"]])size.add(new Option(label,value));
+  group.append(size,button,picker);
+  $("histCount").after(group);
   function label(){
-    button.textContent=button.disabled?tr("正在导入…","Importing…"):tr("⤢ 外部视频 2×","⤢ External video 2×");
+    button.textContent=button.disabled?tr("正在处理…","Working…"):tr("⤢ 外部视频…","⤢ External video…");
+    size.disabled=button.disabled;
+    size.setAttribute("aria-label",tr("外部视频导出分辨率","External video output resolution"));
+    size.title=tr("先选导出分辨率，再选择外部视频。竖屏自动适配。","Choose output resolution before selecting a video. Portrait adapts automatically.");
     button.title=tr("RelayVSR · 选择外部视频放大，另存到作品库","RelayVSR · Upscale a video file and save a new gallery video");
   }
   label();
@@ -1533,7 +1544,10 @@ function bindExternalRelay() {
     const cloud=target.provider!=="local";
     const device=cloud?[target.provider,target.gpu].filter(Boolean).join(" · "):tr("本机 Mac","Local Mac");
     const limit=cloud?"1080p":"4K";
-    if(!window.confirm("RelayVSR 2× · "+device+"\n"+file.name+"\n"+
+    const output=size.value,hosted=target.provider==="deepinfra";
+    const description=output==="2x"?"":size.selectedOptions[0].textContent+
+      tr(" · 超分后等比缩放，竖屏自动适配，不裁切。"," · Fit after upscaling, portrait supported, no cropping.")+"\n";
+    if(!window.confirm((hosted?"DeepInfra LTX Upscale":"RelayVSR 2×")+" · "+device+"\n"+file.name+"\n"+description+
       tr("输入上限 "+limit+" / 120 秒。导入本机素材库，另存 24 fps 成片到作品库，原文件不变。",
          "Up to "+limit+" / 120 s. Import locally and save a separate 24 fps gallery video. The original stays unchanged.")+
       (cloud?tr("\n下一步核对云端任务，确认后才上传。","\nReview the cloud job before any remote upload."):"")))return;
@@ -1541,7 +1555,7 @@ function bindExternalRelay() {
     try{
       const source=await uploadRefFile(file);
       if(key!==videoCloud.selectionKey())throw Error(tr("运行环境已改变，未提交。请重新选择视频。","Environment changed. Nothing queued. Select the file again."));
-      await queueRelayVideo(source);
+      await queueRelayVideo(source,output);
     }catch(error){toast(error.message,"error")}
     finally{button.disabled=false;label()}
   };

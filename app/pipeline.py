@@ -131,6 +131,20 @@ def probe(path):
     audio = any(s["codec_type"] == "audio" for s in data["streams"])
     return video, duration, audio
 
+RELAY_OUTPUTS={"1080p":(1920,1080),"2K":(2560,1440),"4K":(3840,2160),"8K":(7680,4320)}
+
+def relay_size(preset,w,h):
+    require(isinstance(preset,str) and preset in RELAY_OUTPUTS,"不支持的超分导出尺寸")
+    x,y=RELAY_OUTPUTS[preset]
+    if h>w:x,y=y,x
+    ratio=min(x/w,y/h)
+    return [max(2,2*round(v*ratio/2)) for v in (w,h)]
+
+def relay_video_args(size):
+    w,h=size
+    return ["-vf",f"scale={w}:{h}:flags=lanczos,setsar=1","-c:v","libx264",
+            "-threads","4","-preset","veryfast","-crf","15","-pix_fmt","yuv420p"]
+
 def relay_probe(path):
     video,duration,audio=probe(path)
     require(video and 0<duration<=120 and round(duration*24)>0,"RelayVSR 需要可读取的视频，最长 120 秒")

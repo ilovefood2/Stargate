@@ -30,6 +30,14 @@ class ModelRoutes(unittest.TestCase):
             with patch.dict(mp.DEFAULTS,defaults):
                 self.assertEqual(mp.describe({})["decoder"]["bytes"],0)
 
+    def test_relay_output_sizes(self):
+        for key,size in (("1080p",[1920,1080]),("2K",[2560,1440]),("4K",[3840,2160]),("8K",[7680,4320])):
+            self.assertEqual(jobs.g.relay_size(key,640,360),size)
+            self.assertEqual(jobs.g.relay_size(key,360,640),size[::-1])
+        self.assertEqual(jobs.g.relay_size("4K",640,480),[2880,2160])
+        for key in ("10K",0,[]):
+            with self.assertRaises(ValueError):jobs.g.relay_size(key,640,360)
+
     def test_external_relay_route(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(jobs,"UPLOADS",Path(tmp)), \
              patch.object(mp,"read",return_value={}),patch.dict(mp.DEFAULTS,{k:Path(tmp)/k for k in ("relay","decoder")}):

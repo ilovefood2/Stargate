@@ -30,7 +30,14 @@ async function choose(name){
   target="hyperstack";await choose("second.mov");
   assert.deepEqual(imports,["外部.MP4","second.mov"]);
   assert.deepEqual(JSON.parse(JSON.stringify(jobs)),["local","hyperstack"].map(t=>[t,{mode:"viggle_2x",source_video:id,seed:-1}]));
+  const size=w.$("relayOutput");
+  assert.deepEqual(Array.from(size.options,x=>x.value),["2x","1080p","2K","4K","8K"]);
+  for(const preset of ["1080p","2K","4K","8K"]){
+    size.value=preset;await choose("target.mp4");
+    assert.equal(jobs.at(-1)[1].relay_output,preset);
+    assert.equal(jobs.at(-1)[0],"hyperstack");
+  }
   onImport=()=>target="local";await choose("race.mp4");
-  assert.match(errors.at(-1),/Environment changed/);assert.equal(jobs.length,2);
+  assert.match(errors.at(-1),/Environment changed/);assert.equal(jobs.length,6);
   console.log("PASS external picker, cancel, validation, local/cloud and selection guard");
 })().catch(e=>{console.error(e);process.exitCode=1});

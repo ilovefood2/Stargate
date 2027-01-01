@@ -744,9 +744,12 @@ def render(s,expected,dest):
             audio_args=["-c:a","copy"]
             if mode=="viggle_2x" and s["audio"] and Path(s["source"]).name!="video.mp4":
                 audio_args=["-af","asetpts=PTS-STARTPTS,apad","-c:a","aac","-b:a","256k","-t",str(s["frames"]/24)]
+            size=s.get("relay_size")
+            video_args=g.relay_video_args(size) if size and size!=[s["width"],s["height"]] else ["-c:v","copy"]
             g.ff("-i",tmp/"native.mp4","-i",s["source"],"-map","0:v:0","-map","1:a:0?",
-                 "-c:v","copy",*audio_args,"-movflags","+faststart",out)
+                 *video_args,*audio_args,"-movflags","+faststart",out)
             info,duration,sound=g.probe(out)
+            require(not size or [info["width"],info["height"]]==size,"超分导出尺寸不符")
             require(abs(duration-s["seconds"])<.065 and sound==s["audio"],"放大结果时长或声音不符")
             out.replace(dest/"video.mp4")
             return

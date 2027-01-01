@@ -392,6 +392,9 @@ def prepare(body, media):
         if spec.get("api_kind"):
             import deepinfra
             review=deepinfra.review(spec,review)
+        if spec.get("relay_size"):
+            w,h=spec["relay_size"]
+            review["notes"].append(f"超分后本机等比导出 / Final export on Mac · {w} × {h}")
     ticket = secrets.token_urlsafe(24)
     with LOCK:
         now = time.monotonic()

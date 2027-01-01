@@ -355,6 +355,17 @@ class Workbench(unittest.TestCase):
             self.assertTrue((out/"image.png").is_file())
             self.assertEqual(self.received[-1]["parts"][0]["image_engine"],engine)
 
+    def test_relay_output_review_and_import(self):
+        self.samples()
+        body=request("viggle_2x",source_video=self.movie,relay_output="1080p")
+        review=cloud.prepare(body,jobs.media)
+        self.assertIn("1620 × 1080"," ".join(review["notes"]))
+        cloud.consume(review["ticket"])
+        out=self.render(body)
+        self.assertEqual(self.received[-1]["parts"][0]["width"],384)
+        v,d,a=g.probe(out/"video.mp4")
+        self.assertEqual((v["width"],v["height"],d,a),(1620,1080,4.5,True))
+
     def test_external_relay_import(self):
         self.samples()
         original=(self.root/self.movie).read_bytes()

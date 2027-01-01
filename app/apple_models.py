@@ -211,7 +211,7 @@ def footage(path,limit,short=0):
     require(n>=5,'源视频过短')
     return data[:n]
 
-def encode(dest,blocks,audio=None):
+def encode(dest,blocks,audio=None,relay_size=None):
     proc=None
     n=0
     try:
@@ -221,7 +221,13 @@ def encode(dest,blocks,audio=None):
                 h,w=frames.shape[1:3]
                 cmd=['ffmpeg','-v','error','-n','-f','rawvideo','-pix_fmt','rgb24','-s',f'{w}x{h}','-r','24','-i','pipe:0']
                 video_path=dest/('picture.mp4' if audio else 'native.mp4')
-                cmd+=['-c:v','libx264','-preset','fast','-crf','15','-pix_fmt','yuv420p','-movflags','+faststart',str(video_path)]
+                if relay_size and relay_size!=[w,h]:
+                    from pipeline import relay_video_args
+                    cmd+=relay_video_args(relay_size)
+                    w,h=relay_size
+                    print(f'STAGE RelayVSR · 导出 {w} × {h}',flush=True)
+                else:cmd+=['-c:v','libx264','-preset','fast','-crf','15','-pix_fmt','yuv420p']
+                cmd+=['-movflags','+faststart',str(video_path)]
                 proc=sp.Popen(cmd,stdin=sp.PIPE)
             for f in frames:
                 require(bool(torch.isfinite(f).all()),'模型输出非有限值')
@@ -266,7 +272,7 @@ def upscale(s,dest):
                 offset+=count
                 batch=batch[-1:]
         if batch:yield block()
-    encode(dest,render(),s['source'] if a else None)
+    encode(dest,render(),s['source'] if a else None,s.get('relay_size'))
 
 def free():
     mm.unload_all_models()

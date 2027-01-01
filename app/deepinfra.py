@@ -127,5 +127,8 @@ def render(s,expected,dest):
         info,length,sound=g.probe(native)
         require(info and length>0 and abs(length-s["seconds"])<.2,"请检查 DeepInfra 返回的视频时长")
         if kind=="scale":
-            g.ff("-i",native,"-i",s["source"],"-map","0:v:0","-map","1:a:0?","-c","copy",dest/"video.mp4")
+            size=s.get("relay_size")
+            video_args=g.relay_video_args(size) if size and size!=[info["width"],info["height"]] else ["-c:v","copy"]
+            g.ff("-i",native,"-i",s["source"],"-map","0:v:0","-map","1:a:0?",*video_args,
+                 "-c:a","aac" if size else "copy",dest/"video.mp4")
         else:g.export(native,dest/"video.mp4",s["quality"],min(length,s["seconds"]),s.get("soundtrack"),mute=s["mute"],crf=s["crf"])

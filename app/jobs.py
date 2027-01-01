@@ -252,7 +252,11 @@ def resolve(data, *, remote=False, cloud_sheet=False):
     require(type(crf) is int and crf in (0,8,12,14,16,20),"成片 CRF 无效")
     spec=dict(mode=mode,seed=seed,quality=quality,crf=crf)
     if mode=="viggle_2x":
-        return dict(spec,backend="mps",source=relay_source(p["source_video"]),relay=chosen("relay"),decoder=chosen("decoder"))
+        source=relay_source(p["source_video"])
+        if "relay_output" in p:
+            info,_,_=g.relay_probe(source)
+            spec["relay_size"]=g.relay_size(p["relay_output"],info["width"],info["height"])
+        return dict(spec,backend="mps",source=source,relay=chosen("relay"),decoder=chosen("decoder"))
     models,clips,vaes,loras=catalog(cfg)
     if remote:
         import colab_workbench as wb
