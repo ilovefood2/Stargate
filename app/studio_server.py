@@ -1037,6 +1037,8 @@ def main():
     global asset_session
     for d in (HISTORY,UPLOADS,mp.WEIGHTS):d.mkdir(exist_ok=True,parents=True)
     asset_session=asset_trash.SessionLease(RT)
+    import ssh_node
+    private_profiles=ssh_node.session_profiles()
     page("index.html")
     http=ThreadingHTTPServer(("127.0.0.1",0),Handler)
     parent=os.getppid()
@@ -1060,4 +1062,5 @@ def main():
             except sp.TimeoutExpired:pass
         with guard:queue_renderer.close()
         if asset_session:asset_session.close();asset_session=None
+        ssh_node.close_session_profiles(private_profiles)
 if __name__=="__main__":main()

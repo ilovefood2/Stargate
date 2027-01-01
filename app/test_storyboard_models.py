@@ -15,6 +15,8 @@ import pipeline as g
 import ssh_node
 import storyboard_queue as queue
 import video_models as vm
+from test_storyboard_queue import link_for
+import storyboard_resources as sr
 
 
 class Board(unittest.TestCase):
@@ -36,8 +38,8 @@ class Board(unittest.TestCase):
         for ctx in (patch.dict(queue.PENDING,{},clear=True),patch.dict(cloud.PENDING,{},clear=True),
                     patch.object(cloud,"status",return_value=dict(installed={"hyperstack":True})),
                     patch.object(ssh_node,"options",side_effect=lambda cfg:dict(cfg)),
-                    patch.object(ssh_node,"lookup",return_value=dict(uuid="mock",target={"address":"node.example","port":22})),
-                    patch.object(ssh_node,"saved",return_value={"cards":[dict(uuid="mock",gpu="H100",total=81920)]}),
+                    patch.object(ssh_node,"lookup",side_effect=link_for),
+                    patch.object(ssh_node,"saved",return_value={"cards":[dict(uuid=link_for(self.cfg)["uuid"],gpu="H100",total=81920)]}),
                     patch.object(ssh_node,"storage_preflight",return_value={"ready":True,"free":800<<30}),
                     patch.object(model_paths,"read",return_value={}),patch.object(model_paths,"CONFIG",root/"models.json"),
                     patch.multiple(jobs,HISTORY=history,UPLOADS=runtime),patch.object(g,"RUNTIME",runtime)):
@@ -108,7 +110,7 @@ class Board(unittest.TestCase):
         return request
     def test_ltx_exact_three_shots_one_scope_and_merge(self):
         request=self.exact_ltx_batch()
-        with patch.object(ssh_node,"licensed_preflight",return_value={"ready":True}),patch.object(ssh_node,"saved",return_value={"cards":[dict(uuid="mock",gpu="A6000",total=46068,free=46000,driver=570)]}):
+        with patch.object(ssh_node,"licensed_preflight",return_value={"ready":True}),patch.object(ssh_node,"saved",return_value={"cards":[dict(uuid=link_for(self.cfg)["uuid"],gpu="A6000",total=46068,free=46000,driver=570)]}):
             review=queue.command(self.server,request)
             self.assertEqual((review["count"],review["paid_count"],review["executions"]),(3,3,3))
             self.assertEqual(review["download_gb"],0);self.assertEqual(review["max_download_gb"],0)
@@ -123,7 +125,7 @@ class Board(unittest.TestCase):
             self.assertEqual((v["width"],v["height"],v["nb_frames"],v["avg_frame_rate"],a),(1280,720,"241","24/1",False))
     def test_ltx_wrong_frame_count_stops_batch(self):
         request=self.exact_ltx_batch();self.bad_exact=True
-        with patch.object(ssh_node,"licensed_preflight",return_value={"ready":True}),patch.object(ssh_node,"saved",return_value={"cards":[dict(uuid="mock",gpu="A6000",total=46068,free=46000,driver=570)]}):
+        with patch.object(ssh_node,"licensed_preflight",return_value={"ready":True}),patch.object(ssh_node,"saved",return_value={"cards":[dict(uuid=link_for(self.cfg)["uuid"],gpu="A6000",total=46068,free=46000,driver=570)]}):
             review=queue.command(self.server,request);queue.command(self.server,dict(op="confirm",ticket=review["ticket"],licenses=[0,1,2]))
             until=time.monotonic()+20
             while time.monotonic()<until:
@@ -199,7 +201,7 @@ class Board(unittest.TestCase):
         self.assertFalse(self.calls)
         reviewed=queue.command(self.server,self.request("ltx",[1.25,2.5]))
         batch=self.finish(reviewed,[0,1])
-        self.assertNotIn("license_user_region",queue.path(self.server).read_text())
+        self.assertNotIn("license_user_region",queue.path(self.server,sr.resource(self.cfg)).read_text())
         self.assertEqual(len(batch["shots"]),2)
 
     def h3(self,model,times):
@@ -281,7 +283,8 @@ class Board(unittest.TestCase):
             return dict(status="done",owned=True)
         self.server.job_status=stop_after
         _,record,_=queue.PENDING[review["ticket"]]
-        queue.run(self.server,record,queue.acquire(self.server))
+        record["owner_session"]=self.server.QUEUE_OWNER_ID
+        queue.run(self.server,record,queue.acquire(self.server,record["resource"]))
         self.assertEqual(len(self.calls),1)
         self.assertEqual(record["status"],"stopped")
         self.assertEqual(record["shots"][0]["status"],"stopped")

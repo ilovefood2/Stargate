@@ -52,7 +52,10 @@ with tempfile.TemporaryDirectory(prefix="sg-board-fixture-") as tmp:
             record.write_text(json.dumps(foreign))
             before=record.read_bytes()
             for _ in range(2):
-                observed=api({"op":"status"})["batch"]
+                data=api({"op":"status","cloud":{"provider":"local"}})
+                assert data["batch"]["id"]==state["id"] and data["batch"]["status"]=="done"
+                assert data["conflict"]=="legacy_unknown"
+                observed=data["other_batches"][0]
                 assert observed["status"]=="running" and observed["owner_local"] is False
                 assert observed["shots"][0]["job_local"] is False and observed["shots"][0]["progress"] is None
                 with urllib.request.urlopen(base+"api/job/"+fake,timeout=10) as response:

@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import stat
+import secrets
 
 import pipeline as g
 from pipeline import require
@@ -29,23 +31,66 @@ def identity(provider):
     return HYPERSTACK_IDENTITY if provider=="hyperstack" else IDENTITY
 
 
-def profile_path(provider):
+def profile_parts(provider):
     require(provider in PROVIDERS,"未知 SSH 平台")
-    if provider!="hyperstack":return PROFILE
-    # Optional private, explicitly selected per-process profile for two
-    # simultaneous app instances. Only an opaque ID within the existing local
-    # runtime is accepted; no MCP argument can choose a path or change the
-    # default profile. SSH identity and pinned-host checks remain identical.
-    session=os.environ.get("STARGATE_HYPERSTACK_SESSION","")
-    if not session:return HYPERSTACK_PROFILE
-    require(re.fullmatch(r"[a-f0-9]{32}",session),"无效的 Hyperstack 会话编号")
-    directory=HYPERSTACK_PROFILE.parent/"hyperstack-sessions"
+    if provider=="hyperstack":return HYPERSTACK_PROFILE,"STARGATE_HYPERSTACK_SESSION","hyperstack-sessions"
+    return PROFILE,"STARGATE_DEEPINFRA_SESSION","deepinfra-sessions"
+
+
+def profile_path(provider):
+    base,env,folder=profile_parts(provider)
+    session=os.environ.get(env,"")
+    if not session:return base
+    require(re.fullmatch(r"[a-f0-9]{32}",session),"无效的 SSH 会话编号")
+    directory=base.parent/folder
     require(directory.is_dir() and not directory.is_symlink() and directory.stat().st_uid==os.getuid()
-            and not directory.stat().st_mode&0o077,"Hyperstack 会话目录必须是本机用户的私有目录")
+            and not directory.stat().st_mode&0o077,"SSH 会话目录必须是本机用户的私有目录")
     path=directory/(session+".json")
     require(not path.is_symlink() and (not path.exists() or path.is_file() and path.stat().st_uid==os.getuid()
-            and not path.stat().st_mode&0o077),"Hyperstack 会话配置必须是本机用户的私有普通文件")
+            and not path.stat().st_mode&0o077),"SSH 会话配置必须是本机用户的私有普通文件")
     return path
+
+
+def session_profiles():
+    """Isolate this server's verified targets, without changing defaults.
+
+    The initial choice still starts on Mac. A prior verified default may
+    seed the private editor configuration, but a new probe changes only
+    this window's profile. Explicitly supplied sessions are not overwritten.
+    """
+    owned=[]
+    for provider in PROVIDERS:
+        base,env,folder=profile_parts(provider)
+        if os.environ.get(env):
+            profile_path(provider);g.CLEAN[env]=os.environ[env];continue
+        prior=None
+        try:
+            st=base.lstat()
+            if stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and not st.st_mode&0o077 and st.st_size<32768:
+                prior=normalize(json.loads(base.read_text()),provider)
+        except (OSError,ValueError,TypeError,KeyError):pass
+        directory=base.parent/folder
+        directory.mkdir(mode=0o700,exist_ok=True)
+        require(directory.is_dir() and not directory.is_symlink() and directory.stat().st_uid==os.getuid()
+                and not directory.stat().st_mode&0o077,"SSH 会话目录必须为私有目录")
+        session=secrets.token_hex(16)
+        path=directory/(session+".json")
+        if prior is not None:
+            fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+            with os.fdopen(fd,"w") as f:json.dump(prior,f)
+        os.environ[env]=session;g.CLEAN[env]=session
+        owned.append((env,session,path))
+    return owned
+
+
+def close_session_profiles(owned):
+    for env,session,path in owned:
+        if os.environ.get(env)==session:
+            try:
+                st=path.lstat()
+                if stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and not st.st_mode&0o077:path.unlink()
+            except OSError:pass
+            os.environ.pop(env,None);g.CLEAN.pop(env,None)
 
 
 def key_ready(provider="deepinfra_ssh"):

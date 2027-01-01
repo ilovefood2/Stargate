@@ -535,6 +535,7 @@ const stargateBoard = (() => {
   let folders={}, folder="", checking=false;
   let merge = true, relay = false, vary = false, batch = null, working = false, result = "";
   let lastBatch=null,viewingBatch=false,batchTimer=0,pollingBatch=false,boardRows=null;
+  let foreignBatches=[],scopeConflict="",batchRevision=0,unresolved=null;
   const live=b=>b&&["queued","running","stopping"].includes(b.status);
   const message = (text,bad=false) => {
     const status = $("sbNote");
@@ -588,7 +589,7 @@ const stargateBoard = (() => {
       Object.entries(views).map(([k,t])=>'<button data-tab="'+k+'" aria-pressed="'+(k===tab)+'">'+tr(...t)+'</button>').join("")+
       '</nav>'+(view==="shots"?'<div id="sbImportTools"><input hidden type="file" id="sbFile" accept=".md,.markdown,.txt,.zip,application/zip">'+
         button("sbRead","导入分镜…","Import shots…",true)+'<small id="sbImportHint"></small>'+
-        button("sbBatchHistory","查看上次批次","View last batch")+'</div>':"")+
+        button("sbBatchHistory","查看上次批次","View last batch")+'</div><p id="sbForeignNotice" hidden role="status"></p>':"")+
       button("sbClose","关闭","Close")+'</header><div id="sbTools"></div><div id="sbList"></div>'+
       '<footer><span id="sbNote" role="status"></span><div id="sbActions"></div></footer>';
     $("sbClose").onclick = ()=>dialog.close();
@@ -611,6 +612,7 @@ const stargateBoard = (() => {
     if(view==="shots")await recoverBatch();
     show(view);
     if (!dialog.open) dialog.showModal();
+    if(view==="shots"){clearTimeout(batchTimer);batchTimer=setTimeout(recoverBatch,1800)}
     if(view==="gallery")drawGallery();
     const [list,stats,groups] = await Promise.all([post({op:"list"}),post({op:"timings"}),post({op:"folders"})]);
     folders=groups.folders||{};
@@ -939,6 +941,24 @@ const stargateBoard = (() => {
     player.pause();player.onloadedmetadata=player.ontimeupdate=null;
     player.removeAttribute("src");player.hidden=true;
   }
+  function scopeRequest(id=null){
+    return typeof videoCloud.storyboardScope==="function"?{op:"status",cloud:videoCloud.storyboardScope(),...(id?{id}:{})}:{op:"status"};
+  }
+  function blockedByScope(){
+    return !!unresolved||!!scopeConflict&&!rows.filter(r=>r.checked).every(r=>r.pass);
+  }
+  function updateForeignNotice(){
+    const note=$("sbForeignNotice");
+    if(!note)return;
+    const others=foreignBatches.filter(b=>b.id!==batch?.id);
+    const text=others.map(b=>[b.provider,b.gpu,b.shots.filter(s=>s.status==="done").length+"/"+b.count].filter(Boolean).join(" · ")).join(" | ");
+    const reason=scopeConflict==="same_node"?tr("所选物理节点忙，等待其完成再提交；仍可导入、编辑。","Selected physical node is busy. Import/edit now, queue after it finishes."):
+      scopeConflict==="legacy_unknown"?tr("旧版批次的节点尚未核实。仍可导入编辑，核实后才能提交。","Legacy batch node is not verified. Import/edit now; verify the node before submitting."):
+      scopeConflict==="unverified_node"?tr("请先选择并验证独立计算节点。","Select and verify a separate compute node first."):"";
+    note.textContent=(text?tr("其他工作台独立批次：","Other workbench batches: ")+text+" · "+tr("不影响本机编辑。","Local editing remains available."):"")+(reason?" "+reason:"")+
+      (unresolved?" "+tr("上一次提交回执尚未确认。正在仅查询原批次，勿重复生成。","Previous submission receipt is uncertain. Checking the exact batch only; do not submit again."):"");
+    note.hidden=!note.textContent;
+  }
   function syncImport(){
     const read=$("sbRead"),hint=$("sbImportHint");
     if(!read||!hint)return;
@@ -948,6 +968,8 @@ const stargateBoard = (() => {
     hint.textContent=busy?tr("当前批次已锁定，结束后可导入。","Batch locked. Import after it ends."):tr("MD / TXT / ZIP","MD / TXT / ZIP");
     const history=$("sbBatchHistory");
     if(history)history.hidden=!lastBatch||busy||viewingBatch;
+    updateForeignNotice();
+    const submit=$("sbSubmit");if(submit)submit.disabled=!draft||!rows.some(r=>r.checked)||busy||blockedByScope();
   }
   function edit() {
     if(batch){drawBatch();return;}
@@ -981,11 +1003,11 @@ const stargateBoard = (() => {
     } else relay=false;
     $("sbJoin").onchange=e=>merge=e.target.checked;
     $("sbSubmit").onclick=safe(async()=>{
-      if (batch || checking) return;
+      if (batch || checking || blockedByScope()) return;
       checking=true;syncImport();$("sbSubmit").disabled=true;
       try { await run(); } finally {
         checking=false;syncImport();
-        if(tab==="shots"&&$("sbSubmit"))$("sbSubmit").disabled=!draft||!rows.some(r=>r.checked)||!!batch;
+        if(tab==="shots"&&$("sbSubmit"))$("sbSubmit").disabled=!draft||!rows.some(r=>r.checked)||!!batch||blockedByScope();
       }
     });
     $("sbCopy").onclick=safe(async()=>{
@@ -1119,7 +1141,7 @@ const stargateBoard = (() => {
       edit();$("sbList").scrollTop=0;
     }finally{
       checking=false;tools.inert=list.inert=false;syncImport();
-      if(dialog.open&&tab==="shots"&&$("sbSubmit"))$("sbSubmit").disabled=!draft||!rows.some(r=>r.checked)||!!batch;
+      if(dialog.open&&tab==="shots"&&$("sbSubmit"))$("sbSubmit").disabled=!draft||!rows.some(r=>r.checked)||!!batch||blockedByScope();
     }
   }
   async function readFile(file) {
@@ -1150,7 +1172,7 @@ const stargateBoard = (() => {
     message(tr("已选 ","Selected ")+picked.length+" / "+rows.length+total+
       (eta?tr(" · 按历史估算约 "+eta+" 分钟"," · Est. "+eta+" min based on history"):"")+
       (result?" · "+result:" · "+tr("留空沿用工作台设置","Leave fields blank to inherit current settings")));
-    $("sbSubmit").disabled=!draft||!picked.length||!!batch||checking;
+    $("sbSubmit").disabled=!draft||!picked.length||!!batch||checking||blockedByScope();
     if($("sbBulk"))$("sbBulk").disabled=!draft||!picked.length||!!batch||checking;
   }
   function drawRows() {
@@ -1239,7 +1261,7 @@ const stargateBoard = (() => {
     return response.job_id;
   }
   async function run() {
-    if (batch) return;
+    if (batch||blockedByScope()) return;
     if(window.videoPresetPreview?.pending?.())throw Error(window.videoPresetPreview.reason());
     const chosen=rows.filter(r=>r.checked);
     if (!chosen.length) return;
@@ -1273,7 +1295,7 @@ const stargateBoard = (() => {
     return reviewEntries(entries,chosen,merge,relay);
   }
   async function queueLong(body){
-    if(batch||checking)fail("已有分镜批次正在运行或核对","A batch is running or under review");
+    if(batch||checking||unresolved)fail("已有分镜批次正在运行或核对","A batch is running or under review");
     checking=true;
     try{
       const entry={model:body.model,params:body.params,index:0,title:tr("长镜头","Long shot"),
@@ -1286,18 +1308,29 @@ const stargateBoard = (() => {
   async function reviewEntries(entries,chosen,join,chain){
     const request=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
     const report=await videoCloud.prepareStoryboard({op:"prepare",request,shots:entries,merge:join,relay:chain});
-    if(report.batch){viewingBatch=true;applyBatch(report.batch);if(tab==="shots"&&dialog.open)drawBatch();return;}
+    if(report.batch){viewingBatch=true;++batchRevision;applyBatch(report.batch);if(tab==="shots"&&dialog.open)drawBatch();return;}
     if(!await approveBatch(report)){
       await batchPost({op:"discard",ticket:report.ticket});message(tr("已取消，未提交任务","Cancelled. Nothing submitted."));return;
     }
     // A failed review/transport must not uncheck unrelated later drafts.
     boardRows=chosen?{id:request,chosen}:null;
     const approvals=[...new Set(report.shots.filter(s=>s.needs_license).map(s=>s.index))];
-    const {batch:submitted}=await batchPost({op:"confirm",ticket:report.ticket,...(approvals.length?{licenses:approvals}:{})});
+    let submitted;
+    try{
+      const scope=typeof videoCloud.storyboardScope==="function"?(entries.every(x=>x.pass)?{provider:"local"}:videoCloud.storyboardScope()):undefined;
+      ({batch:submitted}=await batchPost({op:"confirm",ticket:report.ticket,...(approvals.length?{licenses:approvals}:{}),...(scope!==undefined?{scope}:{})}));
+      if(!submitted?.id||submitted.id!==request)throw Error("Missing exact batch receipt");
+    }catch(e){
+      // Even an error response may arrive after admission. Reconcile the
+      // exact original ticket; the backend can only look up or abandon an
+      // unsubmitted review, never submit compute.
+      unresolved={id:request,ticket:report.ticket,error:e.message};++batchRevision;
+      syncImport();clearTimeout(batchTimer);batchTimer=setTimeout(recoverBatch,1000);
+      throw Error(tr("提交回执未确认，正在查询原批次。不会重复提交。","Submission receipt uncertain. Checking the exact batch; nothing is resubmitted."));
+    }
     window.videoModelStudio?.afterSubmit?.();
-    if(!submitted?.id)throw Error(tr("未返回批量编号，请重新打开分镜核对，勿重复提交","No batch ID returned. Reopen storyboard to verify before retrying."));
     viewingBatch=true;
-    applyBatch(submitted);
+    ++batchRevision;applyBatch(submitted);
     if(tab==="shots"&&dialog.open)drawBatch();
     return submitted.id;
   }
@@ -1393,12 +1426,14 @@ const stargateBoard = (() => {
       if(shot.output){const view=document.createElement("button");view.textContent=tr("预览","Preview");view.onclick=()=>preview(shot.output);card.append(view)}
       $("sbList").append(card);
     }
-    if(live(item)){
+    if(live(item)&&item.owner_local!==false){
       $("sbActions").innerHTML=button("sbPause","停止后续分镜","Stop after current shot")+button("sbCancelBatch","取消当前及后续","Cancel current & remaining");
       $("sbPause").disabled=item.status==="stopping";
       $("sbPause").onclick=safe(async()=>{await batchPost({op:"stop",id:item.id,mode:"after"});message(tr("本镜结束后停止","Stopping after current shot"));$("sbPause").disabled=true});
       $("sbCancelBatch").onclick=safe(async()=>{if(!confirm(tr("取消正在执行的任务并停止全部后续分镜？","Cancel the current render and stop all remaining shots?")))return;
         await batchPost({op:"stop",id:item.id,mode:"now"});message(tr("取消中…","Cancelling…"))});
+    }else if(live(item)){
+      $("sbActions").textContent=tr("此批次由原工作台管理。","This batch is controlled by its original workbench.");
     }else{
       $("sbActions").innerHTML=button("sbBatchBack","返回分镜编辑","Back to editing",true);
       $("sbBatchBack").onclick=()=>edit();
@@ -1442,10 +1477,46 @@ const stargateBoard = (() => {
   }
   async function recoverBatch(){
     if(pollingBatch)return;pollingBatch=true;
-    try{const response=await batchPost({op:"status"});if(response&&"batch" in response)applyBatch(response.batch)}
-    catch(e){if(batch){clearTimeout(batchTimer);batchTimer=setTimeout(recoverBatch,3000);message(tr("暂时无法读取批量状态，后台队列未重投","Batch status temporarily unavailable; no jobs resubmitted."),true)}}
-    finally{pollingBatch=false}
+    const revision=batchRevision,requested=unresolved?.id||batch?.id||null,selection=JSON.stringify(scopeRequest());
+    try{
+      if(unresolved){
+        const pending=unresolved,answer=await batchPost({op:"receipt",id:pending.id,ticket:pending.ticket});
+        if(revision!==batchRevision||unresolved!==pending)return;
+        if(answer.batch?.id===pending.id){
+          unresolved=null;++batchRevision;window.videoModelStudio?.afterSubmit?.();viewingBatch=true;applyBatch(answer.batch);
+        }else if(answer.not_submitted===true){
+          unresolved=null;++batchRevision;boardRows=null;
+          message(tr("已核实原批次未提交；未产生新任务。","Confirmed the original batch was not submitted; no new jobs.")+" "+(pending.error||""),true);
+        }
+        syncImport();return;
+      }
+      const response=await batchPost(scopeRequest(requested));
+      if(revision!==batchRevision||selection!==JSON.stringify(scopeRequest()))return;
+      if(response&&"batch" in response){
+        if("other_batches" in response){
+          foreignBatches=response.other_batches||[];scopeConflict=response.conflict||"";
+          const item=response.batch;
+          if(unresolved&&item?.id===unresolved.id){
+            unresolved=null;window.videoModelStudio?.afterSubmit?.();viewingBatch=true;applyBatch(item);
+          }else if(!unresolved){
+            // An exact live pointer survives a late empty/unrelated reply.
+            // Never unlock it based on another node's completion.
+            if(!batch&&!item&&response.history_batch){
+              // Explicit history remains available after reopening a new
+              // session; never render it automatically over the new draft.
+              lastBatch=response.history_batch;syncImport();
+            }else if(!batch||item?.id===batch.id)applyBatch(item);
+          }
+        }else applyBatch(response.batch); // old fixture/client compatibility
+        syncImport();
+      }
+    }catch(e){if(batch||unresolved){message(tr("暂时无法读取原批量状态，后台队列未重投","Exact batch status unavailable; nothing resubmitted."),true)}}
+    finally{
+      pollingBatch=false;clearTimeout(batchTimer);batchTimer=0;
+      if(batch||unresolved||foreignBatches.length||scopeConflict||dialog.open&&tab==="shots")batchTimer=setTimeout(recoverBatch,1800);
+    }
   }
+  window.addEventListener("computechange",()=>{scopeConflict="";syncImport();recoverBatch()});
   async function loadText(text) {
     if(batch || checking) fail("请等待当前分镜结束","Wait for the active storyboard");
     const data=parse(text);

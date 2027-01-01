@@ -437,6 +437,31 @@ sys.exit("do not forward worker diagnostics")
         self.assertEqual(p.stdout.read(),b"SG_ERROR changed\n")
 
 class SessionProfile(unittest.TestCase):
+    def test_automatic_window_profiles_do_not_replace_default_or_other_window(self):
+        import ssh_node as n
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);base=root/"hyperstack.json";deep=root/"deepinfra.json"
+            initial=n.normalize(dict(target=dict(address="user@first.invalid",port=22,fingerprint=FP),python="3.12.1",disk=100<<30,
+                cards=[dict(gpu="A6000",index=0,uuid=UUID,driver=580,total=46068,free=45000)]),"hyperstack")
+            base.write_text(json.dumps(initial));base.chmod(0o600)
+            with patch.object(n,"HYPERSTACK_PROFILE",base),patch.object(n,"PROFILE",deep),patch.dict(os.environ,{"STARGATE_HYPERSTACK_SESSION":"","STARGATE_DEEPINFRA_SESSION":""}),patch.dict(n.g.CLEAN,{},clear=False):
+                a=n.session_profiles();path_a=n.profile_path("hyperstack")
+                try:
+                    self.assertEqual(n.saved("hyperstack"),initial);self.assertNotEqual(path_a,base)
+                    changed=dict(initial,target=dict(initial["target"],address="user@other.invalid"))
+                    changed=n.normalize(changed,"hyperstack");path_a.write_text(json.dumps(changed))
+                    self.assertEqual(n.saved("hyperstack"),changed)
+                    with patch.dict(os.environ,{"STARGATE_HYPERSTACK_SESSION":"","STARGATE_DEEPINFRA_SESSION":""}),patch.dict(n.g.CLEAN,{},clear=False):
+                        b=n.session_profiles();path_b=n.profile_path("hyperstack")
+                        try:
+                            self.assertNotEqual(path_a,path_b);self.assertEqual(n.saved("hyperstack"),initial)
+                            self.assertEqual(json.loads(path_a.read_text()),changed)
+                        finally:n.close_session_profiles(b)
+                    self.assertEqual(json.loads(base.read_text()),initial)
+                    self.assertTrue(path_a.exists())
+                finally:n.close_session_profiles(a)
+                self.assertFalse(path_a.exists());self.assertTrue(base.exists())
+
     def test_session_cannot_overwrite_default_or_select_arbitrary_path(self):
         import os,tempfile
         from pathlib import Path

@@ -17,6 +17,7 @@ from contextlib import ExitStack
 
 import asset_trash, cloud, duration, jobs, model_paths, pipeline as g, ssh_node, storyboard, work_hold
 import video_models as vm
+import storyboard_resources as sr
 from pipeline import require
 
 LOCK=threading.RLock()
@@ -29,8 +30,8 @@ FIXED={"hyperstack","deepinfra_ssh"}
 TAILS=(22,39,56)
 AUTO_MODES=("t2v","ref2v","i2v","flf2v")
 
-def path(server):return server.RT/"storyboard-batch.json"
-def lockfile(server):return server.RT/".storyboard-batch.lock"
+def path(server,resource=None):return sr.scoped_path(server,resource) if resource else server.RT/"storyboard-batch.json"
+def lockfile(server,resource=None):return sr.scoped_path(server,resource,lock=True) if resource else server.RT/".storyboard-batch.lock"
 def stopfile(server,batch):return server.RT/(".storyboard-stop-"+batch)
 
 def atomic(target,value):
@@ -42,19 +43,85 @@ def atomic(target,value):
     try:os.replace(name,target)
     finally:name.unlink(missing_ok=True)
 
-def read(server):
-    p=path(server)
+def read_path(p,scoped=False):
     if not p.exists() and not p.is_symlink():return None
     require(p.is_file() and not p.is_symlink() and p.stat().st_size<=LIMIT,"分镜队列记录无效")
     obj=json.loads(p.read_text())
     require(isinstance(obj,dict) and obj.get("schema")==1 and ID.fullmatch(obj.get("id","")),"分镜队列记录无效")
+    if scoped:require(sr.valid(obj.get("resource")) and obj["resource"]["key"]==p.stem,"分镜资源记录无效")
     return obj
 
-def acquire(server):
-    fd=os.open(lockfile(server),os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
-    try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    except BlockingIOError:os.close(fd);return None
-    return fd
+def read(server,resource=None):
+    return read_path(path(server,resource),scoped=resource is not None)
+
+def acquire(server,resource=None):
+    return sr.lock(lockfile(server,resource))
+
+def scoped_records(server,refresh=False):
+    rows=[]
+    for p in sr.record_paths(server):
+        r=read_path(p,scoped=True)
+        if r and refresh and r["status"] in LIVE:
+            fd=acquire(server,r["resource"])
+            if fd is not None:
+                try:
+                    # Read again under the actual resource lock; a previous
+                    # owner may have completed between discovery and lock.
+                    r=read(server,r["resource"])
+                    if r and r["status"] in LIVE:
+                        r["status"]="interrupted";r["message"]="工作台服务已结束；未自动重投剩余分镜，请核对作品后重新选择。"
+                        for shot in r["shots"]:
+                            if shot["status"] in ("queued","preparing","running"):shot.update(status="interrupted")
+                        save(server,r)
+                finally:os.close(fd)
+        if r:rows.append(r)
+    return rows
+
+def archive_path(server,batch,create=False):
+    require(type(batch) is str and ID.fullmatch(batch),"分镜批次编号无效")
+    base=sr.directory(server,create=create)/"history"
+    if create:base.mkdir(mode=0o700,exist_ok=True)
+    if base.exists() or base.is_symlink():
+        st=base.lstat()
+        require(base.is_dir() and not base.is_symlink() and st.st_uid==os.getuid() and not st.st_mode&0o077,"分镜历史目录无效")
+    return base/(batch+".json")
+
+def archive_terminal(server,r):
+    if r is None:return
+    require(r["status"] not in LIVE,"不能覆盖运行中的分镜")
+    destination=archive_path(server,r["id"],create=True)
+    if destination.exists():
+        require(read_path(destination)==r,"分镜历史记录冲突")
+    else:atomic(destination,r)
+
+def legacy_observation(server):
+    # Shared lock means no legacy exclusive renderer owns it, regardless of
+    # other new-version batches. Never rewrite the old journal.
+    fd=sr.legacy_shared(server)
+    try:
+        r=read(server)
+        if r and r["status"] in LIVE and fd is not None:
+            r=copy.deepcopy(r);r["status"]="interrupted";r["message"]="旧版工作台已结束；不会自动重投。"
+            for shot in r["shots"]:
+                if shot["status"] in ("queued","preparing","running"):shot.update(status="interrupted")
+        return r,fd is None
+    finally:
+        if fd is not None:os.close(fd)
+
+def legacy_guard(server,selected):
+    fd=sr.legacy_shared(server)
+    if fd is not None:return fd
+    # The locked old journal must identify a distinct pinned host/GPU.
+    # Cannot infer identity merely from provider/GPU marketing names.
+    sr.coexist(server,selected,read(server))
+    return None
+
+def assert_available(server,selected,rows):
+    owner=getattr(server,"QUEUE_OWNER_ID",None)
+    for r in rows:
+        if r["status"] not in LIVE:continue
+        require(not(owner and r.get("owner_session")==owner),"本窗口已有正在运行的分镜批次")
+        require(not sr.conflict(selected,r.get("resource")),"同一物理节点正在运行另一批次；可导入编辑，等待它完成后提交")
 
 def stamp(p):
     st=Path(p).stat()
@@ -89,36 +156,53 @@ def weight_signature(spec):
     return fingerprint(items)
 
 def save(server,rec):
-    # Only the owner can execute the in-memory plan. Other instances need
-    # progress and the media IDs for Trash protection, never copies of every
-    # split prompt, approval or render parameter. A crash cannot replay jobs.
-    atomic(path(server),journal(rec))
+    # Only the owner can execute the in-memory plan. Journal only media IDs
+    # and immutable resource identity, never full prompts/approval arguments.
+    x=rec.get("resource")
+    if x:sr.directory(server,create=True)
+    atomic(path(server,x),journal(rec))
 
 def journal(rec):
     ids=sorted({name for e in plans(rec) for name in e["assets"]}) if rec["status"] in LIVE else []
     return dict(rec,plans=ids)
-def status(server):
+
+_UNSET=object()
+def status(server,selected=_UNSET,requested=None):
     with LOCK:
-        r=read(server)
-        if not r:return {"batch":None}
-        if r["status"] in LIVE:
-            fd=acquire(server)
-            if fd is not None:
-                # A crashed or closed service cannot prove the last submitted
-                # render was not billed. Preserve results; never auto-replay.
-                try:
-                    # The prior owner may have completed after our first
-                    # read and before releasing its file lock. Re-read the
-                    # latest record under that lock; do not overwrite success.
-                    r=read(server)
-                    if not r:return {"batch":None}
-                    if r["status"] in LIVE:
-                        r["status"]="interrupted";r["message"]="工作台服务已结束；未自动重投剩余分镜，请核对作品后重新选择。"
-                        for shot in r["shots"]:
-                            if shot["status"] in ("queued","preparing","running"):shot.update(status="interrupted")
-                        save(server,r)
-                finally:os.close(fd)
-        return {"batch":public(server,r)}
+        records=scoped_records(server,refresh=True)
+        legacy,legacy_busy=legacy_observation(server)
+        owner=getattr(server,"QUEUE_OWNER_ID",None)
+        owned=[r for r in records if owner and r.get("owner_session")==owner]
+        candidates=owned or []
+        # Old no-selector clients can inspect a single project record.
+        # New UI always supplies a selection (possibly null/unverified).
+        if selected is _UNSET:
+            if legacy:records.append(legacy)
+            candidates=[r for r in records if r["status"] in LIVE] or owned or records
+            r=max(candidates,key=lambda v:v.get("created",0),default=None)
+            return {"batch":public(server,r) if r else None}
+        if legacy:records.append(legacy)
+        r=max(candidates,key=lambda v:(v["status"] in LIVE,v.get("created",0)),default=None)
+        if requested is not None:
+            require(type(requested) is str and ID.fullmatch(requested),"分镜批次编号无效")
+            r=next((v for v in records if v["id"]==requested),None) or read_path(archive_path(server,requested))
+        others=[public(server,x) for x in records if x["status"] in LIVE and (not r or x["id"]!=r["id"])]
+        message="";history=None
+        try:
+            cfg=None if selected=={"provider":"local"} else selected
+            if type(selected) is not dict or cfg and cfg.get("provider") not in FIXED:raise ValueError()
+            x=sr.resource(cfg)
+            if r is None:
+                history=max((v for v in records if v["status"] not in LIVE and "resource" in v and sr.conflict(x,v["resource"])),key=lambda v:v.get("created",0),default=None)
+            if any(v["status"] in LIVE and (not r or v["id"]!=r["id"]) and "resource" in v and sr.conflict(x,v["resource"]) for v in records):
+                message="same_node"
+            if legacy_busy:
+                known=sr.legacy_resource(server,legacy)
+                if known is None:message="legacy_unknown"
+                elif sr.conflict(x,known):message="same_node"
+        except (ValueError,KeyError,OSError,TypeError):
+            message="unverified_node" if others or legacy_busy else ""
+        return {"batch":public(server,r) if r else None,"other_batches":others,"conflict":message,"history_batch":public(server,history) if history else None}
 
 def public(server,r):
     rows=[]
@@ -144,7 +228,7 @@ def public(server,r):
             if not d["job_local"]:d["progress"]=None
         rows.append(d)
     return dict(id=r["id"],status="stopping" if r["status"] in LIVE and stopped(server,r) else r["status"],shots=rows,message=r.get("message",""),output=r.get("output",""),
-                owner_local=owner_local,count=len(rows),provider=(r.get("cloud") or {}).get("provider","local"),merge=r["merge"],relay=r["relay"])
+                owner_local=owner_local,count=len(rows),provider=(r.get("cloud") or {}).get("provider","local"),gpu=(r.get("cloud") or {}).get("gpu",""),merge=r["merge"],relay=r["relay"])
 
 def static_params(entry):
     p=copy.deepcopy(entry["params"])
@@ -331,14 +415,25 @@ def preflight(server,body):
     require(isinstance(raw,dict) and (raw=={"provider":"local"} or raw.get("provider") in FIXED and not raw.get("tela")),
             "批量云端只支持已验证的固定 Hyperstack / DeepInfra SSH 标准 CUDA 节点；动态 GPU 需单镜确认")
     cfg=ssh_node.options(raw) if raw["provider"]!="local" else None
-    with LOCK:
-        existing=read(server)
-        if existing and existing["id"]==body["request"]:return {"batch":public(server,existing)}
+    selected=sr.resource(cfg)
+    with LOCK,sr.admission(server):
+        records=scoped_records(server,refresh=True)
+        archived=read_path(archive_path(server,body["request"]))
+        if archived:records.append(archived)
+        for existing in records:
+            if existing["id"]==body["request"]:
+                require(existing["resource"]==selected,"分镜请求的节点已改变")
+                return {"batch":public(server,existing)}
         for token,(deadline,record,review) in list(PENDING.items()):
             if deadline<time.monotonic():PENDING.pop(token,None)
-            elif record["id"]==body["request"]:return review
-        fd=acquire(server)
-        require(fd is not None,"已有分镜批量在运行，请先查看队列")
+            elif record["id"]==body["request"]:
+                require(record["resource"]==selected,"分镜请求的节点已改变")
+                return review
+        assert_available(server,selected,records)
+        fd=legacy_guard(server,selected)
+        if fd is not None:os.close(fd)
+        fd=acquire(server,selected)
+        require(fd is not None,"同一物理节点已有分镜批量在运行")
         os.close(fd)
     rows=[];entries=[];checks={};models_seen={};estimated=0.;total_seconds=0.;count=0;max_download=0
     config_stamp=work_hold.stamp(model_paths.CONFIG)
@@ -449,7 +544,7 @@ def preflight(server,body):
     for e in entries:
         if e["piece"]==1:grouped.append(e)
         else:grouped[-1].setdefault("more",[]).append(e)
-    record=dict(schema=1,id=body["request"],status="queued",cloud=cfg,merge=body["merge"],relay=body["relay"],
+    record=dict(schema=1,id=body["request"],status="queued",cloud=cfg,resource=selected,merge=body["merge"],relay=body["relay"],
                 created=time.time(),config_stamp=config_stamp,plans=grouped,
                 shots=[dict(title=e["title"],index=e["index"],status="queued",progress=0,segments=e["pieces"]) for e in grouped])
     require(len(json.dumps(journal(record),ensure_ascii=False,separators=(",",":")).encode())<=LIMIT,
@@ -546,6 +641,7 @@ def check_scope(server,rec,entry,body):
     current=work_hold.stamp(model_paths.CONFIG)
     require((list(current) if current else None)==rec["config_stamp"],"模型路径已改变，停止剩余分镜")
     cfg=rec["cloud"]
+    require(sr.resource(cfg)==rec["resource"],"已核对的物理节点身份改变，停止剩余分镜")
     if cfg:body["cloud"]=dict(cfg)
     spec=cloud.resolve(copy.deepcopy(body),jobs.media) if cfg else jobs.resolve(copy.deepcopy(body))
     exp=entry["expected"]
@@ -597,7 +693,7 @@ def verify_exact(name,x):
     require(not x.get("silent") or not audio,"无声模型返回了音轨，停止后续分镜")
     return info
 
-def run(server,rec,fd):
+def run(server,rec,fd,legacy_fd=None):
     outputs=[];failure=None;holds=ExitStack()
     try:
         rec["status"]="running";save(server,rec)
@@ -611,6 +707,7 @@ def run(server,rec,fd):
             while len(server.active())>=8 and not stopped(server,rec):time.sleep(.5)
             if stopped(server,rec):break
             with asset_trash.access(server.RT):
+                if legacy_fd is None:legacy_fd=legacy_guard(server,rec["resource"])
                 check_assets(entry)
                 if n:require(len(parts)==n,"上一段尚未完成")
                 if entry.get("continuation") and not n:
@@ -630,7 +727,7 @@ def run(server,rec,fd):
                         try:
                             with cloud.LOCK:prepared=cloud.PENDING.get(ticket)
                             require(prepared and review["cloud"]==rec["cloud"] and
-                                    reviewed_weights(prepared[1])==entry["expected"]["weights"] and
+                                    sr.resource(rec["cloud"])==rec["resource"] and reviewed_weights(prepared[1])==entry["expected"]["weights"] and
                                     review.get("windows",1)<=entry["expected"]["windows"] and not stopped(server,rec),
                                     "已取消或计算 / 权重范围改变")
                             check_assets(entry)
@@ -642,6 +739,7 @@ def run(server,rec,fd):
                     save(server,rec)
             if body:
                 while True:
+                    if legacy_fd is None:legacy_fd=sr.legacy_shared(server)
                     state=server.job_status(row["job"])
                     if state["status"] not in ("queued","running","cancelling"):break
                     if stopped(server,rec)=="now" and state["status"]!="cancelling":server.cancel(row["job"])
@@ -694,24 +792,49 @@ def run(server,rec,fd):
             if row["status"] in ("queued","preparing","running"):row["status"]="blocked" if failure else "stopped"
         try:save(server,rec)
         finally:
-            holds.close();stopfile(server,rec["id"]).unlink(missing_ok=True);os.close(fd)
+            try:holds.close()
+            finally:
+                try:stopfile(server,rec["id"]).unlink(missing_ok=True)
+                finally:
+                    os.close(fd)
+                    if legacy_fd is not None:os.close(legacy_fd)
 
 def command(server,body):
     require(isinstance(body,dict),"无效分镜请求")
     op=body.get("op")
-    if op=="status":require(set(body)=={"op"},"无效请求");return status(server)
+    if op=="status":
+        require(set(body)<={"op","cloud","id"} and ("id" not in body or "cloud" in body),"无效请求")
+        return status(server,body["cloud"],body.get("id")) if "cloud" in body else status(server)
     if op=="prepare":
         with asset_trash.access(server.RT):return preflight(server,body)
     if op=="discard":
         require(set(body)=={"op","ticket"} and isinstance(body["ticket"],str),"无效核对")
         with LOCK:PENDING.pop(body["ticket"],None)
         return {"ok":True}
+    if op=="receipt":
+        # Reconcile a lost confirmation response, without ever submitting.
+        # The original ticket is either admitted (persisted before the first
+        # leaf), or atomically abandoned so a delayed confirm cannot start it.
+        require(set(body)=={"op","id","ticket"} and type(body["id"]) is str and ID.fullmatch(body["id"])
+                and type(body["ticket"]) is str,"无效分镜回执")
+        with LOCK,sr.admission(server):
+            rid=body["id"];ticket=body["ticket"];digest=hashlib.sha256(ticket.encode()).hexdigest()
+            r=next((x for x in scoped_records(server,refresh=True) if x["id"]==rid),None) or read_path(archive_path(server,rid))
+            if r is not None:
+                require(r.get("receipt")==digest,"分镜回执不匹配")
+                return {"batch":public(server,r)}
+            item=PENDING.get(ticket)
+            if item:
+                require(item[1]["id"]==rid,"分镜回执不匹配")
+                PENDING.pop(ticket,None)
+            return {"not_submitted":True}
     if op=="confirm":
-        require(set(body)<= {"op","ticket","licenses"} and isinstance(body.get("ticket"),str),"无效核对")
+        require(set(body)<= {"op","ticket","licenses","scope"} and isinstance(body.get("ticket"),str),"无效核对")
         digest=hashlib.sha256(body["ticket"].encode()).hexdigest()
-        with asset_trash.access(server.RT),LOCK:
-            prior=read(server)
-            if prior and prior.get("receipt")==digest:return {"batch":public(server,prior)}
+        with asset_trash.access(server.RT),LOCK,sr.admission(server):
+            records=scoped_records(server,refresh=True)
+            for prior in records:
+                if prior.get("receipt")==digest:return {"batch":public(server,prior)}
             item=PENDING.pop(body["ticket"],None)
             require(item and item[0]>time.monotonic(),"分镜核对已过期")
             _,record,_=item
@@ -719,22 +842,38 @@ def command(server,body):
             confirmed=body.get("licenses",[])
             require(isinstance(confirmed,list) and all(type(i) is int for i in confirmed) and confirmed==required,
                     "请逐镜确认模型许可与用途")
-            if prior and prior["id"]==record["id"]:return {"batch":public(server,prior)}
-            fd=acquire(server);require(fd is not None,"已有其他分镜批量正在运行")
+            selected=record["resource"]
+            if "scope" in body:
+                expected={k:record["cloud"][k] for k in ("provider","node_id","gpu","index")} if record["cloud"] else {"provider":"local"}
+                require(body["scope"]==expected,"核对后所选运行节点已改变，请重新核对")
+            require(sr.resource(record["cloud"])==selected,"已核对的物理节点身份改变，请重新核对")
+            for prior in records:
+                if prior["id"]==record["id"]:return {"batch":public(server,prior)}
+            assert_available(server,selected,records)
+            legacy_fd=legacy_guard(server,selected)
+            fd=None
             try:
+                fd=acquire(server,selected);require(fd is not None,"同一物理节点已有分镜批量正在运行")
                 for entry in plans(record):check_assets(entry)
                 record["receipt"]=digest
                 owner=getattr(server,"QUEUE_OWNER_ID",None)
                 if owner:record["owner_session"]=owner
+                archive_terminal(server,read(server,selected))
                 save(server,record)
-                threading.Thread(target=run,args=(server,record,fd),daemon=True,name="storyboard-batch").start()
-            except BaseException:os.close(fd);raise
+                threading.Thread(target=run,args=(server,record,fd,legacy_fd),daemon=True,name="storyboard-batch").start()
+            except BaseException:
+                if fd is not None:os.close(fd)
+                if legacy_fd is not None:os.close(legacy_fd)
+                raise
             return {"batch":public(server,record)}
     if op=="stop":
         require(set(body)=={"op","id","mode"} and body["mode"] in ("after","now"),"无效停止请求")
         with LOCK:
-            r=read(server)
-            require(r and r["id"]==body["id"] and r["status"] in LIVE,"分镜批量已结束")
+            r=next((x for x in scoped_records(server) if x["id"]==body["id"]),None)
+            if r is None:r=read(server) # Legacy status is visible, never controllable by a foreign window.
+            require(r and r["id"]==body["id"] and r["status"] in LIVE
+                    and r.get("owner_session")==getattr(server,"QUEUE_OWNER_ID",None)
+                    and bool(r.get("owner_session")),"仅原工作台可停止其分镜批次，或该批次已结束")
             if stopped(server,r)!="now":atomic(stopfile(server,r["id"]),{"mode":body["mode"]})
         return {"ok":True}
     raise ValueError("未知分镜批量操作")

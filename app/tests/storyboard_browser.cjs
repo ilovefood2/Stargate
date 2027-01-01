@@ -24,7 +24,7 @@ const path=require("node:path");
      if(result.status!=="done")throw Error(result.error);
      return id+".mp4";
    }
-   const videoCloud={submit:body=>api("/api/generate",{body:JSON.stringify(body)}),prepareStoryboard:body=>api("/api/storyboard-batch",{body:JSON.stringify({...body,cloud:{provider:"hyperstack"}})})};
+   const videoCloud={storyboardScope:()=>window.selectedScope||{provider:"hyperstack",node_id:"fixture",index:0,gpu:"A6000"},submit:body=>api("/api/generate",{body:JSON.stringify(body)}),prepareStoryboard:body=>api("/api/storyboard-batch",{body:JSON.stringify({...body,cloud:{provider:"hyperstack"}})})};
    const videoDraft=(forBoard)=>{if(forBoard&&window.blockBoard)throw Error("Model requires single-shot confirmation");
       return {model:"test",params:{prompt:"Hold.",width:960,height:544,mode:state.mode,seed:5,
       refs:{images:["first"],videos:(state.refAssets?.videos||[]).map(x=>({video:x.path})),audios:[]}}}};
@@ -38,7 +38,8 @@ const path=require("node:path");
      const data=JSON.parse(opts?.body||"{}");calls.push([url,data]);
      if(url==="/api/history/trash" && data.name===window.failName)throw Error("busy");
      if(url==="/api/storyboard-batch"){
-       if(data.op==="status")return {batch:window.batchResult||null};
+       if(data.op==="status")return {batch:window.batchResult||null,other_batches:window.foreignBatches||[],conflict:window.scopeConflict||""};
+       if(data.op==="receipt")return window.batchResult?.id===data.id?{batch:window.batchResult}:{not_submitted:true};
        if(data.op==="prepare"){
          window.prepared=data;
          return {ticket:"review",request:data.request,cloud:{provider:"hyperstack",gpu:"A100",index:0,minutes:15,rate:1.4},paid_count:data.shots.filter(s=>!s.pass).length,count:data.shots.length,target:"fixture",timeout_minutes:30,estimate:.7,download_gb:42,continuation:data.relay,shots:data.shots.map(s=>({title:s.title,index:s.index,model:s.model,seconds:2,prompt:s.params.prompt,seed:s.params.seed,canvas:[960,544],assets:["first"],pass_through:s.pass}))};
@@ -47,6 +48,7 @@ const path=require("node:path");
        if(data.op==="confirm"){
          const r=window.prepared;
          window.batchResult={id:r.request,status:window.error?"error":"done",provider:"hyperstack",count:r.shots.length,shots:r.shots.map((s,i)=>({index:s.index,title:s.title,status:window.error?(i===0?"error":"blocked"):"done",output:window.error?"":"clip"+i+".mp4"})),message:window.error?"render failed":"",output:window.error?"":"joined.mp4"};
+         if(window.loseReceipt){window.loseReceipt=false;throw Error("synthetic lost response")}
          return {batch:window.batchResult};
        }
      }
@@ -180,33 +182,29 @@ const path=require("node:path");
   assert.ok($("#sbList textarea"));assert.equal($("#sbBatchHistory").hidden,false);
   $("#sbBatchHistory").click();assert.ok($("#sbBatchBack"));
   const failed=JSON.parse(JSON.stringify(w.batchResult));
-  w.batchResult={...failed,id:"fixture-active",status:"running",owner_local:false,
-    shots:failed.shots.map((s,i)=>({...s,status:i===0?"running":"queued",job:i===0?"foreign-leaf":null,job_local:false}))};
+  w.foreignBatches=[{...failed,id:"fixture-active",status:"running",provider:"hyperstack",gpu:"H100",owner_local:false,
+    shots:failed.shots.map((s,i)=>({...s,status:i===0?"running":"queued",job:i===0?"foreign-leaf":null,job_local:false}))}];
   await w.boardTest.recover();await tick();
-  assert.ok($("#sbRead"));assert.equal($("#sbRead").disabled,true);
-  assert.match($("#sbImportHint").textContent,/Batch locked/);
   $("#sbClose").click();$("#sgBoardOpen").click();await tick();
-  assert.ok($("#sbCancelBatch"),"active status opens even after reopen");
-  assert.equal($("#sbRead").disabled,true);
-  assert.equal($("#sbBatchHistory").hidden,true);
+  assert.ok($("#sbRead"));assert.equal($("#sbRead").disabled,false,"different-node batch must not block import");
+  assert.match($("#sbForeignNotice").textContent,/H100/);
+  assert.ok($("#sbList textarea"));assert.equal($("#sbCancelBatch"),null,"cannot cancel a foreign batch");
   assert.ok(!w.state.activeJobs.includes("foreign-leaf"),"foreign leaf never becomes an owned queue placeholder");
-  assert.match($("#sbTools").textContent,/another Stargate window/);
-  assert.match($("#sbList").textContent,/Other window/);
-  assert.equal($("#sbList progress").hasAttribute("value"),false,"foreign progress is indeterminate");
-  await w.boardTest.recover();await tick();
-  assert.ok(!w.state.activeJobs.includes("foreign-leaf"));
-  assert.equal(w.calls.filter(([url])=>url==="/api/job/foreign-leaf").length,0);
-  await $("#sbFile").onchange({target:{files:[{name:"forbidden.md",size:8,text:async()=>"No change"}]}});
-  assert.ok($("#sbCancelBatch"));
-  assert.match($("#sbNote").textContent,/Batch locked/);
+  w.scopeConflict="same_node";await w.boardTest.recover();await tick();
+  assert.equal($("#sbRead").disabled,false,"even the same node may import/edit locally");
+  assert.equal($("#sbSubmit").disabled,true,"same physical node cannot queue");
+  await $("#sbFile").onchange({target:{files:[{name:"independent.md",size:10,text:async()=>"Independent A6000 shot"}]}});
+  assert.equal($("#sbList textarea").value,"Independent A6000 shot");
+  w.scopeConflict="";await w.boardTest.recover();await tick();
+  assert.equal($("#sbSubmit").disabled,false);
   const currentPreview=$("#resultVideo").src;
-  w.batchResult={...w.batchResult,status:"error",output:"foreign-completed.mp4"};
-  await w.boardTest.recover();await tick();
-  assert.equal($("#resultVideo").src,currentPreview,"foreign batch completion never replaces current video preview");
+  w.foreignBatches=[];await w.boardTest.recover();await tick();
+  assert.equal($("#resultVideo").src,currentPreview,"foreign completion never replaces current video preview");
+  assert.equal($("#sbList textarea").value,"Independent A6000 shot","foreign completion must not overwrite staged draft");
   assert.equal($("#sbRead").disabled,false);
+  assert.equal(w.calls.filter(([url])=>url==="/api/job/foreign-leaf").length,0);
   $("#sbClose").click();$("#sgBoardOpen").click();await tick();
-  assert.ok($("#sbList textarea"),"reopen after active batch terminal state defaults edit");
-  assert.equal($("#sbBatchHistory").hidden,false);
+  assert.ok($("#sbList textarea"));assert.equal($("#sbBatchHistory").hidden,false);
   // Specialized models keep the editor and file picker discoverable;
   // they cannot escape their per-shot approval or license gate.
   $("#sbClose").click();w.blockBoard=true;$("#sgBoardOpen").click();await tick();
@@ -245,9 +243,14 @@ const path=require("node:path");
   $('[data-use="1"]').click(); await tick();
   assert.ok($("#sbPass1").checked);
   assert.equal(w.calls.filter(([url])=>url==="/api/generate").length,0);
+  w.loseReceipt=true;
   $("#sbSubmit").click();await tick();$("#sbBatchYes").click();await tick();
+  assert.match($("#sbForeignNotice").textContent,/receipt is uncertain/);
+  assert.equal($("#sbSubmit").disabled,true);
+  await w.boardTest.recover();await tick();
   assert.equal(w.calls.filter(([url])=>url==="/api/generate").length,0);
   assert.equal(w.calls.filter(([url,d])=>url==="/api/storyboard-batch"&&d.op==="confirm").length,1);
+  assert.equal(w.calls.filter(([url,d])=>url==="/api/storyboard-batch"&&d.op==="receipt").length,1);
   assert.deepEqual([...w.prepared.shots.filter(s=>!s.pass&&s.slice).map(s=>s.range.start)],[0,2]);
   assert.equal(w.prepared.shots[1].pass,true);
   assert.match($("#sbNote").textContent,/Completed 3 \/ 3/);

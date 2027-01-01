@@ -25,7 +25,7 @@ window.fetch=async(url,req)=>({ok:true,json:async()=>{
  {name:"ltx25_distilled_22b",variant:"t2v",family:"video-diffusers",format:"native LTX",available:false,label:"LTX 2.5",local:false,modes:["t2v","i2v","flf2v","ref2v"],fps:24,steps:11,path:"fixture",size_gb:66.23,gated:true}],paths:{}};
  if(route==="storyboard-bundle-preview"){window.bundlePreviews=(window.bundlePreviews||0)+1;return window.bundleFixture}
  if(route.startsWith("storyboard-bundle-import?digest=")){window.bundleImports=(window.bundleImports||0)+1;return {digest:window.bundleFixture.digest,manifest:window.bundleFixture.manifest,assets:window.bundleAssets}}
- if(route==="storyboard-batch"){const p=JSON.parse(req.body);if(p.op==="status")return {batch:null};window.renderRequests=(window.renderRequests||0)+1;throw Error("No fixture queue permitted");}
+ if(route==="storyboard-batch"){const p=JSON.parse(req.body);if(p.op==="status")return {batch:null,other_batches:window.fixtureForeign?[{id:"f".repeat(32),provider:"hyperstack",gpu:"H100",count:4,status:"running",owner_local:false,shots:[{status:"running",job:"foreign",job_local:false},{status:"queued"},{status:"queued"},{status:"queued"}]}]:[],conflict:window.fixtureScopeConflict||""};window.renderRequests=(window.renderRequests||0)+1;throw Error("No fixture queue permitted");}
  if(route==="images")return {model:{label:"Qwen",bytes:1,path:"fixture"},h3:{bytes:1,path:"fixture"},ideogram:{bytes:1,path:"fixture"},moss:{bytes:1,path:"fixture",runtime:true},items:[]};
  return {items:[],presets:[],stars:[]};
 }});
@@ -94,9 +94,10 @@ let test="""
    })}));
    window.bundleFixture={digest:"a".repeat(64),manifest:{stargate_storyboard:"timeline",version:1,title:"Synthetic portable board",fps:24,preset:portable,shots},anchors,total_frames:241,total_bytes:320};
    const oldModel=$("modelSelect").value,oldMode=state.mode,before=window.bundleImports||0;
-   window.testStage="opening-board";const oldFile=$("sbFile");$("sgBoardOpen").click();
+   window.fixtureForeign=true;window.testStage="opening-board";const oldFile=$("sbFile");$("sgBoardOpen").click();
    for(let i=0;i<100&&(!$("sgBoard").open||$("sbFile")===oldFile||!$("sbFile"));i++)await new Promise(r=>setTimeout(r,20));
    check($("sgBoard").open&&$("sbFile")&&$("sbFile")!==oldFile,"Native storyboard is not open");
+   check(!$("sbRead").disabled&&$("sbForeignNotice").textContent.includes("H100"),"Foreign node must not block portable imports");
    window.testStage="board-opened";const importBundle=async()=>{
      const dt=new DataTransfer();dt.items.add(new File(["fixture"],"fixture.zip",{type:"application/zip"}));
      window.testStage="dispatching-zip";$("sbFile").files=dt.files;$("sbFile").dispatchEvent(new Event("change"));
@@ -118,6 +119,10 @@ let test="""
    const prepared=stargateBoard.previewShots();
    check(prepared.length===3&&prepared.map(x=>x.exact.frames).join(",")==="65,96,80"&&prepared[1].anchor_frames.join(",")==="0,17,39,55,95"&&prepared[1].model_mode==="ref2v","Native shot plan incorrect");
    check((window.bundleImports||0)===before+1&&!window.renderRequests,"Imported package submitted or duplicated work");
+   window.fixtureScopeConflict="same_node";await stargateBoard.recover();
+   check(!$("sbRead").disabled&&$("sbSubmit").disabled,"Same node must block submission only, not local import");
+   window.fixtureScopeConflict="";window.fixtureForeign=false;await stargateBoard.recover();
+   check(document.querySelectorAll(".sbImportedAnchors figure").length===10,"Foreign completion displaced portable draft");
    window.testStage="portable-done";$("sbClose").click();
 
    $("vmLtxAccess").open=true;

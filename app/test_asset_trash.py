@@ -63,6 +63,17 @@ class MediaTrash(unittest.TestCase):
         with self.assertRaises(ValueError):self.execute([a,c,d,e],plan,{"current":[e],"saved":[e]})
         self.assertEqual(self.moved,[])
 
+    def test_all_live_physical_batch_refs_protected(self):
+        a=self.put("a",b"legacy");b=self.put("b",b"independent");c=self.put("c",b"second node");d=self.put("d",b"terminal")
+        root=self.runtime/"storyboard-batches";root.mkdir(mode=0o700)
+        (self.runtime/"storyboard-batch.json").write_text(json.dumps(dict(schema=1,status="running",plans=[a])))
+        for digit,media,status in (("1",b,"running"),("2",c,"queued"),("3",d,"done")):
+            ident=digit*64
+            (root/(ident+".json")).write_text(json.dumps(dict(schema=1,status=status,
+                resource=dict(kind="ssh",key=ident,host=ident,gpu=ident),plans=[media])))
+        plan=self.preview([a,b,c,d])
+        self.assertEqual((plan["eligible_items"],plan["protected_items"]),(1,3))
+        self.assertEqual(self.moved,[])
     def test_reference_or_file_change_invalidates_confirmation(self):
         a=self.put("a",b"sample");b=self.put("b",b"second");plan=self.preview([a,b]);self.record("c",{"image_path":a})
         with self.assertRaisesRegex(ValueError,"引用已变化"):self.execute([a,b],plan)

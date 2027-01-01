@@ -2,6 +2,13 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.45.1 · Build 87
+- Independent storyboard queues for verified physical SSH nodes. A foreign H100/A6000 batch no longer locks another window's local import/editor. A shared node remains serialized by pinned host/GPU identity and the existing remote cache/render lock.
+- Private per-workbench verified SSH profile snapshots; probing a different node no longer overwrites another window's profile. The initial compute selection remains local and the exact approved target is rechecked.
+- Cross-version support: keep the legacy active journal untouched; verify the existing renderer's private pinned endpoint/GPU before running an independent batch. Unknown legacy scope blocks admission, not local editing. Old clients cannot follow a new scoped queue or auto-replay prior tasks.
+- Stable batch-specific receipts, progress, cancellation and archived terminal records; a lost response is reconciled or its still-unsubmitted ticket is abandoned, never resent. Foreign records cannot take over the draft or cancel another window's task.
+- 修复不同物理云端节点的分镜批次互相锁定：允许独立窗口本机导入和编辑；同节点仍串行，未知旧版节点阻止提交而非导入。独立SSH配置及按批次核对回执，旧版运行不被中断，不自动重投或切换节点。
+
 ## 2.45.0 · Build 86
 - Import a bounded portable storyboard ZIP (manifest + per-shot still PNG anchors) through a local preview and explicit apply. Set model, mode and full creative settings without changing the saved cloud connection; no inference, upload, gated downloads or payment approvals on import.
 - Supported first/last routes: H3 FL2VA, Wan VACE and LTX 2.5. LTX 2.5 supports 2–5 precisely timed conditions per shot at native 24 fps. The final anchor conditions the sampler's final native frame; retain the exact requested output frame count. Aspect-fit references to the requested crop-only export before padding to the native sampling canvas. Anchors guide the model, not a pixel-exact result.

@@ -874,7 +874,9 @@ const videoCloud = (() => {
       throw Error(tr("批量云端仅支持固定 Hyperstack / DeepInfra SSH 标准 CUDA","Batch cloud requires fixed Hyperstack / DeepInfra SSH standard CUDA."));
     return api("/api/storyboard-batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,cloud:request.provider==="local"?{provider:"local"}:request})});
   }
-  return {submit,prepareStoryboard,usesWorkbench,engine,
+  const storyboardScope=()=>selected.provider==="local"?{provider:"local"}:
+    isSSH(selected.provider)&&!selected.tela&&selected.node_id?{provider:selected.provider,node_id:selected.node_id,index:selected.index,gpu:selected.gpu}:null;
+  return {submit,prepareStoryboard,storyboardScope,usesWorkbench,engine,
     ltx25Access:()=>{if(selected.provider!=="hyperstack"||selected.tela||!selected.node_id)throw Error(tr("请选择并验证 Hyperstack 标准 CUDA 节点。","Select and verify a Hyperstack standard CUDA node."));return post("ltx25-access",{node_id:selected.node_id,index:selected.index,gpu:selected.gpu})},
     configureSulphur:()=>openCompute(false,null,false,null,true),tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
     publicTarget:()=>({provider:selected.provider,gpu:selected.gpu,standard:!selected.tela,cache:!!selected.cache}),
