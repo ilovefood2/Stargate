@@ -17,7 +17,7 @@ class VideoModels(unittest.TestCase):
                    portrait=False,seconds=3,steps=20,seed=42,quality="native",**kw))
 
     def test_pinned_manifests(self):
-        self.assertEqual(set(v.MODELS),{"wan21","ltx","hunyuan"})
+        self.assertEqual(set(v.MODELS),{"wan21","ltx","hunyuan","wan_vace_14b"})
         for key,row in v.MODELS.items():
             w=v.weights(key)["video_diffusers"]
             self.assertEqual(w["revision"],row["revision"])

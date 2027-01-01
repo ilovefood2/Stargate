@@ -755,7 +755,11 @@ function bindVigglePanel() {
       }),
     ));
 }
-const REF_LIMITS = { images: 9, get videos(){return window.magiStudio?.active?.()?3:4}, get audios(){return window.magiStudio?.active?.()?3:Math.max(0,3-state.refAssets.videos.filter(v=>v.audioPath).length)} };
+const REF_LIMITS = {
+  get images(){return window.videoModelStudio?.vace?.()?3:9},
+  get videos(){return window.videoModelStudio?.vace?.()?2:window.magiStudio?.active?.()?3:4},
+  get audios(){return window.videoModelStudio?.vace?.()?0:window.magiStudio?.active?.()?3:Math.max(0,3-state.refAssets.videos.filter(v=>v.audioPath).length)}
+};
 function refTag(e, t) {
   if ("images" === e) return `<Picture ${t + 1}>`;
   if ("videos" === e) return `<Video ${t + 1}>`;
@@ -941,7 +945,7 @@ function renderRefs() {
   mediaViews.release($("refVideos"));
   scheduleTiming();
   const e = state.refAssets;
-  (($("refImgCount").textContent = `${e.images.length} / 9`),
+  (($("refImgCount").textContent = `${e.images.length} / ${REF_LIMITS.images}`),
     ($("refVidCount").textContent = `${e.videos.length} / ${REF_LIMITS.videos}`),
     ($("refAudCount").textContent = `${e.audios.length} / ${REF_LIMITS.audios}`));
   $("refImages").innerHTML =

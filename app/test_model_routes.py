@@ -27,10 +27,10 @@ class ModelRoutes(unittest.TestCase):
         picker=image_js.split('<select id="imBackend"',1)[1].split('</select>',1)[0]
         self.assertEqual(set(re.findall('option value="([^"]+)"',picker)),
                          {"qwen","h3","ideogram","moss"})
-        self.assertEqual(set(vm.MODELS),{"wan21","ltx","hunyuan"})
+        self.assertEqual(set(vm.MODELS),{"wan21","ltx","hunyuan","wan_vace_14b"})
         self.assertEqual(len(magi_fetch.VARIANTS),3)
         self.assertTrue(all(magi_fetch.manifest(k) for k in magi_fetch.VARIANTS))
-        self.assertEqual(set(mp.OPTIONAL),{"wan21","ltx","sulphur3","moss","ref4","ref8","pika","remix",
+        self.assertEqual(set(mp.OPTIONAL),{"wan21","wan_vace_14b","ltx","sulphur3","moss","ref4","ref8","pika","remix",
                                           "h3image","depth","control","seedvr2","swiftvr","latent2x"})
         for name,row in wb.CATALOG.items():
             with self.subTest(name=name):

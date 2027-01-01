@@ -312,7 +312,7 @@ def inspect(slot, p):
         import moss_image
         moss_image.check_files(p)
         return False
-    if slot in ("wan21","ltx"):
+    if slot in VIDEO_MODELS and slot!="sulphur3":
         import video_models as v
         amount,verified=v.snapshot_state(slot,p)
         require(amount==v.total(v.MODELS[slot]),"需要完整固定版本 Diffusers 模型目录")
@@ -360,7 +360,7 @@ def describe(cfg):
                           bytes=size, flash=cfg.get(key,{}).get("flash",False))
     items["models"]=dict(path=cfg.get("models",{}).get("path",""),default="",folder=True)
     import video_models as v
-    for slot in ("wan21","ltx"):
+    for slot in v.LOCAL_MODELS:
         amount,verified=v.snapshot_state(slot,path(cfg,slot))
         items[slot].update(folder=True,bytes=amount if verified else 0,received=amount,verified=verified,
                            total=v.total(v.MODELS[slot]))

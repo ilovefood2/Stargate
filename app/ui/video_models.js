@@ -10,7 +10,17 @@ window.videoModelStudio=(()=>{
     <label>采样步数<input id="vmSteps" class="input sm" type="number" min="4" max="60" step="1" value="30"></label>
     <label>随机种子<input id="vmSeed" class="input sm" type="number" min="-1" max="2147483647" value="-1"></label>
     <label>导出规格<select class="select sm" id="vmQuality"><option value="native">原始尺寸</option><option value="1080">1080p · 裁剪</option></select></label>
-    </div><p id="vmInfo" class="info-note"></p><p id="vmError" role="status" class="vm-error"></p>`;
+    </div>
+    <div id="vmVace" hidden>
+      <div class="vm-grid">
+        <label><span id="vmCfgLabel"></span><input id="vmCfg" class="input sm" type="number" min="1" max="12" step="0.1" value="5" required></label>
+        <label><span id="vmControlLabel"></span><input id="vmControl" class="input sm" type="number" min="0" max="2" step="0.05" value="1" required></label>
+      </div>
+      <label for="vmNegative" id="vmNegativeLabel"></label>
+      <textarea id="vmNegative" rows="2" maxlength="4000"></textarea>
+      <p class="info-note" id="vmVaceHint"></p>
+    </div>
+    <p id="vmInfo" class="info-note"></p><p id="vmError" role="status" class="vm-error"></p>`;
   $("secParams").querySelector(".section-head").after(panel);
   license.id="videoLicense";license.hidden=true;
   license.innerHTML='<p id="vmLicenseText" class="info-note"></p><button type="button" class="text-btn" id="vmLicenseLink"></button><div id="vmLicenseRegions" class="vm-grid"><label><span id="vmUserRegionLabel"></span><select id="vmUserRegion" class="select sm"></select></label><label id="vmNodeRegionRow"><span id="vmNodeRegionLabel"></span><select id="vmNodeRegion" class="select sm"></select></label></div><label class="vm-license-check"><input id="vmLicenseCheck" type="checkbox"><span id="vmLicenseLabel"></span></label>';
@@ -23,6 +33,29 @@ window.videoModelStudio=(()=>{
   Object.assign(studioEnglish,{"横屏":"Landscape","竖屏":"Portrait","原始尺寸":"Native size","1080p · 裁剪":"1080p · cropped","其他视频模型":"Other video models","固定版本 Diffusers 目录，需要完整 SHA256 校验。":"Pinned Diffusers snapshot; complete checksum verification required.","H3 FL2VA · 固定版本 GGUF。":"H3 FL2VA · pinned GGUF.","分镜功能需要 H3 模型":"Storyboard currently requires H3.","当前分镜使用 H3 模型":"Storyboard currently requires H3."});
   const model=()=>state.models.find(m=>m.name===pick.value);
   const active=()=>model()?.family==="video-diffusers";
+  const vace=()=>model()?.name==="wan_vace_14b";
+  const refNote=document.createElement("p");
+  refNote.id="vmRefHint";refNote.className="info-note";refNote.hidden=true;
+  $("refPanel").prepend(refNote);
+  function vaceControls(){
+    const on=vace(),ref=on&&state.mode==="ref2v";
+    $("vmVace").hidden=!on;
+    refNote.hidden=!ref;
+    document.body.classList.toggle("vace-references",ref);
+    document.body.classList.toggle("vace-no-audio",ref&&!state.refAssets.audios.length);
+    const hd=$("vmRes").querySelector('[value="720"]');
+    hd.textContent=on?"720p · 1280 × 720":"720 class · 1280 × 704";
+    if(!on)return;
+    $("vmCfgLabel").textContent=tr("提示词引导 CFG","Prompt guidance (CFG)");
+    $("vmControlLabel").textContent=tr("VACE 控制强度","VACE conditioning");
+    $("vmControl").disabled=state.mode==="t2v";
+    $("vmNegativeLabel").textContent=tr("负面提示词（可选）","Negative prompt (optional)");
+    refNote.textContent=tr("VACE · 最多 3 张参考图。视频 1 为引导，视频 2 为可选蒙版（白色重绘、黑色保留）。只取开头所选时长，无音轨。",
+      "VACE · Up to 3 reference images. Video 1 guides motion. Video 2 is an optional mask (white regenerates, black conditions). Only the selected duration from the start is used, without audio.");
+    $("vmVaceHint").textContent=cloud()?
+      tr("首次约 75.14 GB，确认后由节点下载。建议启用模型缓存并使用 80 GB 级 GPU。","First run downloads about 75.14 GB on the node after review. An 80 GB GPU and model caching are recommended."):
+      tr("可直接选择 Hyperstack 标准 CUDA，无需在 Mac 下载权重。","Choose Hyperstack standard CUDA to run without Mac weights.");
+  }
   const licenseKey=()=>model()?.sulphur?"sulphur":model()?.name==="hunyuan"?"hunyuan":model()?.name==="ltx"?"ltx":"";
   const restricted=()=>!!licenseKey();
   const cloud=()=>videoCloud.active();
@@ -70,11 +103,11 @@ window.videoModelStudio=(()=>{
   const sizes={preview:[320,192],480:[832,480],720:[1280,704]};
   const get=()=>{
     const resolution=$("vmRes").value, portrait=$("vmAspect").value==="portrait";
-    const [w,h]=sizes[resolution], seconds=Number($("vmSec").value), m=model(), fps=m?.fps||24;
+    const [w,h]=vace()&&resolution==="720"?[1280,720]:sizes[resolution], seconds=Number($("vmSec").value), m=model(), fps=m?.fps||24;
     return {resolution,portrait,width:portrait?h:w,height:portrait?w:h,seconds,steps:Number($("vmSteps").value),seed:Number($("vmSeed").value),length:seconds*fps+1,quality:$("vmQuality").value};
   };
   let priorKey="",lastModel="",settings={},regionsKey="";
-  function hide(){panel.hidden=license.hidden=true;document.body.classList.remove("video-family-active");clearLicense();priorKey="";}
+  function hide(){refNote.hidden=true;document.body.classList.remove("vace-references","vace-no-audio");panel.hidden=license.hidden=true;document.body.classList.remove("video-family-active");clearLicense();priorKey="";}
   function sulphurTarget(){
     if(!cloud()||videoCloud.provider()==="deepinfra"||videoCloud.tela())
       return tr("请选择标准 CUDA 节点，关闭原生 tela。","Choose a standard CUDA node with native tela off.");
@@ -120,6 +153,7 @@ window.videoModelStudio=(()=>{
     if(!m||(!active()&&!m.sulphur))return "";
     if(m.sulphur_bf16&&sulphurTarget())return sulphurTarget();
     if(cloud()&&(videoCloud.provider()==="deepinfra"||videoCloud.tela()))return tr("请选择标准 CUDA 节点（关闭 tela）","Choose a standard CUDA node with tela off.");
+    if(vace()&&!cloud()&&!m.available)return tr("本机未安装 VACE。请选择 Hyperstack 标准 CUDA，确认后云端自动下载。","VACE is not installed locally. Choose Hyperstack standard CUDA for on-demand download.");
     if(!cloud()&&!m.available)return m.local===false?tr("HunyuanVideo 仅支持 80GB 级云端 GPU","HunyuanVideo requires an 80GB-class cloud GPU."):tr("模型尚未完整安装或校验，请核对模型路径","Model is not installed/verified. Check Model Paths.");
     if(!licenseOK())return licenseKey()==="ltx"?tr("LTX v0.9 仅限学术/研究，请确认用途许可","Confirm LTX v0.9 academic/research use."):tr("请确认模型许可、实际使用地及云端节点地域","Confirm the license, actual user location and cloud node region.");
     if(!active())return "";
@@ -127,11 +161,22 @@ window.videoModelStudio=(()=>{
     if(m.name==="wan21"&&p.resolution==="720")return tr("Wan 1.3B 仅支持预览或 480p","Wan 1.3B supports preview or 480p.");
     if(!cloud()&&(p.resolution==="720"||p.seconds>3))return tr("本机当前仅支持 480p 或预览、最多 3 秒","Local limit: preview/480p, up to 3 seconds.");
     if(["vmSec","vmSteps","vmSeed"].some(id=>!$(id).value||!$(id).checkValidity()))return tr("请核对时长、步数和种子","Check duration, steps and seed.");
+    if(vace()){
+      if(!$("vmCfg").checkValidity()||!$("vmControl").checkValidity())return tr("请检查 VACE 引导与控制强度。","Check VACE guidance and control values.");
+      if(state.mode==="flf2v"&&(!uploaded.first||!uploaded.last))return tr("请选择首帧和尾帧。","Select both first and last frames.");
+      if(state.mode==="ref2v"){
+        const {images,videos,audios}=state.refAssets;
+        if(audios.length||videos.some(v=>v.audioPath))return tr("VACE 不接收音轨，请移除独立音频和绑定音轨。","Remove audio tracks and linked audio for VACE.");
+        if(images.some(i=>i.promptOnly))return tr("VACE 请取消「仅提示词」参考图。","Disable prompt-only references for VACE.");
+        if(!images.length&&!videos.length||images.length>3||videos.length>2)
+          return tr("VACE 需参考图或引导视频，最多 3 张图和 2 段视频。","VACE needs references or a guide. Use up to 3 images and 2 videos.");
+      }
+    }
     if(state.mode==="i2v"&&!uploaded.first)return tr("请先选择首帧图","Choose a first-frame image.");
     return "";
   }
   function refresh(){
-    updateLicense();
+    vaceControls();updateLicense();
     if(active()){
       const m=model(),p=get();
       $("vmRes").querySelector('[value="720"]').disabled=m.name==="wan21"||!cloud();
@@ -143,6 +188,9 @@ window.videoModelStudio=(()=>{
   }
   function sync(){
     const on=active(),m=model();
+    const changedRefs=document.body.classList.contains("vace-references")!==!!(vace()&&state.mode==="ref2v");
+    vaceControls();
+    if(changedRefs&&state.mode==="ref2v")renderRefs();
     document.body.classList.toggle("video-family-active",on);
     panel.hidden=!on;
     updateLicense();
@@ -155,7 +203,7 @@ window.videoModelStudio=(()=>{
       $("vmSteps").value=p.steps;$("vmSeed").value=p.seed;$("vmQuality").value=p.quality;
       lastModel=m.name;
     }
-    $("modelMeta").textContent=m.label+" · "+m.size_gb+" GiB · "+(cloud()?"Hyperstack · CUDA":"Apple Silicon · MPS");
+    $("modelMeta").textContent=m.label+" · "+m.size_gb+" GiB · "+(cloud()?videoCloud.engine():"Apple Silicon · MPS");
     modelCheckup();refresh();return true;
   }
   function draft(){
@@ -163,7 +211,18 @@ window.videoModelStudio=(()=>{
     const m=model(),p=get();
     // Keep the draft independent of a territorial approval: check it again on every submit.
     const params={mode:"diffusers_video",prompt:$("prompt").value,...p,duration_mode:"manual"};
-    if(state.mode==="i2v"&&uploaded.first)params.image_path=uploaded.first;
+    if(["i2v","flf2v"].includes(state.mode)&&uploaded.first)params.image_path=uploaded.first;
+    if(vace()){
+      params.vace_mode=state.mode;
+      params.guidance=$("vmCfg").valueAsNumber;
+      params.conditioning_scale=state.mode==="t2v"?1:$("vmControl").valueAsNumber;
+      params.negative_prompt=$("vmNegative").value.trim();
+      if(state.mode==="flf2v")params.last_image_path=uploaded.last;
+      if(state.mode==="ref2v"){
+        const r=state.refAssets;
+        params.refs={images:r.images.map(x=>x.path),videos:r.videos.map(v=>({video:v.path})),audios:[]};
+      }
+    }
     if(restricted())Object.assign(params,licenseFields());
     return {model:m.name,params};
   }
@@ -171,7 +230,11 @@ window.videoModelStudio=(()=>{
     const m=state.models.find(x=>x.name===p.model&&x.family==="video-diffusers");
     if(!m)return toast(tr("模型不在当前列表","Model not present in catalog."),"error");
     state.expertMode=true;applyExpertMode();
-    state.mode=p.image_path?"i2v":"t2v";
+    state.mode=m.name==="wan_vace_14b"&&m.modes.includes(p.vace_mode)?p.vace_mode:p.image_path?"i2v":"t2v";
+    if(m.name==="wan_vace_14b"){
+      $("vmCfg").value=p.guidance??5;$("vmControl").value=p.conditioning_scale??1;
+      $("vmNegative").value=p.negative_prompt||"";
+    }
     for(const tab of document.querySelectorAll("#modeGroup .seg"))tab.classList.toggle("active",tab.dataset.mode===state.mode);
     restoreVideoMedia({...p,mode:state.mode});updateModeUI();
     selectModelForMode(false,m.name);updateModelMeta();
@@ -181,13 +244,14 @@ window.videoModelStudio=(()=>{
     $("vmSec").value=p.seconds;$("vmSteps").value=p.steps;$("vmSeed").value=p.seed;$("vmQuality").value=p.quality||"native";
     clearLicense();refresh();toast(tr("已复用参数，需重新确认计算资源与许可","Settings restored. Review compute and license before generation."),"success");
   }
-  for(const id of ["vmRes","vmAspect","vmSec","vmSteps","vmSeed","vmQuality","vmLicenseCheck"])
+  for(const id of ["vmRes","vmAspect","vmSec","vmSteps","vmSeed","vmQuality","vmLicenseCheck","vmCfg","vmControl","vmNegative"])
     $(id).addEventListener("change",()=>{if(active())settings[model().name]=get();refresh()});
   for(const id of ["vmUserRegion","vmNodeRegion"])$(id).addEventListener("change",()=>{$("vmLicenseCheck").checked=false;refresh()});
   window.addEventListener("computechange",refresh);
   new MutationObserver(()=>{if(active()||restricted())refresh()}).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
-  new MutationObserver(()=>{if(active())refresh()}).observe($("thumbFirst"),{childList:true});
-  return {fillRegions,eligible,readLicense,active,sync,hide,draft,restore,licenseOK,licenseFields,clearLicense,afterSubmit:()=>{if(restricted()){$("vmLicenseCheck").checked=false;refresh()}},blockReason,
-    summary:()=>{const m=model(),p=get();return [m.label,p.width+" × "+p.height,p.seconds+" s",p.steps+tr(" 步"," steps"),m.fps+" fps",cloud()?"Hyperstack":"Mac"].join(" · ")},
+  const mediaChanges=new MutationObserver(()=>{if(active())refresh()});
+  for(const id of ["thumbFirst","thumbLast","refImages","refVideos","refAudios"])mediaChanges.observe($(id),{childList:true});
+  return {fillRegions,eligible,readLicense,active,vace,sync,hide,draft,restore,licenseOK,licenseFields,clearLicense,afterSubmit:()=>{if(restricted()){$("vmLicenseCheck").checked=false;refresh()}},blockReason,
+    summary:()=>{const m=model(),p=get();return [m.label,p.width+" × "+p.height,p.seconds+" s",p.steps+tr(" 步"," steps"),m.fps+" fps",cloud()?videoCloud.engine():"Mac"].join(" · ")},
     actionLabel:()=>tr("生成 "+model().label.split(" · ")[0]+" 视频"+(cloud()?"（云端）":""),"Generate "+model().label.split(" · ")[0]+" video"+(cloud()?" (cloud)":""))};
 })();

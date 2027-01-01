@@ -1,15 +1,27 @@
 # Additional video models
 
-Expert mode in the existing Video workbench shows these model families. Choose **Text to video** for all four, or **First frame** for LTX or Sulphur. The separate model parameters do not apply H3-specific LoRAs, audio, long-video extensions or storyboard rendering to the independent Diffusers models. Existing H3 settings remain intact.
+Expert mode in the existing Video workbench shows these model families. Choose **Text to video** for any family, or **First frame** for VACE, LTX or Sulphur. The separate model parameters do not apply H3-specific LoRAs, audio, long-video extensions or storyboard rendering to the independent Diffusers models. Existing H3 settings remain intact.
 
 | Model | local Mac | Standard CUDA nodes |
 |---|---|---|
 | [Wan 2.1 T2V 1.3B](https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B-Diffusers) | MPS, preview / 480p, 1–3 s | preview / 480p, 1–5 s |
+| [Wan 2.1 VACE 14B](https://huggingface.co/Wan-AI/Wan2.1-VACE-14B-diffusers/tree/db79b90c60bbb45ceec9e41b9d5a4df934538ac4) | Optional MPS, preview / 480p, 1–3 s, substantial memory required | Preview / 480p / 720p, 1–5 s, text, keyframes or references |
 | [LTX-Video 2B v0.9](https://huggingface.co/Lightricks/LTX-Video/tree/8984fa25007f376c1a299016d0957a37a2f797bb) · academic/research only | MPS, T2V/I2V, preview / 480p, 1–3 s | T2V/I2V, preview / 480p / 720-class, 1–5 s |
 | [Original HunyuanVideo 13B](https://github.com/Tencent-Hunyuan/HunyuanVideo) | Not supported in this release | T2V, verified 80GB-class A100/H100/H200, 1–5 s |
 | [Sulphur-3](https://huggingface.co/SulphurAI/Sulphur-3) | H3 FL2VA, [Q4_K_M GGUF conversion](https://huggingface.co/Abiray/Sulphur-3-GGUF) | H3 FL2VA and Ref2VA, upstream BF16, verified 80GB-class GPU |
 
 Wan / LTX / Hunyuan videos are silent (no integrated audio). Their output is 16 / 24 / 24 fps respectively. Local MPS and full H3 require sufficient unified memory, free disk and verified models; a compatible architecture is not a speed or quality guarantee. The initial integration is validated by offline packet, UI, model integrity and pipeline import checks, not paid cloud generation.
+
+## Wan 2.1 VACE 14B
+
+在专家模式选择「Wan 2.1 · VACE 14B」。使用 Hyperstack 时选择标准 CUDA，关闭原生 tela。无需 Mac 权重。提交前核对所选节点、素材和下载量。初次需要约 75.14 GB 模型空间，另需运行环境和临时空间。建议使用 80 GB 级显卡，在同一节点启用缓存。下载和校验会占用节点时间。
+
+Select **Wan 2.1 · VACE 14B** in expert mode. The model uses the existing [standard CUDA routes](MODEL_ROUTES.md). Selecting the model does not contact a GPU node. The approved job downloads and checks 28 pinned files on the selected node. Reserve space for the 75.14 GB checkpoint, environment and scratch data. Enable caching on the same node for reuse.
+
+- Text to video accepts a prompt. First frame and first/last frame use the workbench image slots. Input images are center-cropped to the chosen aspect ratio.
+- References accept up to three stills and two clips. Clip 1 is a control sequence such as motion, depth or edges. Optional clip 2 is its aligned mask. White regions regenerate and black regions condition on the original. See the [Diffusers VACE reference](https://huggingface.co/docs/diffusers/main/api/pipelines/wan).
+- The guide and mask start at zero, use the same center crop and cover the requested duration. Remove attached audio first. Output is silent at 16 fps. The internal extra frame required by the sampler is removed on export, preserving both generated endpoints in first/last mode.
+- Defaults are 50 UniPC steps, CFG 5 and conditioning scale 1. Try a short 480p clip before a longer generation. The optional local verification key is wan_vace_14b. The model uses the [Wan-AI Apache 2.0 release](https://huggingface.co/Wan-AI/Wan2.1-VACE-14B-diffusers).
 
 ## Local setup
 

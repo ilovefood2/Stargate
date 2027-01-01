@@ -28,8 +28,10 @@ SULPHUR_BF16={
                     sha256="740f463914410e1daf0239cc6fcbe69834b32d79d2490387c54521e8dc94d5f7"),
 }
 SULPHUR_MODELS=(SULPHUR,*SULPHUR_BF16)
-DEFAULTS={"wan21":BASE/MODELS["wan21"]["slug"],"ltx":BASE/MODELS["ltx"]["slug"],
-          "sulphur3":BASE/"Sulphur-3"/SULPHUR_LOCAL["file"]}
+VACE="wan_vace_14b"
+LOCAL_MODELS=tuple(k for k,m in MODELS.items() if m["local"])
+DEFAULTS={k:BASE/MODELS[k]["slug"] for k in LOCAL_MODELS}
+DEFAULTS["sulphur3"]=BASE/"Sulphur-3"/SULPHUR_LOCAL["file"]
 # The app contains code/manifests, not model weights. These confirmations are
 # explicitly tied to each reviewed use; never persist locations in history.
 # ISO alpha-2 codes. Excluded outlying territories are conservatively blocked.
@@ -170,7 +172,7 @@ def catalog(cfg=None,remote=False):
     for key,m in MODELS.items():
         s=states[key]
         models.append(dict(name=key,label=m["label"],family="video-diffusers",variant="t2v",
-                           modes=["t2v","i2v"] if key=="ltx" else ["t2v"],
+                           modes=["t2v","i2v","flf2v","ref2v"] if key==VACE else ["t2v","i2v"] if key=="ltx" else ["t2v"],
                            format="diffusers",path="CUDA (on demand)" if remote else s["path"],
                            available=remote or s["ready"],local=s["local"],local_ready=s["ready"],
                            verified=s["verified"],present=s["present"],bytes=total(m),size_gb=round(total(m)/g.GIB,2),
@@ -205,12 +207,57 @@ def weights(key):
                  files={n:digest for n,(_,digest) in m["files"].items()},exact_files=True))
 
 
+VACE_FIELDS={"vace_mode","last_image_path","refs","negative_prompt","guidance","conditioning_scale"}
+
+
+def vace_inputs(p,media,seconds):
+    mode=p.get("vace_mode","t2v")
+    require(mode in ("t2v","i2v","flf2v","ref2v"),"请选择有效的 VACE 模式")
+    first,last=p.get("image_path"),p.get("last_image_path")
+    require(bool(first)==(mode in ("i2v","flf2v")) and bool(last)==(mode=="flf2v"),
+            "请检查 VACE 首帧与尾帧")
+    pics=[i for i in (first,last) if i]
+    videos=[]
+    if mode=="ref2v":
+        refs=p.get("refs")
+        require(type(refs) is dict and set(refs)<={"images","videos","audios"} and not refs.get("audios"),
+                "VACE 参考生成不接收音频")
+        pics=refs.get("images",[])
+        clips=refs.get("videos",[])
+        require(type(pics) is list and len(pics)<=3 and type(clips) is list and len(clips)<=2 and (pics or clips),
+                "VACE 需参考图或引导视频，最多 3 张图、1 段引导和 1 段蒙版")
+        for row in clips:
+            require(type(row) is dict and set(row)<={"video","audio"} and not row.get("audio") and
+                    isinstance(row.get("video"),str) and Path(row["video"]).suffix.lower() in (".mp4",".mov",".m4v",".webm",".mkv"),
+                    "VACE 请使用无绑定音轨的引导视频或蒙版视频")
+            path=str(media(row["video"]))
+            info,duration,_=g.probe(path)
+            require(info and duration+1/16>=seconds,"引导和蒙版视频必须覆盖所选时长，请缩短生成秒数")
+            videos.append((path,None))
+    else:
+        require(not p.get("refs"),"当前 VACE 模式不接收额外参考素材")
+    images=[]
+    for name in pics:
+        require(isinstance(name,str) and Path(name).suffix.lower() in (".jpg",".jpeg",".webp",".png"),"VACE 参考图格式无效")
+        path=Path(media(name))
+        require(0<path.stat().st_size<=64*1024**2,"VACE 单张图片不能超过 64 MiB")
+        images.append(str(path))
+    negative=p.get("negative_prompt","")
+    guidance=p.get("guidance",5.0)
+    scale=p.get("conditioning_scale",1.0)
+    require(isinstance(negative,str) and len(negative)<=4000 and "\0" not in negative,"VACE 负面提示词无效")
+    require(type(guidance) in (float,int) and 1<=guidance<=12 and type(scale) in (float,int) and 0<=scale<=2,
+            "请检查 VACE 引导强度和控制强度")
+    return dict(vace_mode=mode,images=images,videos=videos,negative_prompt=negative.strip(),
+                guidance=guidance,conditioning_scale=scale)
+
+
 def resolve(data,media,cloud=None):
     key=data.get("model");p=data["params"]
     require(isinstance(key,str) and key in MODELS and p.get("mode")=="diffusers_video","视频模型无效")
     m=MODELS[key]
     require(set(p)<=({"mode","prompt","seed","resolution","portrait","seconds","steps","image_path",
-                     "duration_mode","quality","width","height","length","sampler_name"}|LICENSE_FIELDS)
+                     "duration_mode","quality","width","height","length","sampler_name"}|LICENSE_FIELDS|(VACE_FIELDS if key==VACE else set()))
             and p.get("duration_mode","manual")=="manual" and not data.get("auto_face") and not data.get("auto_relay"),
             "此模型不能使用 H3 专属参数")
     text=p.get("prompt")
@@ -224,8 +271,9 @@ def resolve(data,media,cloud=None):
     require(key!="wan21" or res!="720","Wan 2.1 1.3B 使用 480p 或预览")
     quality=p.get("quality","native")
     require(quality in ("native","1080"),"请选择原始尺寸或 1080p")
-    w,h=SIZES[res];w,h=(h,w) if portrait else (w,h)
-    image=p.get("image_path")
+    w,h=(1280,720) if key==VACE and res=="720" else SIZES[res];w,h=(h,w) if portrait else (w,h)
+    vace=vace_inputs(p,media,seconds) if key==VACE else None
+    image=None if vace else p.get("image_path")
     require(not image or key=="ltx" and type(image) is str and Path(image).suffix.lower() in (".jpg",".jpeg",".webp",".png"),
             "此系列仅 LTX-Video 支持首帧")
     images=[str(media(image))] if image else []
@@ -245,6 +293,9 @@ def resolve(data,media,cloud=None):
               seed=seed,width=w,height=h,frames=frames,fps=fps,quality=quality,images=images,videos=[],sounds=[],
               windows=1,weights=weights(key) if cloud else {},local_files={},
               sampler="Diffusers",weight_names=dict(base=m["label"],repo=m["repo"]))
+    if vace:
+        spec.update(vace,sampler="UniPC")
+        p.update(sampler_name="UniPC",**{k:vace[k] for k in ("vace_mode","guidance","conditioning_scale","negative_prompt")})
     if accepted:spec["model_license"]=accepted
     if cloud:spec.update(cloud=cloud,workbench=True)
     else:spec["model_folder"]=str(folder(key))
@@ -260,16 +311,27 @@ def review(s):
         notes.append("原版 Tencent Hunyuan Community License；已确认实际使用地、节点地域及许可用途（不含欧盟、英国、韩国）。 / Licensed location, node and use confirmed; EU, UK and South Korea excluded.")
     if s["family"]=="ltx":
         notes.append("LTX-Video 2B v0.9 · RAIL-M · 仅学术/研究用途 · 不可商用。 / Academic or research use only, not commercial.")
+    uploads=["首帧 / First frame"] if s["images"] else []
+    if s["family"]==VACE:
+        uploads=[]
+        if s["images"]:uploads.append(("参考图 / References" if s["vace_mode"]=="ref2v" else "关键帧 / Keyframes")+f" × {len(s['images'])}")
+        if s["videos"]:uploads.append("引导视频 / Guide · "+str(s["seconds"])+" s")
+        if len(s["videos"])==2:uploads.append("蒙版视频 / Mask · "+str(s["seconds"])+" s")
+        notes.append(f"VACE · CFG {s['guidance']} · Control {s['conditioning_scale']} · 16 fps · 无音轨 / No audio")
     return dict(workbench=True,model=m["label"],weights=s["weight_names"],download=gb,windows=1,
                 mode=s["mode"],width=s["width"],height=s["height"],steps=s["steps"],sampler=s["sampler"],
-                seed=s["seed"],seconds=s["seconds"],prompt=s["prompt"],negative="",loras=[],
-                photos=[Path(x).name for x in s["images"]],uploads=["首帧 / First frame"] if s["images"] else [],
+                seed=s["seed"],seconds=s["seconds"],prompt=s["prompt"],negative=s.get("negative_prompt",""),loras=[],
+                photos=[Path(x).name for x in s["images"]],uploads=uploads,
                 notes=notes)
 
 
 def part(s,batch):
     data={k:s[k] for k in ("mode","family","width","height","seconds","fps","frames","prompt","steps","seed")}
-    if s["images"]:data["image"]=batch.asset(s["images"][0],"image")
+    if s["family"]==VACE:
+        data.update({k:s[k] for k in ("vace_mode","guidance","conditioning_scale","negative_prompt")})
+        data["pictures"]=[batch.asset(image,"image") for image in s["images"]]
+        data["clips"]=[batch.asset(path,"vace",s["frames"]) for path,_ in s["videos"]]
+    elif s["images"]:data["image"]=batch.asset(s["images"][0],"image")
     return data
 
 
@@ -307,10 +369,15 @@ def render(s,dest,expected=None):
                 int(info["nb_frames"])==s["frames"] and Fraction(info["avg_frame_rate"])==s["fps"],
                 "视频尺寸、帧率、帧数或音轨不符")
         g.check_stop()
-        args=[]
+        filters=[]
+        # Diffusion requires 4n+1 frames. Keep both generated endpoints in
+        # the exact-duration 4n-frame export when the user supplied a tail.
+        if s.get("vace_mode")=="flf2v":
+            filters += [f"select='not(eq(n,{s['frames']-2}))'",f"setpts=N/({s['fps']}*TB)"]
         if s["quality"]=="1080":
             w,h=(1920,1080) if s["width"]>=s["height"] else (1080,1920)
-            args=["-vf",f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1"]
+            filters.append(f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1")
+        args=["-vf",",".join(filters)] if filters else []
         movie=tmp/"final.mp4"
         g.say(f"STAGE 导出 · {s['fps']} fps")
         g.ff("-i",native,"-an",*args,"-frames:v",str(s["seconds"]*s["fps"]),"-c:v","libx264","-pix_fmt","yuv420p","-crf","14","-movflags","+faststart",movie)
@@ -322,7 +389,7 @@ def render(s,dest,expected=None):
 if __name__=="__main__":
     import argparse
     cli=argparse.ArgumentParser(description="Verify an existing pinned video model snapshot without running inference")
-    cli.add_argument("--verify",choices=("wan21","ltx"),required=True)
+    cli.add_argument("--verify",choices=LOCAL_MODELS,required=True)
     cli.add_argument("folder",type=Path)
     args=cli.parse_args()
     print(f"Verified {verify_snapshot(args.verify,args.folder.expanduser().resolve())} bytes")

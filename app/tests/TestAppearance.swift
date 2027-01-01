@@ -26,6 +26,8 @@ window.studioPreferences={theme:"light",language:"zh-Hans",expert:"1"};
 let mockAccounts={};
 window.fetch=async (url,req)=>({ok:true,json:async()=>{
   if(url.endsWith("/models"))return {models:[{name:"mock",family:"minimax-h3",variant:"fl2va",available:true,label:"H3",format:"gguf",path:"mock"},
+    {name:"wan_vace_14b",family:"video-diffusers",modes:["t2v","ref2v","flf2v","i2v"],label:"Wan 2.1 · VACE 14B",
+     format:"diffusers",steps:50,fps:16,local:true,available:false,size_gb:69.98,path:"fixture"},
     ...["fl2va","ref2va"].map(variant=>({name:"mock-sulphur-"+variant,variant,family:"minimax-h3",available:false,
         label:"Sulphur-3",sulphur:true,sulphur_bf16:true,format:"safetensors",size_gb:37.46,path:"Hyperstack"}))],paths:{}};
   if(url.endsWith("/magi2-status"))return {ready:false,message:"No local weights"};
@@ -82,6 +84,12 @@ let checks = """
      ensure(css(q).colorScheme===theme,q+" color scheme "+css(q).colorScheme);
    }
    ensure($("woTheme").value===theme,"preference");
+   $("modelSelect").value="wan_vace_14b";$("modelSelect").dispatchEvent(new Event("change"));await tick();
+   ensure(!$("vmVace").hidden&&$("vmSteps").value==="50"&&$("btnGenerate").disabled,"VACE missing local weight");
+   ensure($("videoFamilyPanel").scrollWidth<=$("videoFamilyPanel").clientWidth+1,"VACE controls fit");
+   document.querySelector('#modeGroup [data-mode="ref2v"]').click();await tick();
+   ensure(!$("vmRefHint").hidden&&$("modelSelect").value==="wan_vace_14b","VACE guide mode");
+   document.querySelector('#modeGroup [data-mode="t2v"]').click();await tick();
    $("modelSelect").value="mock-sulphur-fl2va";$("modelSelect").dispatchEvent(new Event("change"));await tick();
    ensure(!$("sulphurCompute").hidden&&$("btnGenerate").disabled,"BF16 configuration required");
    ensure($("videoLicense").scrollWidth<=$("videoLicense").clientWidth+1,"BF16 details fit");

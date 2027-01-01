@@ -237,7 +237,7 @@ const modelSections = [
       ["remix", "Remix Animate v2", "可选 · 参考生成和 Metal 换人，可搭配 Pika 6 步。"],
     ],
   ],
-  ["其他视频模型",[["sulphur3","Sulphur-3 Q4_K_M","H3 FL2VA · 固定版本 GGUF。"],["wan21","Wan 2.1 1.3B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"],["ltx","LTX-Video 2B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"]]],
+  ["其他视频模型",[["sulphur3","Sulphur-3 Q4_K_M","H3 FL2VA · 固定版本 GGUF。"],["wan21","Wan 2.1 1.3B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"],["wan_vace_14b","Wan 2.1 VACE 14B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"],["ltx","LTX-Video 2B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"]]],
   [
     "视频编码器与 VAE",
     [

@@ -2,11 +2,13 @@
 from pathlib import Path
 import importlib.metadata
 import json
+import re
 import os
 import subprocess
 import sys
 import zipfile
 
+VACE="wan_vace_14b"
 CLOUD=__name__!="__main__"
 def stage(name):print(("SG_STAGE " if CLOUD else "STAGE ")+name,flush=True)
 
@@ -31,6 +33,9 @@ def setup():
 
 def pipeline_class(key,image=False):
     # Import only the chosen real Diffusers pipeline. No dynamic remote code.
+    if key==VACE:
+        from diffusers import WanVACEPipeline
+        return WanVACEPipeline
     if key=="wan21" and not image:
         from diffusers import WanPipeline
         return WanPipeline
@@ -45,10 +50,24 @@ def pipeline_class(key,image=False):
 
 def validate(part):
     key=part.get("family")
-    fps,stride={"wan21":(16,4),"hunyuan":(24,4),"ltx":(24,8)}[key]
+    fps,stride={VACE:(16,4),"wan21":(16,4),"hunyuan":(24,4),"ltx":(24,8)}[key]
     w,h=part["width"],part["height"]
+    if key==VACE:
+        mode=part.get("vace_mode")
+        pics,clips=part.get("pictures"),part.get("clips")
+        cfg,scale=part.get("guidance"),part.get("conditioning_scale")
+        if (type(pics) is not list or type(clips) is not list or
+                any(type(x) is not str or not re.fullmatch(r"input[0-4]\.png",x) for x in pics) or
+                any(type(x) is not str or not re.fullmatch(r"input[0-4]\.mp4",x) for x in clips) or
+                type(cfg) not in (int,float) or not 1<=cfg<=12 or type(scale) not in (int,float) or not 0<=scale<=2 or
+                type(part.get("negative_prompt")) is not str or len(part["negative_prompt"])>4000):
+            raise ValueError("Invalid VACE conditions")
+        if mode=="ref2v":
+            if len(pics)>3 or len(clips)>2 or not (pics or clips):raise ValueError("Invalid VACE references")
+        elif mode not in ("t2v","i2v","flf2v") or clips or len(pics)!={"t2v":0,"i2v":1,"flf2v":2}[mode]:
+            raise ValueError("Invalid VACE keyframes")
     if (part["mode"]!="diffusers_video" or type(w) is not int or type(h) is not int
-        or (max(w,h),min(w,h)) not in ((320,192),(832,480),(1280,704))
+        or (max(w,h),min(w,h)) not in ((320,192),(832,480),(1280,720 if key==VACE else 704))
         or (key=="wan21" and max(w,h)>832) or part["fps"]!=fps or type(part["seconds"]) is not int
         or not 1<=part["seconds"]<=5 or part["frames"]!=part["seconds"]*fps+1
         or (part["frames"]-1)%stride or type(part["steps"]) is not int or not 4<=part["steps"]<=60
@@ -59,13 +78,13 @@ def validate(part):
     return key
 
 
-def local_embeddings(pipe,folder,key,prompt):
+def local_embeddings(pipe,folder,key,prompt,negative=""):
     """Evaluate T5 in order, loading one verified block at a time from the Data drive."""
     import torch
     from safetensors import safe_open
     from transformers import UMT5EncoderModel,T5EncoderModel
     base=folder/"text_encoder"
-    cls=UMT5EncoderModel if key=="wan21" else T5EncoderModel
+    cls=UMT5EncoderModel if key in ("wan21",VACE) else T5EncoderModel
     config=cls.config_class.from_pretrained(str(base),local_files_only=True)
     with torch.device("meta"):
         encoder=cls(config).eval()
@@ -97,8 +116,8 @@ def local_embeddings(pipe,folder,key,prompt):
     pipe.text_encoder=encoder
     try:
         # One weight read for both positive and empty negative prompts.
-        encoded=pipe.encode_prompt(prompt=[prompt,""],do_classifier_free_guidance=False,
-                                   device=torch.device("mps"),max_sequence_length=512 if key=="wan21" else 128)
+        encoded=pipe.encode_prompt(prompt=[prompt,negative],do_classifier_free_guidance=False,
+                                   device=torch.device("mps"),max_sequence_length=512 if key in ("wan21",VACE) else 128)
         embeddings=encoded[0]
         values=dict(prompt_embeds=embeddings[:1],negative_prompt_embeds=embeddings[1:])
         if key=="ltx":
@@ -108,6 +127,51 @@ def local_embeddings(pipe,folder,key,prompt):
         pipe.text_encoder=None
         del encoder
         torch.mps.empty_cache()
+
+
+def vace_conditions(p,root):
+    """Both backends consume the same normalized, audio-free guide and mask."""
+    from PIL import Image,ImageOps
+    import imageio_ffmpeg
+    size=(p["width"],p["height"])
+    count=p["frames"]
+    def source(name):
+        path=root/name
+        if path.is_symlink() or not path.is_file():raise ValueError("Missing VACE asset")
+        return path
+    def clip(name,mask):
+        stream=imageio_ffmpeg.read_frames(str(source(name)),pix_fmt="rgb24")
+        frames=[]
+        try:
+            if tuple(next(stream)["size"])!=size:raise ValueError("VACE guide geometry changed")
+            for data in stream:
+                if len(frames)>=count:raise ValueError("Too many VACE frames")
+                frame=Image.frombytes("RGB",size,data)
+                frames.append(frame.convert("L").point(lambda x:255 if x>=128 else 0).convert("RGB") if mask else frame)
+        finally:stream.close()
+        if len(frames)!=count:raise ValueError("Incomplete VACE guide")
+        return frames
+    pictures=[]
+    for name in p["pictures"]:
+        with Image.open(source(name)) as im:
+            rgb=ImageOps.exif_transpose(im).convert("RGB")
+            if p["vace_mode"]=="ref2v":
+                rgb.thumbnail(size,Image.Resampling.LANCZOS)
+                pictures.append(rgb)
+            else:pictures.append(ImageOps.fit(rgb,size,method=Image.Resampling.LANCZOS))
+    result={"conditioning_scale":p["conditioning_scale"]}
+    if p["vace_mode"]=="ref2v":
+        if pictures:result["reference_images"]=pictures
+        if p["clips"]:result["video"]=clip(p["clips"][0],False)
+        if len(p["clips"])==2:result["mask"]=clip(p["clips"][1],True)
+    elif pictures:
+        # White means generate, black means condition on the supplied frame.
+        video=[Image.new("RGB",size,(128,128,128))]*count
+        mask=[Image.new("RGB",size,"white")]*count
+        for index,image in zip((0,-1),pictures):
+            video[index]=image;mask[index]=Image.new("RGB",size,"black")
+        result.update(video=video,mask=mask)
+    return result
 
 
 def render(p,folder,device,root):
@@ -129,9 +193,16 @@ def render(p,folder,device,root):
     pipe=cls.from_pretrained(str(folder),**overrides,local_files_only=True,use_safetensors=True,
                              torch_dtype=torch.bfloat16,low_cpu_mem_usage=True)
     pipe.set_progress_bar_config(disable=True)
-    if key=="wan21":pipe.vae.to(dtype=torch.float32)
+    if key in ("wan21",VACE):pipe.vae.to(dtype=torch.float32)
+    if key==VACE:
+        from diffusers import UniPCMultistepScheduler
+        shift=5.0 if max(p["width"],p["height"])==1280 else 3.0
+        pipe.scheduler=UniPCMultistepScheduler.from_config(pipe.scheduler.config,flow_shift=shift)
     if hasattr(pipe.vae,"enable_tiling"):pipe.vae.enable_tiling()
-    if device=="cuda" and torch.cuda.get_device_properties(0).total_memory<55*(1<<30):
+    if key==VACE and device=="cuda" and torch.cuda.get_device_properties(0).total_memory<46*(1<<30):
+        stage("VACE sequential CPU offload")
+        pipe.enable_sequential_cpu_offload()
+    elif device=="cuda" and torch.cuda.get_device_properties(0).total_memory<55*(1<<30):
         pipe.enable_model_cpu_offload()
     else:pipe.to(device)
     def progress(_pipeline,step,_timestep,values):
@@ -140,7 +211,10 @@ def render(p,folder,device,root):
     gen=torch.Generator(device="cpu").manual_seed(p["seed"])
     opts=dict(prompt=p["prompt"],width=p["width"],height=p["height"],num_frames=p["frames"],
               num_inference_steps=p["steps"],generator=gen,callback_on_step_end=progress,
-              guidance_scale={"wan21":5.0,"ltx":3.0,"hunyuan":6.0}[key],output_type="pil")
+              guidance_scale={VACE:p.get("guidance",5.0),"wan21":5.0,"ltx":3.0,"hunyuan":6.0}[key],output_type="pil")
+    if key==VACE:
+        opts.update(vace_conditions(p,root))
+        if device=="cuda":opts["negative_prompt"]=p["negative_prompt"]
     if key=="ltx":
         opts["frame_rate"]=p["fps"]
         if p.get("image"):
@@ -150,7 +224,7 @@ def render(p,folder,device,root):
             with Image.open(path) as image:opts["image"]=ImageOps.fit(image.convert("RGB"),(p["width"],p["height"]))
     stage("Encode prompt and sample")
     with torch.inference_mode():
-        if device=="mps":opts.update(local_embeddings(pipe,folder,key,opts.pop("prompt")))
+        if device=="mps":opts.update(local_embeddings(pipe,folder,key,opts.pop("prompt"),p.get("negative_prompt","")))
         frames=pipe(**opts).frames[0]
     if len(frames)!=p["frames"]:raise RuntimeError("Unexpected frame count")
     stage("Encode video")
@@ -169,7 +243,12 @@ def validate_license_packet(job,key):
     expected={"ltx":"ltx-0.9-rail-m-academic-research","hunyuan":"hunyuan-community-permitted-use"}.get(key)
     if expected and job.get("model_license")!=expected:raise ValueError("Model license acceptance required before download")
     repo=job["weights"]["video_diffusers"].get("repo","").lower()
-    if repo!={"wan21":"wan-ai/wan2.1-t2v-1.3b-diffusers","ltx":"lightricks/ltx-video","hunyuan":"hunyuanvideo-community/hunyuanvideo"}[key]:raise ValueError("Wrong licensed model family")
+    if key==VACE:
+        row=job["weights"]["video_diffusers"]
+        if (row.get("revision")!="db79b90c60bbb45ceec9e41b9d5a4df934538ac4" or
+                row.get("exact_files") is not True or len(row.get("files",{}))!=28):
+            raise ValueError("Wrong VACE snapshot")
+    if repo!={VACE:"wan-ai/wan2.1-vace-14b-diffusers","wan21":"wan-ai/wan2.1-t2v-1.3b-diffusers","ltx":"lightricks/ltx-video","hunyuan":"hunyuanvideo-community/hunyuanvideo"}[key]:raise ValueError("Wrong licensed model family")
 
 def run(job):
     if not job.get("video_diffusers") or len(job.get("parts",[]))!=1 or set(job["weights"])!={"video_diffusers"}:

@@ -18,6 +18,7 @@ Each new generative model needs a reviewed cloud-node path. Keep the selected de
 | Ideogram 4.6 dev | MPS | 已验证 SSH 节点的原生 tela。受控权重须由有权使用的用户在节点预置，验证通过后才能执行。 |
 | H3 FL2VA / Ref2VA、HyperFlow、Singularity、Remix、pi-H3、Viggle | Metal / MPS，按模式匹配 | 标准节点按任务清单获取模型、文本编码器、VAE 与适配器。H3 Ref2VA 高清 BF16 专用组合仍要求 Hyperstack 标准 CUDA 与大容量临时盘。 |
 | Sulphur-3 | FL2VA Q4_K_M | 标准节点可下载原 Q4_K_M 或所选 BF16。BF16 的 FL2VA 和 Ref2VA 按模式切换，需固定 80 GB 级 GPU。保留各项许可确认。 |
+| [Wan 2.1 VACE 14B](VIDEO_MODELS.md#wan-21-vace-14b) | 可选，需完整权重和足够的统一内存 | 五种标准节点，首次按需下载 28 个文件共约 75.14 GB，支持首尾帧、参考图、引导和蒙版视频。建议 80 GB 级 GPU。 |
 | Wan 2.1、LTX-Video | MPS | 标准节点按清单加载 Diffusers，至少 24 GB 级 BF16 GPU，保留 LTX 用途确认。 |
 | HunyuanVideo | 无原版本机后端 | 标准节点，指定 80 GB 级 GPU 并确认地区和用途。 |
 | MAGI-2 | QTIP 实验模式 | Hyperstack 专用运行环境下载并校验 INT8、W4A8 或 QTIP 分片。H3 精修须单独确认。 |

@@ -407,7 +407,7 @@ class Packet:
         if key in self.assets:return self.assets[key]
         name=f"input{len(self.assets)}"
         if kind=="auto":kind="image" if Path(src).suffix.lower() in (".jpg",".jpeg",".png",".webp",".bmp") else "video"
-        name+=dict(image=".png",video=".mp4",clip=".mp4",source=".mp4",audio=".wav",force=".wav",tail=".mp4",
+        name+=dict(image=".png",video=".mp4",clip=".mp4",vace=".mp4",source=".mp4",audio=".wav",force=".wav",tail=".mp4",
                    movie=".mp4",movie_audio=".mp4",sound=".wav",refine_source=".mp4")[kind]
         out=self.tmp/name
         args=["-protocol_whitelist","file,pipe"]
@@ -433,6 +433,9 @@ class Packet:
                 if self.s["mode"]=="viggle_2x":
                     args+=["-vf","fps=24,tpad=stop_mode=clone:stop=2","-frames:v",str(self.s["frames"])]
                 else:args+=["-fps_mode","passthrough"]
+            if kind=="vace":
+                w,h=self.s["width"],self.s["height"]
+                args+=["-vf",f"fps=16,scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,tpad=stop_mode=clone:stop=3","-frames:v",str(limit)]
             if kind=="refine_source":
                 w,h=self.s["width"],self.s["height"]
                 args+=["-vf",f"fps=24,scale={w}:{h}:flags=lanczos:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,tpad=stop_mode=clone:stop=22","-frames:v",str(limit)]

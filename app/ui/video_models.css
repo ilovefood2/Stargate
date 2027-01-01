@@ -1,4 +1,4 @@
-#sulphurCompute[hidden],#sulphurVariant[hidden],#videoFamilyPanel[hidden],#videoLicense[hidden]{display:none!important}
+#sulphurCompute[hidden],#sulphurVariant[hidden],#vmVace[hidden],#vmRefHint[hidden],#videoFamilyPanel[hidden],#videoLicense[hidden]{display:none!important}
 body.video-family-active #secParams > :not(.section-head):not(#videoFamilyPanel),
 body.video-family-active :is(#btnAdvToggle,#advBody,#remixPreset,#h3Precision,#macExport,.output-setting,#rmBox,#woFaceRow){display:none!important}
 #videoFamilyPanel .vm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
@@ -27,3 +27,14 @@ body.video-family-active :is(#btnAdvToggle,#advBody,#remixPreset,#h3Precision,#m
 #imH3SheetLicense .vm-grid label{display:grid;gap:4px;font-size:12px;min-width:0}
 #imH3SheetLicense select{width:100%;min-width:0}
 #imH3LicenseRead{color:var(--accent-text);font-size:12px;margin:4px 0;overflow-wrap:anywhere}
+
+#vmVace {margin-top:12px}
+#vmVace .vm-grid {margin-bottom:12px}
+#vmNegativeLabel {font-size:12px;color:var(--muted)}
+#vmNegative {margin-top:5px;width:100%;box-sizing:border-box;resize:vertical;min-height:58px;background:var(--inset);color:var(--text);border:1px solid var(--border-light);border-radius:8px;padding:8px;font:inherit}
+#vmRefHint {margin:0;line-height:1.55}
+body.vace-no-audio #refPanel [data-kind="audios"],
+body.vace-references #refPanel .ref-tip,
+body.vace-references #refPanel .ref-group-sub,
+body.vace-references #refPanel .ref-audio-slot:not(.has-audio),
+body.vace-references #refAudios .add {display:none}

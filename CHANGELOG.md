@@ -2,6 +2,11 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.41.0 · Build 80
+
+- 专家模式新增 Wan 2.1 · VACE 14B，支持文生视频、首帧、首尾帧和参考生成。确认云端任务后，节点按需下载并校验约 75.14 GB 权重。支持引导视频与黑白视频蒙版，输出 16 fps 无声视频。
+- Select Wan 2.1 · VACE 14B in the video workbench. Keep the selected runtime and review the exact inputs before a node downloads the pinned checkpoint. [Modes, controls and model details](VIDEO_MODELS.md#wan-21-vace-14b).
+
 ## 2.40.0 · Build 79
 
 - 图片生成新增 MOSS-Image SFT。所选环境决定在 Mac 使用 MLX 8-bit，或由标准 CUDA 节点下载并验证官方 BF16 权重。文生图支持中英文、排版 JSON、种子、步数、CFG、负面提示词和批量生成。
