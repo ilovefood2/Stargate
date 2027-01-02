@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.48.1 · Build 104
+- Public stable-branch maintenance: bounded privacy-safe CUDA failure diagnosis, precise H3 image conditioning/denoising/VAE stages, known error categories and numeric details, known public call frames, best-effort allocator/device memory, and verified exit/signal if the process terminates without an exception record. Unknown exceptions and SIGKILL are not automatically labeled OOM.
+- Preserve the original diagnosis separately from cleanup/transport status in the existing task log and structured job report. Never retain raw exception text, source paths, input prompts, private media or credentials. No automatic retry or change to model/compute/approval behavior.
+- CUDA远端错误日志增强：明确阶段、可核验错误类别、公开调用位置、显存及安全类型/尺寸信息。未知错误和退出信号不推断OOM；原诊断与清理失败独立保留。无原始异常、私密素材或提示词，无自动重投。
+- Verified with offline worker, SSH runner, signed app bundle, synthetic task-log/report and general regression tests. No actual paid GPU inference or claim that specific prior inference errors are fixed.
+
 ## 2.48.0 · Build 92
 - 在作品库打开「作品批量管理」，或在图片库打开「图片批量管理」。可按缩略图多选、按住 Shift 连选、全选当前结果或反选。更改搜索条件会清空选择。
 - 确认前可核对所有选中的作品。每件作品的文件夹、生成参数和日志一起移到访达废纸篓。可停止后续操作，未移走的作品保留选中，失败原因逐项显示。素材库原件、模型和外部另存的副本保留。
