@@ -424,6 +424,7 @@ def package(s, expected, tmp):
     with zipfile.ZipFile(tmp/"input.zip","x") as bundle:
         bundle.writestr("job.json",json.dumps(job,ensure_ascii=False))
         bundle.write(Path(__file__).with_name("cuda_worker.py"),"worker.py")
+        bundle.write(Path(__file__).with_name("cuda_diagnostics.py"),"cuda_diagnostics.py")
         for key,file in s["images"].items():
             src = tmp/(key+".src")
             src.write_bytes(Path(file).read_bytes())

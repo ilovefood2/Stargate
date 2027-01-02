@@ -56,6 +56,8 @@ def checkout(repository, revision, folder):
 
 
 def install(pi):
+    import cuda_diagnostics as diagnostic
+    diagnostic.mark("dependencies")
     stage("CUDA dependencies")
     checkout("Comfy-Org/ComfyUI",COMFY,"core")
     if pi:
@@ -136,8 +138,11 @@ def infer(job,files):
         with Image.open(key+".png") as src:
             return torch.from_numpy(np.array(src.convert("RGB"))).float().div_(255)[None]
 
+    import cuda_diagnostics as diagnostic
+    diagnostic.mark("h3_text_load")
     stage("H3 conditioning")
     clip = comfy.sd.load_clip(ckpt_paths=[files["clip"]],clip_type=comfy.sd.CLIPType.MINIMAX)
+    diagnostic.mark("h3_conditioning")
     dims = (job["width"],job["height"],job["frames"])
     if job["mode"]=="ref2v":
         refs = {key:picture(key) for key in job["images"]}
@@ -148,6 +153,7 @@ def infer(job,files):
                     picture("first"),picture("last")).result
     del clip
     free()
+    diagnostic.mark("h3_model_load")
     stage("H3 sampling")
     model = comfy.sd.load_diffusion_model(files["base"],model_options={},disable_dynamic=True)
     model = h3.MiniMaxH3SigmaShift.execute(model,12.,3.)[0]
@@ -164,10 +170,12 @@ def infer(job,files):
         model = comfy.sd.load_bypass_lora_for_models(model,None,weights,1.,0.)[0]
         del weights
         sigmas = sampler.BasicScheduler.execute(model,"simple",4,1.)[0]
+    diagnostic.mark("h3_sampling")
     samples = sampler.SamplerCustomAdvanced.execute(sampler.RandomNoise.execute(job["seed"])[0],
               sampler.BasicGuider.execute(model,pos)[0],sampler.KSamplerSelect.execute("euler")[0],sigmas,z)[0]
     del model, pos, z
     free()
+    diagnostic.mark("h3_vae_decode")
     stage("H3 decoding")
     frames = nodes.VAEDecode().decode(vae("video"),samples)[0]
     if len(frames)!=job["frames"]:
@@ -178,6 +186,7 @@ def infer(job,files):
     x = x/(x.std(dim=(1,2),keepdim=True)*5).clamp(min=1.)
     rate = samples.get("sample_rate",getattr(audio_vae,"audio_sample_rate_output",
                        getattr(audio_vae,"audio_sample_rate",44100)))
+    diagnostic.mark("h3_output")
     encode(frames,x,rate)
 
 
@@ -208,10 +217,9 @@ def main():
             from tela_worker import run
         else:
             from cuda_workbench import run
-        try:run(job)
-        except Exception as exc:
-            stage("failed "+type(exc).__name__)
-            raise
+        import cuda_diagnostics as diagnostic
+        diagnostic.mark("tela" if job.get("tela") else "moss" if "moss" in job["weights"] else "diffusers" if job.get("video_diffusers") else "dependencies")
+        run(job)
         stage("complete")
         return
     install(job["profile"]=="pi4")
@@ -219,6 +227,8 @@ def main():
     import torch
     if not torch.cuda.is_available() or not matches_gpu(job["gpu"],torch.cuda.get_device_name(0)):
         raise RuntimeError("CUDA unavailable")
+    import cuda_diagnostics as diagnostic
+    diagnostic.mark("weights")
     cache = Path(os.environ["SG_MODEL_DIR"])
     files = {k:weight(k,cache) for k in ("clip","video","audio")}
     files["base"] = weight("ref" if job["mode"]=="ref2v" else "fl",cache)
@@ -230,4 +240,13 @@ def main():
 
 
 if __name__=="__main__":
-    main()
+    # Isolated Python omits the script directory; load only our bundled helper.
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    import cuda_diagnostics as diagnostic
+    try:main()
+    except Exception as exc:
+        diagnostic.emit(exc)
+        stage("failed "+diagnostic.exception_class(exc))
+        # A raw traceback can contain prompts, paths and credentials.
+        # Preserve nonzero exit status without printing the exception text.
+        raise SystemExit(1) from None

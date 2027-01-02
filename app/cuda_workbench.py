@@ -234,7 +234,8 @@ def preview_callback(original,z):
 
 
 def solve(s,model,pos,z,sigmas,neg=None):
-    import torch
+    import torch,cuda_diagnostics as diagnostic
+    if s["mode"] in ("image","flf2v","t2v","i2v","ref2v","viggle"):diagnostic.mark("h3_sampler_prepare")
     from comfy_extras import nodes_custom_sampler as sam
     if s["mode"]=="viggle":
         import sg_viggle
@@ -255,16 +256,23 @@ def solve(s,model,pos,z,sigmas,neg=None):
             target=getattr(model.model.diffusion_model,{"pre":"condition_proj","post":"token_refiner"}[mode])
             def steer(layer,inputs,output,offset=torch.tensor(values)):return output+offset.to(output)
             hooks.callback(target.register_forward_hook(steer).remove)
+        if s["mode"] in ("image","flf2v","t2v","i2v","ref2v","viggle"):
+            diagnostic.mark("h3_sampling")
+            stage("H3 sampler execute")
         return sam.SamplerCustomAdvanced.execute(noise,guider,sam.KSamplerSelect.execute(s.get("sampler","euler"))[0],sigmas,z)[0]
 
 
 def video(s,files,previous,pool):
     import torch,comfy.model_management as mm,nodes,folder_paths
     from comfy_extras import nodes_minimax_h3 as h3
+    import cuda_diagnostics as diagnostic
+    diagnostic.mark("h3_text_load")
     stage("conditioning")
     clip=pool.get("clip",weights.text_encoder,files["clip"])
+    diagnostic.mark("h3_vae_load")
     v=pool.get("video-vae",weights.vae,files["video"])
     a=pool.get("audio-vae",weights.vae,files["audio"])
+    diagnostic.mark("h3_conditioning")
     pos,z=condition(s,clip,v,a,previous)
     if s.get("magi_input"):
         from comfy.nested_tensor import NestedTensor
@@ -285,12 +293,14 @@ def video(s,files,previous,pool):
     stage("sampling")
     # All windows of this job share the pinned weights and sampler. Each
     # condition, noise generator and step cache is constructed per window.
+    diagnostic.mark("h3_model_load")
     model,sigmas=pool.get("denoiser",network,s,files)
     if s.get("magi_input"):
         if not .10<=s["magi_refine"]<=.35:raise ValueError("H3 strength")
         sigmas=torch.linspace(s["magi_refine"],0,s["steps"]+1)
     samples=solve(s,model,pos,z,sigmas,neg)
     if s.get("refine"):
+        diagnostic.mark("h3_refine")
         from comfy_extras.nodes_hunyuan import LatentUpscaleModelLoader
         from comfy.nested_tensor import NestedTensor
         stage("refine")
@@ -304,6 +314,7 @@ def video(s,files,previous,pool):
         samples=solve(s,model,pos,enlarged,torch.linspace(r["strength"],0,5),neg)
     del model
     pool.release_if_needed(mm)
+    diagnostic.mark("h3_vae_decode")
     stage("decoding")
     x,y=samples["samples"].unbind()
     if s.get("pi")==2:
@@ -314,6 +325,7 @@ def video(s,files,previous,pool):
     sound=a.decode(y).movedim(-1,1).float().cpu()
     sound=sound/(sound.std(dim=(1,2),keepdim=True)*5).clamp(min=1.)
     rate=samples.get("sample_rate",getattr(a,"audio_sample_rate_output",getattr(a,"audio_sample_rate",44100)))
+    diagnostic.mark("h3_output")
     encode(frames,sound,rate)
     Path("sound.wav").unlink()
     return x[:,:,-17:].cpu().clone(),y[...,-94:].cpu().clone()
@@ -321,7 +333,8 @@ def video(s,files,previous,pool):
 
 def run(job):
     files=weights.setup(job)
-    import torch,cuda_media,time
+    import torch,cuda_media,time,cuda_diagnostics as diagnostic
+    diagnostic.mark("startup")
     opt=job["parts"][0]["cuda"]
     cuda_optim.configure(opt,torch,stage)
     pool=cuda_optim.WindowModels(job,torch,stage)

@@ -32,11 +32,14 @@ def locate(pipe,source,query,size):
 
 
 def qwen(s,files):
-    import torch
+    import torch,cuda_diagnostics as diagnostic
+    diagnostic.mark("qwen_load")
+    stage("Qwen pipeline load")
     from diffusers import QwenImage21Pipeline
     from PIL import Image
     opt=s["cuda"]
     pipe,dtype=cuda_optim.load_qwen(QwenImage21Pipeline,files["qwen"],opt,torch,stage)
+    diagnostic.mark("qwen_conditioning")
     cache=ImageSteps(pipe,opt,stage)
     refs=[Image.open(x).convert("RGBA") for x in s["images"]]
     w,h=s["width"],s["height"]
@@ -64,20 +67,31 @@ def qwen(s,files):
                            cfg.get("base_shift",.5),cfg.get("max_shift",1.15))
         pipe.scheduler.set_timesteps(sigmas=raw,device="cuda",mu=mu)
         opts.update(sigmas=raw,latents=torch.lerp(x,noise,float(pipe.scheduler.sigmas[0])),num_inference_steps=n)
+    diagnostic.mark("qwen_sampling")
+    stage("Qwen sampler execute")
     with cache.install():
         result=pipe(**opts).images[0].convert("RGBA")
+    diagnostic.mark("qwen_output")
     if mask:result=Image.composite(result,refs[0].resize((w,h)),mask)
     result.save("result.png")
 
 
 def still(s,files):
+    import cuda_diagnostics as diagnostic
+    diagnostic.mark("image")
     stage("image")
     if "qwen" in files:return qwen(s,files)
     import torch,comfy.model_management as mm
     from PIL import Image
     from comfy_extras.nodes_minimax_h3 import MiniMaxH3ImageConditioning
+    diagnostic.mark("h3_vae_load")
+    stage("H3 image VAE load")
     v=weights.vae(files["video"])
+    diagnostic.mark("h3_text_load")
+    stage("H3 image text encoder load")
     clip=weights.text_encoder(files["clip"])
+    diagnostic.mark("h3_conditioning")
+    stage("H3 image conditioning")
     refs={str(i):picture(name) for i,name in enumerate(s["images"])}
     pos,z=MiniMaxH3ImageConditioning.execute(clip,s["prompt"],s["width"],s["height"],v,
                                              None if s.get("image_strength") else refs).result
@@ -85,14 +99,24 @@ def still(s,files):
     mm.unload_all_models()
     levels=[1.,.967523694,.887548506,.75,.532773912,.232008874,0.]
     if s.get("image_strength"):
+        diagnostic.mark("h3_source_encode")
+        stage("H3 source VAE encode")
         start=s["image_strength"]
         levels=[start]+[n for n in levels if n<start]
         if len(levels)>7:levels.pop(1)
         import comfy.utils
         im=comfy.utils.common_upscale(refs["0"].movedim(-1,1),s["width"],s["height"],"lanczos","center")
         z["samples"]=v.encode(im.movedim(1,-1))
-    out=solve(s,weights.diffusion(files["base"],opt=s["cuda"]),pos,z,torch.tensor(levels))
+    diagnostic.mark("h3_model_load")
+    stage("H3 image denoiser load")
+    model=weights.diffusion(files["base"],opt=s["cuda"])
+    out=solve(s,model,pos,z,torch.tensor(levels))
+    del model
+    diagnostic.mark("h3_vae_decode")
+    stage("H3 image VAE decode")
     im=v.decode(out["samples"]).reshape(-1,s["height"],s["width"],3)[0]
+    diagnostic.mark("h3_output")
+    stage("H3 image output")
     Image.fromarray((im.float().clamp(0,1)*255).round().byte().cpu().numpy()).save("result.png")
 
 
@@ -114,7 +138,8 @@ def restore_chunk(s,x,model,vae,seed):
 
 
 def scale(s,files):
-    import torch,imageio_ffmpeg
+    import torch,imageio_ffmpeg,cuda_diagnostics as diagnostic
+    diagnostic.mark("upscale")
     from fractions import Fraction
     stage("upscale "+s["slot"])
     if s["slot"]=="swiftvr":

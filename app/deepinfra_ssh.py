@@ -12,6 +12,7 @@ import threading
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import ssh_node
+import cuda_diagnostics as diagnostic
 
 BLOCK=1<<20
 LIMIT=16<<30
@@ -78,7 +79,10 @@ def command(operation):
     code=Path(__file__).with_name("ssh_runner.py").read_text()
     if operation=="render":
         tool=Path(__file__).with_name("tela_sm80.py").read_text()
-        code=tool.split("def patch_source(")[0].replace("def preflight(","def native_preflight(")+"\n"+code
+        helper=Path(__file__).with_name("cuda_diagnostics.py").read_text()
+        prefix=("import sys,types\n_sg_diagnostic=types.ModuleType('cuda_diagnostics')\n"
+                "exec("+repr(helper)+",_sg_diagnostic.__dict__)\nsys.modules['cuda_diagnostics']=_sg_diagnostic\n")
+        code=prefix+tool.split("def patch_source(")[0].replace("def preflight(","def native_preflight(")+"\n"+code
     return "python3 -IBu -c "+shlex.quote(code)+" "+operation
 
 
@@ -105,11 +109,14 @@ class Connection:
         self.transport=None
         self.channel=None
         self.cancel=threading.Event()
+        self.stop_requested=False
         self.cleaned=False
+        self.failure_diagnostic=None
 
     def request_stop(self):
         # Stop publishing input/heartbeat bytes but preserve the return path
         # for a bounded cleanup acknowledgement from this job's own runner.
+        self.stop_requested=True
         self.cancel.set()
         if self.channel:
             with contextlib.suppress(Exception):self.channel.shutdown_write()
@@ -246,6 +253,11 @@ class Connection:
                 raise Error("远端任务结束，未收到有效结果")
             if line==b"SG_PING":
                 if not self.cancel.is_set():self.channel.sendall(b"+")
+            elif line.startswith(b"SG_DIAG "):
+                row=diagnostic.parse(line)
+                if row and self.failure_diagnostic is None and not self.cancel.is_set():
+                    self.failure_diagnostic=row
+                    event(diagnostic.wire(row),self.label)
             elif line.startswith((b"SG_STAGE ",b"SG_PREVIEW ")):event(line,self.label)
             else:break
         match=re.fullmatch(rb"SG_RESULT ([0-9]{1,11}) ([0-9a-f]{64})",line)
@@ -287,6 +299,13 @@ async def render(cfg,stage,event,report,failure):
             stage(client.label+" · 已确认本次远端任务清理完成")
         raise
     except Error as exc:
+        if client.failure_diagnostic and not client.stop_requested:
+            detail=diagnostic.summary(client.failure_diagnostic)
+            if str(exc)==ERRORS["inference"]:
+                label="远端推理失败 · "+detail
+            else:label=str(exc)+" · 原始诊断："+detail
+            if not client.cleaned:label+=" · 未确认远端清理"
+            raise failure(label) from None
         raise failure(str(exc)) from None
     finally:
         client.close()

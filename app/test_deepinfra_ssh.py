@@ -424,6 +424,38 @@ sys.exit("do not forward worker diagnostics")
         self.assertEqual(p.stdout.read(),b"SG_STAGE failed XetRequired\nSG_CLEANED\nSG_ERROR xet\n")
         self.assertFalse(list(self.storage.glob("job-*")))
 
+    def test_diagnostic_forwarded_once_before_cleanup_without_private_data(self):
+        import cuda_diagnostics as d
+        row=dict(v=1,phase="h3_sampling",kind="dtype",type="RuntimeError",
+                 detail={"dtypes":["float32","bfloat16"]},frames=[["cuda_media","still",100]],memory={})
+        safe=d.wire(row)
+        bad=d.PREFIX+json.dumps(dict(row,detail={"message":"fixture private prompt /Users/example/photo.png"})).encode()
+        self.worker=("import sys\nprint('SG_STAGE step 1/2',flush=True)\n"
+                     "print("+repr(bad.decode())+",flush=True)\nprint("+repr(safe.decode())+",flush=True)\n"
+                     "print("+repr(safe.decode())+",flush=True)\nprint('SG_STAGE failed RuntimeError',flush=True)\n"
+                     "sys.exit('fixture private stderr')\n").encode()
+        p=self.start();p.wait(timeout=10)
+        result=p.stdout.read()
+        self.assertEqual(result,safe+b"\nSG_STAGE failed RuntimeError\nSG_CLEANED\nSG_ERROR inference\n")
+        self.assertFalse(list(self.storage.glob("job-*")))
+        self.assertNotIn(b"private",result)
+
+    def test_abrupt_worker_exit_has_safe_exit_and_phase_before_cleanup(self):
+        import cuda_diagnostics as d
+        self.worker=b"""import os,signal,sys
+print('SG_STAGE step 1/2',flush=True)
+print('SG_STAGE H3 sampler execute',flush=True)
+print('private child stderr /Users/example/private.png',file=sys.stderr,flush=True)
+os.kill(os.getpid(),signal.SIGKILL)
+"""
+        p=self.start();p.wait(timeout=10);result=p.stdout.read().splitlines()
+        self.assertEqual(result[0],b"SG_STAGE H3 sampler execute")
+        record=d.parse(result[1])
+        self.assertEqual((record["phase"],record["kind"],record["detail"]),("h3_sampling","worker_exit",{"signal":9}))
+        self.assertEqual(result[2:],[b"SG_CLEANED",b"SG_ERROR inference"])
+        self.assertFalse(list(self.storage.glob("job-*")))
+        self.assertNotIn(b"private",b" ".join(result))
+
     def test_disconnect_during_render(self):
         p=self.start(True)
         p.stdin.close()
