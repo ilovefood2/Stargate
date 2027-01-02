@@ -188,15 +188,16 @@ def render(p,folder,device,root):
     cls=pipeline_class(key,bool(p.get("image")))
     if device=="mps":
         if not torch.backends.mps.is_available():raise RuntimeError("Metal unavailable")
-        if key in ("hunyuan",WAN22) or max(p["width"],p["height"])>832 or p["seconds"]>3:
-            raise ValueError("Unsupported local model or canvas")
     elif device=="cuda":
         if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():raise RuntimeError("CUDA BF16 unavailable")
         if key=="hunyuan" and torch.cuda.get_device_properties(0).total_memory<76*(1<<30):
             raise RuntimeError("HunyuanVideo requires 80GB GPU")
     else:raise ValueError("Unknown device")
     stage("Load "+cls.__name__)
-    overrides={"text_encoder":None} if device=="mps" else {}
+    # Hunyuan uses a pair of distinct encoders; only T5 families can use
+    # the streaming single-encoder optimization.
+    stream_t5=device=="mps" and key in ("wan21",VACE,"ltx")
+    overrides={"text_encoder":None} if stream_t5 else {}
     pipe=cls.from_pretrained(str(folder),**overrides,local_files_only=True,use_safetensors=True,
                              torch_dtype=torch.bfloat16,low_cpu_mem_usage=True)
     pipe.set_progress_bar_config(disable=True)
@@ -236,7 +237,7 @@ def render(p,folder,device,root):
             opts["image"]=ImageOps.fit(ImageOps.exif_transpose(image).convert("RGB"),(p["width"],p["height"]),method=Image.Resampling.LANCZOS)
     stage("Encode prompt and sample")
     with torch.inference_mode():
-        if device=="mps":opts.update(local_embeddings(pipe,folder,key,opts.pop("prompt"),p.get("negative_prompt","")))
+        if stream_t5:opts.update(local_embeddings(pipe,folder,key,opts.pop("prompt"),p.get("negative_prompt","")))
         frames=pipe(**opts).frames[0]
     if len(frames)!=p["frames"]:raise RuntimeError("Unexpected frame count")
     stage("Encode video")
@@ -293,4 +294,9 @@ def run(job):
 
 if __name__=="__main__":
     root=Path(sys.argv[1])
-    render(json.loads((root/"job.json").read_text()),Path(sys.argv[2]),"mps",root)
+    packet=json.loads((root/"job.json").read_text())
+    if "parts" in packet:
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        import ltx25_worker
+        ltx25_worker.run_local(packet,root,Path(sys.argv[2]))
+    else:render(packet,Path(sys.argv[2]),"mps",root)

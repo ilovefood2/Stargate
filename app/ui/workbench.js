@@ -1011,7 +1011,7 @@ function videoDraft(forBoard=false) {
     return window.magiStudio.draft(forBoard);
   }
   if(window.precisionStudio?.active() && !window.precisionStudio.available())
-    throw Error("BF16 高清需要 Hyperstack 标准 CUDA，请复核计算资源");
+    throw Error("请检查所选引擎是否支持 BF16 与当前模式");
   currentModeModel();
   if(window.videoModelStudio?.active?.()){
     return window.videoModelStudio.draft(forBoard);
@@ -1084,7 +1084,7 @@ async function generate() {
   }
   let r;
   try { r = videoDraft().params; } catch(err) { return toast(err.message,"error"); }
-  if(r.mode==="diffusers_video"&&r.seconds>(videoCloud.active()?5:3)){
+  if(r.mode==="diffusers_video"&&r.seconds>(e.name==="ltx25_distilled_22b"&&r.resolution==="1080"?3:5)){
     state.submitting=true;syncGenerateButton();
     try{return await stargateBoard.queueLong({model:e.name,params:r})}
     catch(err){toast(err.message,"error")}
@@ -1362,8 +1362,8 @@ function reuseSettings(e) {
     if(state.models.some(m=>m.name===e.model&&m.sulphur)){state.expertMode=true;applyExpertMode();window.videoModelStudio.clearLicense();}
     if(e.magi_refine_source)return window.magiStudio.open(e);
     if(e.model && e.model===window.precisionStudio?.model &&
-       (window.stargateCompute?.provider?.()!=="hyperstack" || window.stargateCompute.tela?.()))
-      return toast("复用 BF16 前请先选择 Hyperstack 标准 CUDA","error");
+       (window.stargateCompute?.provider?.()==="deepinfra" || window.stargateCompute.tela?.()))
+      return toast("当前引擎不支持 BF16 高清","error");
     if(e.mode==="flf2v" && !e.image_path)setFrame("first",null);
     if(e.mode==="flf2v" && !e.last_image_path)setFrame("last",null);
     restoreVideoMedia(e);

@@ -26,7 +26,10 @@ w.fetch=async(url,opt)=>{
   else if(route==="/api/catalog")data={models,paths:{},loras:[],text_encoders:["clip"],vae:["video","audio"]};
   else if(route==="/api/cloud")data=cloud;
   else if(route==="/api/images")data={model:{label:"Qwen",path:"fixture",bytes:1},h3:{label:"H3",path:"fixture",bytes:1},ideogram:{label:"Ideogram",path:"fixture",bytes:1},moss:{label:"MOSS",path:"fixture",bytes:1,runtime:true},items:[]};
-  else if(route==="/api/cloud/ltx25-access"){assert.deepEqual(Object.keys(a).sort(),["gpu","index","node_id"]);return {ok:true,json:async()=>({access:"no_session",preloaded:false})}}
+  else if(route==="/api/cloud/ltx25-access"){
+    assert.deepEqual(a,{provider:"hyperstack",node_id:"fixture",index:0,gpu:"A6000"});
+    return {ok:true,json:async()=>({access:"no_session",preloaded:false})};
+  }
   else if(route==="/api/cloud/prepare"){
     assert.equal(a.model,"ltx25_distilled_22b");assert.equal(a.cloud.gpu,"A6000");assert.equal(a.params.image_path,frame);
     assert.equal(a.params.height,1088);assert.equal(a.params.quality,"1080");assert.equal(a.params.steps,11);assert.equal(a.params.ltx25_offload,"disk");assert.equal(a.params.license_use_confirmed,true);

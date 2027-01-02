@@ -327,6 +327,16 @@ class Board(unittest.TestCase):
                 v,_,a=g.probe(jobs.video_file(result["output"]))
                 self.assertEqual((int(v["nb_frames"]),v["avg_frame_rate"],a),(total,f"{fps}/1",False))
 
+    def test_director_review_preserves_spoken_words_and_node_before_dispatch(self):
+        req=self.h3(jobs.FL,[33])
+        req["shots"][0]["directorWindows"]=["A face appears.","She watches.","She says: <d>[Chinese] 是你。</d>"]
+        review=queue.command(self.server,req)
+        self.assertEqual(review["cloud"]["node_id"],self.cfg["node_id"])
+        self.assertEqual(review["paid_count"],3)
+        self.assertEqual([s["result_mode"] for s in review["shots"]],["t2v","i2v","i2v"])
+        self.assertEqual(sum(s["prompt"].count("是你。") for s in review["shots"]),1)
+        self.assertEqual(len(self.calls),0)
+
     def test_h3_and_sulphur_segment_review(self):
         for i,model in enumerate((jobs.FL,jobs.FL_INT8,vm.SULPHUR_CLOUD)):
             req=self.h3(model,[16,4])
@@ -406,11 +416,8 @@ class Board(unittest.TestCase):
             shot=self.request(key,[35.75])["shots"][0]
             for node in (True,False):
                 with self.subTest(key=key,node=node):
-                    if key==vm.LTX25:
-                        with self.assertRaises(ValueError):queue.split_entry(queue.normalize_entry(shot,0),node)
-                        continue
                     pieces=queue.split_entry(queue.normalize_entry(shot,0),node)
                     self.assertAlmostEqual(sum(e["params"]["seconds"] for e in pieces),35.75)
                     self.assertTrue(all(e["model"]==key for e in pieces))
-                    self.assertTrue(all(0<e["params"]["seconds"]<=(15 if node else 5) for e in pieces))
+                    self.assertTrue(all(0<e["params"]["seconds"]<=(15 if key in magi_fetch.VARIANTS else 5) for e in pieces))
                     self.assertEqual(shot["params"]["seconds"],35.75)

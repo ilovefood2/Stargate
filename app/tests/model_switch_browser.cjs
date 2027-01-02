@@ -113,10 +113,10 @@ async function checkStoryboard(model){
   assert.equal($("steps").value,"27","restored H3 sampling");
   change("modelSelect",magi);await tick();
   assert.ok($("btnGenerate").disabled);
-  assert.match($("miError").textContent,/Hyperstack/);
+  assert.match($("miError").textContent,/offline/);assert.doesNotMatch($("miError").textContent,/Hyperstack/);
   assert.equal(jobs.length,0);
   provider="hyperstack";tela=true;w.dispatchEvent(new w.Event("computechange"));
-  assert.match($("miError").textContent,/tela/);await generate();assert.equal(jobs.length,0);
+  assert.match($("miError").textContent,/CUDA/);await generate();assert.equal(jobs.length,0);
   tela=false;w.dispatchEvent(new w.Event("computechange"));
   assert.ok(!$("btnGenerate").disabled);
   change("miSteps","16");change("miAspect","9:16");change("miSec","4");change("miSeed","77");

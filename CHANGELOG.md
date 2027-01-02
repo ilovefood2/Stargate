@@ -2,6 +2,60 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.53.4 · Build 104
+- This combined release includes Director and local MAGI-2 streaming from builds 93–102, plus the CUDA diagnostics and task log checks from build 103 and the 2.48.1 stable release. Use the full version number to distinguish the two Build 104 packages.
+- Director can plan a film or series from a brief, keep actors consistent across inserts and time dialogue and reactions. Review model, compute and any paid work before generation. See the [Director guide](DIRECTOR.md).
+- 合并 B93 至 B103 的自动导演、运镜与对白、MAGI-2 本机流式推理，以及 v2.48.1 的 CUDA 故障诊断和任务日志检查。两个安装包均标为 B104，合并版的完整版本号为 v2.53.4。
+
+## 2.53.3 · Build 103 (local development)
+- CUDA failures now retain bounded, privacy-safe diagnostics before remote cleanup. The log distinguishes H3 image text/conditioning/model/sampler/VAE stages, recognized error categories, safe dtype/shape details, best-effort allocator memory, known public traceback frames, and abrupt process exits. Unknown exceptions remain unknown. Raw exception messages, source paths, private prompts, media and credentials are never emitted by the diagnostic protocol.
+- The existing task log and job usage report retain the original diagnostic even if cleanup or later transport fails. Existing explicit approval, cancellation, cache reuse and cleanup handling stay intact. No automatic retry.
+- 云端CUDA失败记录具体阶段、错误分类、可安全披露的显存/类型/维度及已知公共调用位置；不记录原始异常文本、个人路径、提示词与凭据。进程异常退出不推断OOM；保留原诊断及清理状态，不自动重投。
+
+## 2.53.2 · Build 102
+- 反应近景起落景别相同时，默认稳住机位，保留指定推拉。侧面构图保持近眼焦点。对白按完整对话和听者反应设计语气与停顿。
+- Hold matched reaction close-ups, respect requested camera motion and adjust focus for profile views. Plan speech as exchanges.
+
+## 2.53.1 · Build 101
+- Gemini 长篇编排允许一次请求等待更长时间，保留取消与超时，不在后台重复消耗订阅额度。
+- Gemini receives a longer response window for long-form scripts. Cancellation remains available and no retry is issued automatically.
+
+## 2.53.0 · Build 100
+- 自动导演从物件特写回切时，在同场同机位、同造型且支持首帧的文生视频中可沿用插镜前的人物末帧。核对页列出取帧来源。明确硬切、换场和续作批次边界不会借用旧帧。
+- Director can return to a previous camera setup across an insert using an earlier actor frame from the same reviewed batch.
+
+## 2.52.2 · Build 99
+- 指定音轨时按实际停顿安排口型，去除与对白冲突的闭口指令。极小两步预览提示彩斑风险。
+- Supplied audio no longer forces silent mouths. Tiny two-step previews show a color-artifact warning.
+
+## 2.52.1 · Build 98
+- 移除旧版 GPT-6 Astra 选项。保留 GPT-6.3 Astra 和 Gemini Carbon。外部 Agent 入口明确标记手动交接。
+- Removed the legacy GPT-6 Astra choice and added a direct link to the manual external-agent editor.
+
+## 2.52.0 · Build 97
+- MAGI-2 本机 INT8 和 W4A8 改用独立的骨干双缓冲，按路由预读专家。增加 Metal 解码，保留原模型的码表、旋转与缩放。快速测试按钮使用 352p、12.5 fps 和 4 步。
+- Local MAGI-2 INT8 and W4A8 now separate dense staging from routed expert reads and decode packed weights on Metal. Cloud approval and model choice remain independent.
+
+## 2.51.1 · Build 96
+- 自动导演结合画幅、帧率、工作流和原生声音能力编排。订阅确认时展示本次发送的拍摄参数。
+- 增加固定机位转焦、跨镜造型与说话人描述、场景光源连续性和对白时间估算。详见[导演案例](DIRECTOR.md)。
+- The director now plans against actual capture capabilities. Added rack focus, consistent cast descriptions and scene lighting, and time for scripted lines.
+
+## 2.51.0 · Build 95
+- 自动导演按剧情转折安排机位、视线、推近和停留，在生成前分开表演笔记、环境声、对白与旁白。长镜中台词只编排一次。
+- 修正原生 H3 视频分词器缺失对白标记的情况。保留原始词表和图片分词路径。
+- Automatic direction separates camera and performance cues from speech before generation. Native H3 video tokenization recognizes dialogue markers even when the tokenizer sidecar is missing.
+
+## 2.50.0 · Build 94
+- 自动导演按剧情决定片长。新增分集制作、剧本存档、续作、表演调度和本机抽帧检查。
+- 导演助手支持本机模型、ChatGPT 和 Google 订阅客户端。GPT 与 Gemini 不使用按量 API Key。
+- MAGI-2 三种精度及其他视频模型根据权重、运行环境、资源和许可检查可用性。保留所选模型和设备。
+- Automatic series, optional duration, continuity, acting cues and sampled motion checks. New subscription client choices and device-independent model selection.
+
+## 2.49.0 · Build 93
+- 自动导演从一段描述完成编排、逐镜生成、末帧承接与整片合成。可选分镜编辑支持单镜返工、动作锚点和本机逐帧构图。
+- Director turns a brief into a rendered sequence with cuts or last-frame continuity. Optional editing supports retakes, timed guides and local digital framing.
+
 ## 2.48.1 · Build 104
 - Public stable-branch maintenance: bounded privacy-safe CUDA failure diagnosis, precise H3 image conditioning/denoising/VAE stages, known error categories and numeric details, known public call frames, best-effort allocator/device memory, and verified exit/signal if the process terminates without an exception record. Unknown exceptions and SIGKILL are not automatically labeled OOM.
 - Preserve the original diagnosis separately from cleanup/transport status in the existing task log and structured job report. Never retain raw exception text, source paths, input prompts, private media or credentials. No automatic retry or change to model/compute/approval behavior.

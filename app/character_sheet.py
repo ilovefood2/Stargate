@@ -41,10 +41,10 @@ def working_width(width,height,index):
 VIEWS = ("正面特写", "正面全身", "左侧全身", "背面全身")
 ROLES = ("identity","front","left","back","wardrobe")
 CLOUD_ENGINES = ("auto","generate","edit","h3")
-CLOUD_MESSAGE = "云端设定图需要原版 Qwen-Image 2.1 或 MiniMax H3 Image、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限"
+CLOUD_MESSAGE = "云端设定图需要原版 Qwen-Image 2.1 或 MiniMax H3 Image、固定 SSH 标准 CUDA、模型缓存及至少 10 分钟总时限"
 
 def cloud_config(params, config):
-    require(params.get("mode")=="image" and isinstance(config,dict) and config.get("provider")=="hyperstack"
+    require(params.get("mode")=="image" and isinstance(config,dict) and config.get("provider") in ("hyperstack","deepinfra_ssh")
             and "tela" not in config and config.get("cache") is True
             and type(config.get("minutes")) is int and config["minutes"]>=10
             and params.get("image_engine","auto") in CLOUD_ENGINES,CLOUD_MESSAGE)

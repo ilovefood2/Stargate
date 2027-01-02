@@ -371,6 +371,16 @@ def prepare_h3(s):
     print("STAGE 加载文本编码器")
     clip=loadclip(Path(s['clip']))
     pos,z=condition_h3(s,clip)
+    if s.get("magi_refine"):
+        from comfy.nested_tensor import NestedTensor
+        x,y=z["samples"].unbind()
+        frames=list(read_frames(s["source_movie"],s["frames"],s["width"],s["height"],crop=True))
+        require(frames,"原片没有可用画面")
+        frames.extend([frames[-1]]*(s["frames"]-len(frames)))
+        source=vae(s["vae"],"encode").encode(torch.stack(frames).float()/255)
+        require(source.shape==x.shape and torch.isfinite(source).all(),"H3 精修原片编码尺寸无效")
+        z["samples"]=NestedTensor((source.to(x),y))
+        z["noise_mask"]=NestedTensor((torch.ones_like(x),torch.zeros_like(y)))
     if s.get("guides"):
         enc=vae(s["vae"],"encode")
         for i,item in enumerate(s["guides"],1):
@@ -498,6 +508,7 @@ def sample_h3(s,pos,latent):
             loader=comfy.sd.load_lora_for_models if s.get("lora_mount")=="merge" else comfy.sd.load_bypass_lora_for_models
             model=loader(model,None,weights,s['strength'],0.)[0]
         sigmas=sample.BasicScheduler.execute(model,'simple',s['steps'],1.)[0]
+        if s.get("magi_refine"):sigmas=torch.linspace(s["magi_refine"],0,s["steps"]+1)
     model=guided_model(s,model)
     positive,negative=pos
     if s.get("control"):

@@ -53,7 +53,7 @@ def supplement(models,clips,vaes,loras):
             if "motion_transfer" in name or "character_swap" in name]]:
         loras.setdefault(k,virtual(k))
     clips.setdefault(j.CLIP,default_file("clip"))
-    models[vm.SULPHUR]=virtual(vm.SULPHUR)
+    for key in vm.SULPHUR_MODELS:models[key]=virtual(key)
     models[j.REF_BF16]=virtual(j.REF_BF16)
     clips[j.CLIP_BF16]=virtual(j.CLIP_BF16)
     vaes.setdefault(j.VIDEO,default_file("video"))
@@ -164,7 +164,7 @@ def resolve(data,cfg):
         if data["model"] in vm.SULPHUR_BF16:
             require(cfg["gpu"] in ("A100","H100","H200") and not cfg.get("fallback"),"Sulphur-3 BF16 需要固定 80 GB 级 GPU")
     if data.get("model")==jobs.REF_BF16:
-        require(cfg["provider"]=="hyperstack" and not cfg.get("tela"),"BF16 高清请使用 Hyperstack 标准 CUDA")
+        require(cfg["provider"] in ("colab","runpod","modal",*ssh_node.PROVIDERS) and not cfg.get("tela") and cfg["gpu"]!="T4","BF16 高清需要支持 BF16 的标准 CUDA 节点")
     require(p["mode"] in ("t2v","i2v","flf2v","ref2v","viggle","image","viggle_2x","metal_scale"),
             "预览和本机工具请直接在工作台执行")
     if p["mode"]=="viggle":require(p.get("swap_engine") in ("metal","viggle"),"请重新选择人物替换引擎")
@@ -254,8 +254,8 @@ def review(s):
                     uploads=[f'图片 {len(s["images"])} · 参考视频 {len(s["videos"])} · 音频 {len(s["sounds"])}'],
                     notes=[f'MAGI-2 · {s["fps"]} fps · LoRA {extra["lora"]} · '+("二采 1.5×" if extra["second"] else "单次采样"),
                            f"确认后节点按需下载，首次约 {download:.2f} GB，另需运行环境和临时空间。不会上传 Mac 权重或关闭实例。",
-                           "校验并复用 /ephemeral/data/models/MAGI-2，临时盘随实例释放。" if s["cloud"]["cache"]
-                           else "模型缓存关闭，在 /ephemeral/data 的任务目录临时下载，用后清理。",
+                           "校验并复用所选环境的 MAGI-2 权重缓存。" if s["cloud"]["cache"]
+                           else "模型缓存关闭，使用任务临时目录。",
                            "参考视频含音轨" if extra["video_audio"] and s["videos"] else "不传参考视频内嵌音轨"])
     swap=s.get("swap")
     photos=[Path(p).name for p in [s.get("first"),s.get("last"),*s.get("images",[]),
@@ -568,6 +568,8 @@ class Packet:
                 g.check_stop()
                 z.write(self.s["state"] if name=="state.safetensors" else self.tmp/name,name)
         settings=self.s["cloud"].copy()
+        if self.s.get("magi") and settings["provider"] in ("runpod","modal"):
+            settings["magi_model"]=self.s["model"]
         if settings["provider"] in ssh_node.PROVIDERS:
             settings["link"]=ssh_node.lookup(settings)
             settings["storage"]=ssh_node.storage_kind(self.s)
@@ -646,7 +648,7 @@ def render_cloud_sheet(s,expected,dest):
     h3=(backend=="h3_image" and s["image_engine"]=="h3" and s["steps"]==6
         and s.get("image_strength") is None and {"base","video","clip"}<=s["weights"].keys()
         and s.get("model_license")==LICENSE_SCOPE["h3image"])
-    require(cfg["provider"]=="hyperstack" and cfg["cache"] and not s.get("tela")
+    require(cfg["provider"] in ssh_node.PROVIDERS and cfg["cache"] and not s.get("tela")
             and (qwen or h3),"不支持的云端人物设定图")
     source_key="sources" if qwen else "images"
     start=time.monotonic()

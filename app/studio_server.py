@@ -831,6 +831,10 @@ class Handler(BaseHTTPRequestHandler):
                 require(self.headers.get_content_type()=="application/zip","请选择 ZIP 分镜包")
                 require(not params if key.endswith("preview") else set(params)=={"digest"} and len(params["digest"])==1,"分镜包核对参数无效")
                 return storyboard_bundle.receive(self.rfile,size,assets,params["digest"][0] if key.endswith("import") else None)
+            if key=="director-series":
+                import director_series
+                require(self.headers.get_content_type()=="application/json" and 0<size<=director_series.LIMIT,"长剧项目数据无效或过大")
+                return director_series.command(RT,json.loads(self.rfile.read(size)))
             if key=="storyboard-batch":
                 require(self.headers.get_content_type()=="application/json" and 0<size<=storyboard_queue.LIMIT,"分镜请求格式无效或过大")
                 return storyboard_queue.command(sys.modules[__name__],json.loads(self.rfile.read(size)))
@@ -886,7 +890,8 @@ class Handler(BaseHTTPRequestHandler):
                         require(body.get("action")!="extract" or not glimmer.local_busy(),"请先等待或停止本机 AI 助手")
                         return refmods.handle(body,j.media,active)
                 if key=="glimmer":
-                    if body.get("action") in ("settings","save","forget","test"):
+                    if body.get("action")=="check":return glimmer.handle(body,False)
+                    if body.get("action") in ("settings","save","forget","test","director-settings"):
                         return glimmer.settings(body)
                     with guard:
                         occupied=refmods.busy() or any(not tasks[k].get("cloud") for k in set(active()) | set(running))

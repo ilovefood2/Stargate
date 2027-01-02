@@ -1,4 +1,4 @@
-"""Named assistant references and the local Qwen4 path, without models or network."""
+"""Named assistant references and generic loopback AI, without models or network."""
 import base64
 import json
 from pathlib import Path
@@ -24,7 +24,7 @@ def video(name, *times):
 
 class AssistantMediaTests(unittest.TestCase):
     def setUp(self):
-        self.request = dict(action="start", provider="qwen", mode="video",
+        self.request = dict(action="start", provider="local", mode="video",
                             text="@主角 跟着 @动作 跳舞 || <Picture 1>",
                             attachments=[still("主角"), video("动作", .25, 1.5)])
 
@@ -85,51 +85,37 @@ class AssistantMediaTests(unittest.TestCase):
     def test_qwen_settings_stay_local(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(remote, "CONFIG", Path(directory)/"settings.json"), \
                 patch.object(remote, "credential") as cred, patch.object(remote, "exchange") as exchange:
-            remote.save(self.request)
-            self.assertEqual(remote.settings()["provider"], "qwen")
+            remote.save(dict(self.request,provider="qwen"))
+            self.assertEqual(remote.settings()["provider"], "local")
             with self.assertRaises(ValueError):
                 remote.run(remote.settings(), g.messages(self.request))
             cred.assert_not_called()
             exchange.assert_not_called()
 
-    def test_qwen_high_private_server(self):
-        a = g.Assistant()
-        child = Mock()
-        child.poll.return_value = None
-        with patch.object(g, "qwen_ready", return_value=dict(ready=True, vision=True)), \
-                patch.object(g.subprocess, "Popen", return_value=child) as launch, \
-                patch.object(g, "request", side_effect=[True, "draft"]) as req, \
-                patch.object(remote, "run") as remote_run:
-            a.handle(self.request, False)
+    def test_loopback_uses_served_model_and_supports_media(self):
+        a=g.Assistant()
+        server=dict(ready=True,model="manual",port=8082,vision=True)
+        reply=dict(choices=[dict(message=dict(content="draft"),finish_reason="stop")])
+        with patch.object(g.local_assistant,"discover",return_value=server), \
+             patch.object(g.local_assistant,"call",return_value=reply) as req, \
+             patch.object(g.subprocess,"Popen") as launch,patch.object(remote,"run") as remote_run:
+            a.handle(self.request,False)
             a.thread.join(2)
-            self.assertEqual(a.job["state"], "done")
-            args = launch.call_args.args[0]
-            self.assertEqual(args[0], str(g.QWEN_SERVER))
-            self.assertIn("--offline", args)
-            self.assertTrue(args[args.index("--host")+1].endswith(".sock"))
-            self.assertEqual(args[args.index("--reasoning-effort")+1], "high")
-            self.assertTrue(args[args.index("--model")+1].endswith(g.QWEN_MODEL))
-            self.assertTrue(args[args.index("--mmproj")+1].endswith(g.QWEN_VISION))
-            payload = req.call_args.args[1]
-            self.assertEqual(payload["reasoning_effort"], "high")
-            self.assertEqual(payload["messages"], g.messages(self.request))
+            self.assertEqual(a.job["state"],"done")
+            self.assertEqual(req.call_args.args[2]["messages"],g.messages(self.request))
+            self.assertNotIn("reasoning_effort",req.call_args.args[2])
+            launch.assert_not_called()
             remote_run.assert_not_called()
-            child.terminate.assert_called_once()
-            child.wait.assert_called_once()
-            self.assertIsNone(a.child)
 
-    def test_qwen_text_only_and_exclusion(self):
-        a = g.Assistant()
-        with patch.object(g, "qwen_ready", return_value=dict(ready=True, vision=False)), \
-                patch.object(a, "run") as run:
-            with self.assertRaisesRegex(ValueError, "等待"):
-                a.handle(self.request, True)
-            with self.assertRaisesRegex(ValueError, "Qwen4"):
-                a.handle(self.request, False)
-            a.handle(dict(self.request, text="hello", attachments=[]), False)
+    def test_loopback_text_only_and_exclusion(self):
+        a=g.Assistant()
+        with patch.object(g.local_assistant,"target",return_value=dict(ready=True,vision=False)),patch.object(a,"run") as run:
+            with self.assertRaisesRegex(ValueError,"等待"):a.handle(self.request,True)
+            with self.assertRaisesRegex(ValueError,"视觉"):a.handle(self.request,False)
+            a.handle(dict(self.request,text="hello",attachments=[]),False)
             a.thread.join(2)
             self.assertTrue(a.local_busy())
-            self.assertFalse(run.call_args.args[1])
+            self.assertFalse(run.call_args.args[0]["vision"])
 
     def test_remote_preserves_media_and_pro_rejects(self):
         chat = g.messages(self.request)

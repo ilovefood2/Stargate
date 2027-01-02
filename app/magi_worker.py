@@ -46,16 +46,26 @@ def encode(samples,video_vae,audio_vae,frames,fps):
     with zipfile.ZipFile("result.zip","x",allowZip64=True) as z:z.write("result.mp4","result0.mp4")
 
 def verified_variant(s,models,mac=False):
-    from magi_fetch import QTIP,VARIANTS,check_manifest
+    from magi_fetch import VARIANTS,check_manifest,location
     model=s["magi_model"]
-    if mac and model!=QTIP:raise ValueError("unsupported Mac precision")
+    if model not in VARIANTS:raise ValueError("unknown MAGI-2 variant")
     marker=models/VARIANTS[model].marker
     if not marker.is_file() or marker.is_symlink():raise RuntimeError("model download incomplete")
-    return check_manifest(model,json.loads(marker.read_bytes()))
+    rows=json.loads(marker.read_bytes())
+    return check_manifest(model,rows)
+
+def check_components(models,variant):
+    rows=json.loads((models/variant.marker).read_bytes())
+    from magi_fetch import location
+    for row in rows:
+        file=location(models,row["file"])
+        if file.is_symlink() or not file.is_file() or file.stat().st_size!=row["size"]:
+            raise ValueError("Missing or changed "+variant.label+" component "+file.name)
 
 def run(s,core,models,mac=False):
     import torch
     variant=verified_variant(s,models,mac)
+    check_components(models,variant)
     if not mac:
         import cuda_diagnostics as diagnostic
         diagnostic.mark("magi_model_load")
@@ -73,7 +83,7 @@ def run(s,core,models,mac=False):
     if mac:
         from magi_mac import enable
         torch.set_num_threads(4)
-        enable(n,torch)
+        enable(n,torch,s["magi_model"])
     tick=time.monotonic()
     engine=n.FeiHouEasyMAGI2Loader().load(variant.directory,"qwen3.5_27b_w4a8_int.safetensors",
              "wan2.2_vae.safetensors","ear_vae_44k.pyt",n.tiering.MODE_STREAM if mac else n.tiering.MODE_AUTO,0,0)[0]
@@ -111,14 +121,42 @@ def run(s,core,models,mac=False):
     stage("MAGI-2 decoding")
     encode(result,v,a,s["frames"],fps)
     stage(f"MAGI-2 complete {time.monotonic()-tick:.1f}s")
+def provision(part):
+    """Standard non-SSH CUDA nodes get only the selected signed manifest."""
+    import shutil
+    from magi_fetch import check_manifest,install
+    model=part["magi_model"]
+    rows=json.loads(Path("magi_files.json").read_bytes())
+    check_manifest(model,rows)
+    base=Path(os.environ["SG_MODEL_DIR"]).resolve()
+    models=base/"MAGI-2"
+    # Keep the Python environment separate from potentially mounted model storage.
+    home=Path.cwd()/"stargate-magi2"
+    for folder in (home,home/"tmp",home/"pipcache",models):
+        folder.mkdir(parents=True,exist_ok=True,mode=0o700)
+        if folder.is_symlink() or folder.stat().st_uid!=os.getuid():raise RuntimeError("unsafe MAGI directory")
+    if shutil.disk_usage(home).free<20<<30:raise RuntimeError("MAGI-2 runtime space")
+    env=dict(os.environ,SG_MAGI_HOME=str(home),SG_MAGI_MODELS=str(models))
+    stage("MAGI2 setup")
+    sp.run([sys.executable,"-Im","venv",str(home/"env")],check=True,env=env)
+    sp.run(["/bin/bash","magi_install.sh"],check=True,env=env)
+    install(models,rows,model=model)
+    env.update(HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",TOKENIZERS_PARALLELISM="false")
+    os.execve(str(home/"env/bin/python"),[str(home/"env/bin/python"),"-IBu",str(Path(__file__).resolve())],env)
+
+
 def main():
-    import torch
     local=sys.platform=="darwin"
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     if local:os.chdir(sys.argv[1])
-    home=Path(os.environ["SG_MAGI_HOME"]) if local else Path("/ephemeral/data/stargate-magi2")
-    models=Path("/Volumes/Data/models/MAGI-2") if local else Path(os.environ["SG_MAGI_MODELS"])
-    with torch.inference_mode():run(json.loads(Path("job.json").read_text())["parts"][0],home/"ComfyUI",models,local)
+    job=json.loads(Path("job.json").read_text())
+    part=job["parts"][0]
+    if not local and not os.environ.get("SG_MAGI_MODELS"):provision(part)
+    import torch
+    home=Path(os.environ["SG_MAGI_HOME"])
+    models=Path(os.environ["SG_MAGI_MODELS"])
+    with torch.inference_mode():run(part,home/"ComfyUI",models,local)
+    if not local:stage("complete")
 
 if __name__=="__main__":
     if sys.platform=="darwin":

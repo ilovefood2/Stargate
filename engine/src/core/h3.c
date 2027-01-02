@@ -787,7 +787,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         }
     }
     h3_progress_emit(&progress, "tokenizer", 0, 1);
-    tokenizer = h3_tokenizer_load(tokenizer_path, detail, sizeof(detail));
+    tokenizer = h3_tokenizer_load_video(tokenizer_path, detail, sizeof(detail));
     if (!tokenizer) {
         h3_set_error(ctx, "%s", detail);
         goto cleanup;

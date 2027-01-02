@@ -39,7 +39,14 @@ REF8 = "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors"
 PIKA = "pika_h3_flex_ref2va_v1_bf16.safetensors"
 REMIX = "FeiHou_MiniMax-H3_Remix_Animate_v2_pruned.safetensors"
 from video_models import DEFAULTS as VIDEO_MODELS
-OPTIONAL = {**VIDEO_MODELS,"moss":Path("/Volumes/Data/models/MOSS-Image-SFT-MLX-8bit"),"ref4": WEIGHTS/REF4, "ref8": WEIGHTS/REF8, "pika": WEIGHTS/PIKA,
+PRECISIONS={
+    "h3_ref_bf16":"minimax_h3_ref2va_pruned_bf16.safetensors",
+    "h3_clip_bf16":"qwen3vl_32b_minimax_h3_bf16.safetensors",
+    "sulphur_fl_bf16":"sulphur3_bf16.safetensors",
+    "sulphur_ref_bf16":"sulphur3_ref2va_bf16.safetensors",
+}
+OPTIONAL = {"magi2":Path(os.environ.get("STARGATE_MAGI_MODELS","/Volumes/Data/models/MAGI-2")).expanduser().resolve(),
+            **{slot:WEIGHTS/name for slot,name in PRECISIONS.items()},**VIDEO_MODELS,"moss":Path("/Volumes/Data/models/MOSS-Image-SFT-MLX-8bit"),"ref4": WEIGHTS/REF4, "ref8": WEIGHTS/REF8, "pika": WEIGHTS/PIKA,
             "remix": WEIGHTS/REMIX, "h3image": MODELS/"H3-Image",
             "depth": MODELS/"Depth-Anything-V2-Large",
             "control": WEIGHTS/"minimax_h3_fun_controlnet_union_2.0.safetensors",
@@ -309,7 +316,35 @@ def depth_folder(p):
         raise ValueError(reason) from exc
 
 
+@functools.lru_cache(maxsize=10)
+def _verified_precision(path,stamp,digest):
+    h=hashlib.sha256()
+    with path.open("rb") as f:
+        while block:=f.read(8<<20):
+            g.check_stop()
+            h.update(block)
+    return h.hexdigest()==digest and precision_stamp(path)==stamp
+
+def precision_stamp(path):
+    info=path.stat()
+    return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
+
+def precision_file(slot,path,verify=False):
+    from colab_workbench import CATALOG
+    key=PRECISIONS[slot]
+    row=CATALOG[key]
+    require(path.is_file() and path.stat().st_size==row["size"],f"缺少固定版本 {key} · {path}")
+    if verify:
+        require(_verified_precision(path,precision_stamp(path),row["sha256"]),f"权重校验失败 · {key}")
+    return path
+
 def inspect(slot, p):
+    if slot=="magi2":
+        require(p.is_dir() and (p/"diffusion_models").is_dir(),"请选择含 diffusion_models 的 MAGI-2 根目录")
+        return False
+    if slot in PRECISIONS:
+        precision_file(slot,p,True)
+        return False
     if slot=="moss":
         import moss_image
         moss_image.check_files(p)
@@ -360,6 +395,11 @@ def describe(cfg):
             size = 0
         items[key] = dict(path=str(p), default=str(default), custom=key in cfg,
                           bytes=size, flash=cfg.get(key,{}).get("flash",False))
+    for slot in PRECISIONS:
+        try:precision_file(slot,path(cfg,slot))
+        except (ValueError,OSError):items[slot]["bytes"]=0
+    root=path(cfg,"magi2")
+    items["magi2"].update(folder=True,root_ready=(root/"diffusion_models").is_dir())
     items["models"]=dict(path=cfg.get("models",{}).get("path",""),default="",folder=True)
     import video_models as v
     for slot in v.LOCAL_MODELS:

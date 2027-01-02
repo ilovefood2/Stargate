@@ -36,6 +36,8 @@ const send=()=>$("mgForm").onsubmit({preventDefault(){}});
   assert.match($("mgNote").textContent,/295\.35 GB/);
   $("mgExample").click();
   assert.equal($("mgSec").value,"1");assert.equal($("mgSeed").value,"261231");
+  assert.equal($("mgSteps").value,"4");assert.equal($("mgFps").value,"12.5");
+  assert.equal($("mgRes").value,"352");assert.equal($("mgSecond").checked,false);
   assert.equal(jobs.length,0);
   $("mgPrompt").value="windmill";await send();
   assert.equal(jobs[0].model,"magi2_w4a8","test preset keeps precision");
@@ -49,12 +51,25 @@ const send=()=>$("mgForm").onsubmit({preventDefault(){}});
   assert.ok($("mgPrecisionRow").hidden);
   assert.equal(jobs[2].params.magi_refine_source,"source.mp4");
   assert.equal(jobs[2].model,"minimax_h3_fl2va_pruned_int8_convrot.safetensors");
-  choice="colab";await w.magiStudio.open();assert.ok($("mgSubmit").disabled);
+  for(choice of ["colab","deepinfra_ssh","modal","runpod"]){
+    await w.magiStudio.open();
+    assert.ok(!$("mgSubmit").disabled,choice);
+    assert.match($("mgNote").textContent,/506.21 GB/);
+  }
   choice="local";await w.magiStudio.open();assert.equal($("mgRes").value,"352");
-  assert.ok($("mgSubmit").disabled);
+  for(const key of ["magi2_int8","magi2_w4a8","magi2_qtip_2bit"]){
+    $("mgPrecision").value=key;
+    $("mgPrecision").dispatchEvent(new w.Event("change",{bubbles:true}));
+    assert.ok(!$("mgSubmit").disabled);
+    $("mgPrompt").value="Test "+key;
+    await send();
+    assert.equal(jobs.at(-1).model,key);
+    assert.equal(choice,"local");
+    await w.magiStudio.open();
+  }
   $("mgPrecision").value="magi2_qtip_2bit";
   $("mgPrecision").dispatchEvent(new w.Event("change",{bubbles:true}));
   assert.ok(!$("mgSubmit").disabled);
-  assert.equal($("mgSec").value,"1");$("mgPolish").click();assert.ok($("mgSubmit").disabled);
+  assert.equal($("mgSec").value,"1");$("mgPolish").click();assert.ok(!$("mgSubmit").disabled);
   dom.window.close();console.log("MAGI-2 review, source handling, H3 keys and carry OK");
 })().catch(err=>{console.error(err);process.exit(1)});

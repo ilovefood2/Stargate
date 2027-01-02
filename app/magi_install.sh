@@ -5,8 +5,8 @@ set -Eeuo pipefail
 umask 077
 phase=MAGI2_PATHS
 trap 'printf "SG_STAGE failed %s\n" "$phase"' ERR
-root=/ephemeral/data/stargate-magi2
-models=/ephemeral/data/models/MAGI-2
+root=${SG_MAGI_HOME:-/ephemeral/data/stargate-magi2}
+models=${SG_MAGI_MODELS:-/ephemeral/data/models/MAGI-2}
 if ! test -d "$root" || ! test -O "$root" || test -L "$root" ||
    ! test -d "$models" || ! test -O "$models" || test -L "$models";then
  printf 'SG_STAGE failed MAGI2_PATHS\n'
@@ -100,9 +100,9 @@ verify_python
 config_tmp=$(mktemp "$root/.model-paths.XXXXXX")
 freeze_tmp=$(mktemp "$root/.requirements.XXXXXX")
 trap 'rm -f -- "$config_tmp" "$freeze_tmp"' EXIT
-cat > "$config_tmp" <<'YML'
+cat > "$config_tmp" <<YML
 magi2:
-  base_path: /ephemeral/data/models/MAGI-2
+  base_path: $models
   diffusion_models: diffusion_models
   text_encoders: text_encoders
   vae: vae

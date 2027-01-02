@@ -29,7 +29,7 @@ async function loadModels(snapshot,requestedOverride=null) {
           "  ·  " +
           model.format.toUpperCase() +
           "  ·  " +
-          (model.available ? model.size_gb + "G" : model.family==="video-diffusers"&&!model.local ? "Hyperstack CUDA" : "文件不可用");
+          (model.available ? model.size_gb + "G" : "文件不可用");
         const option = new Option(label, model.name);
         option.title = model.path;
         group.appendChild(option);
@@ -149,7 +149,7 @@ function selectModelForMode(keepCurrent = true, requested = "", exact = false) {
   if(pair){
     pair.value=matching?.name||"";
     pair.disabled=!matching;
-    pair.textContent="Sulphur-3 · BF16 · "+(variant==="ref2va"?"Ref2VA":"FL2VA")+" · CUDA";
+    pair.textContent="Sulphur-3 · BF16 · "+(variant==="ref2va"?"Ref2VA":"FL2VA")+(window.stargateCompute?.active?.()?" · CUDA":" · Mac");
     pair.title=matching?.path||"";
   }
   for (const opt of $("modelSelect").options) {
@@ -254,7 +254,11 @@ const modelSections = [
       ["remix", "Remix Animate v2", "可选 · 参考生成和 Metal 换人，可搭配 Pika 6 步。"],
     ],
   ],
-  ["其他视频模型",[["sulphur3","Sulphur-3 Q4_K_M","H3 FL2VA · 固定版本 GGUF。"],["wan21","Wan 2.1 1.3B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"],["wan_vace_14b","Wan 2.1 VACE 14B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"],["ltx","LTX-Video 2B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"]]],
+  ["其他视频模型",[
+    ...[["h3_ref_bf16","H3 Ref2VA BF16"],["h3_clip_bf16","Qwen3-VL H3 BF16"],["sulphur_fl_bf16","Sulphur-3 FL2VA BF16"],["sulphur_ref_bf16","Sulphur-3 Ref2VA BF16"]].map(([id,label])=>[id,label,"Safetensors · SHA256"]),
+    ["magi2","MAGI-2 · INT8 / W4A8 / QTIP","选择包含 diffusion_models、text_encoders、vae 和 loras 的根目录。各精度分别核验。"],
+    ["sulphur3","Sulphur-3 Q4_K_M","H3 FL2VA · 固定版本 GGUF。"],["wan21","Wan 2.1 1.3B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"],["wan_vace_14b","Wan 2.1 VACE 14B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"],["ltx","LTX-Video 2B","固定版本 Diffusers 目录，需要完整 SHA256 校验。"],
+    ...[["wan22_ti2v_5b","Wan 2.2 TI2V 5B"],["hunyuan","HunyuanVideo"],["ltx25_distilled_22b","LTX 2.5 Distilled 22B"]].map(([id,label])=>[id,label,"固定版本模型目录，需要完整 SHA256 校验。"])]],
   [
     "视频编码器与 VAE",
     [
@@ -397,6 +401,11 @@ function buildPathRow(group, index, row, slot) {
     }
     input.title = input.value;
     input.removeAttribute("aria-invalid");
+    if("root_ready" in slot&&!changed){
+      status.dataset.warn=String(!slot.root_ready);
+      status.textContent=slot.root_ready?(document.documentElement.lang==="en"?"Check each precision":"按精度检查"):(document.documentElement.lang==="en"?"Folder missing":"目录不可用");
+      return;
+    }
     status.dataset.warn = String(changed || !slot.bytes);
     status.textContent = changed
       ? isDefault

@@ -47,7 +47,8 @@ class Magi(unittest.TestCase):
         variant=magi_fetch.VARIANTS[model]
         store=folder/"store";store.mkdir(mode=0o700)
         runtime=store/"stargate-magi2";runtime.mkdir(mode=0o700)
-        (runtime/"env/bin").mkdir(parents=True)
+        (runtime/"env").mkdir(mode=0o700)
+        (runtime/"env/bin").mkdir(mode=0o700)
         (runtime/"env/bin/python").touch();(runtime/"requirements-installed.txt").touch()
         card=dict(driver=570,uuid="stub")
         for cache in (False,True):
@@ -123,9 +124,13 @@ class Magi(unittest.TestCase):
             self.assertEqual(len(files),5)
             if shared is None:shared=files
             self.assertEqual(files,shared)
-            if key!=magi_fetch.QTIP:
-                with self.assertRaisesRegex(ValueError,"Hyperstack"):
+            with patch.object(magi,"LOCAL",self.tmp):
+                with self.assertRaisesRegex(ValueError,magi_fetch.VARIANTS[key].label):
                     jobs.resolve(dict(body(),model=key))
+            with patch.object(magi,"check_local") as check:
+                local=jobs.resolve(dict(body(resolution=720,magi_second=True,seconds=6),model=key))
+                self.assertEqual((local["model"],local["backend"],local["width"]),(key,"magi_mps",1920))
+                check.assert_called_once_with(key)
         self.assertEqual(len({x.marker for x in magi_fetch.VARIANTS.values()}),3)
 
     def test_no_silent_downgrade_or_unreviewed_switch(self):
@@ -166,8 +171,11 @@ class Magi(unittest.TestCase):
         self.assertEqual((s["width"],s["height"],s["frames"]),(1920,1088,25))
         for q in (body(steps=16),body(magi_mode="ref2v"),body(prompt="@Image1"),body(seconds=16),body(magi_second=1),body(guides=[])):
             with self.assertRaises(ValueError):magi.resolve(q,jobs.media,CFG)
-        for provider in ("colab","deepinfra","runpod"):
-            with self.assertRaises(ValueError):cloud.resolve(dict(body(),cloud=dict(provider=provider)),jobs.media)
+        for provider in ("colab","modal","runpod"):
+            spec=cloud.resolve(dict(body(),cloud=dict(provider=provider,gpu="H100")),jobs.media)
+            self.assertEqual(spec["cloud"]["provider"],provider)
+            self.assertEqual(spec["model"],magi.ID)
+        with self.assertRaises(ValueError):cloud.resolve(dict(body(),cloud=dict(provider="deepinfra")),jobs.media)
         for row in json.loads(Path(magi.__file__).with_name("magi_files.json").read_text()):
             self.assertTrue(magi_fetch.location(self.tmp,row["file"]).is_relative_to(self.tmp))
     def test_review_normalization(self):
@@ -217,7 +225,8 @@ class Magi(unittest.TestCase):
         (folder/"job.json").write_text(json.dumps(dict(mode="magi2",model=magi.ID)))
         p=dict(mode="t2v",magi_refine_source=folder.name+".mp4",magi_denoise=.18,magi_target=720,prompt="test",steps=4)
         q=dict(params=p,model=jobs.FL_INT8,cloud=CFG)
-        with self.assertRaises(ValueError):jobs.resolve(dict(params=p,model=jobs.FL_INT8))
+        with patch.object(jobs,"catalog",return_value=({},{},{},{})):
+            with self.assertRaisesRegex(ValueError,"模型不在"):jobs.resolve(dict(params=p.copy(),model=jobs.FL_INT8))
         review=cloud.prepare(q,jobs.media)
         self.assertTrue(any("Silent" in x for x in review["uploads"]))
         for model in magi_fetch.VARIANTS:

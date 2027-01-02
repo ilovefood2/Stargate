@@ -583,11 +583,17 @@ def source_requested(cfg):
 def pod_task(cfg):
     import runpod
     mounts = {}
+    disk=120
+    if cfg.get("magi_model"):
+        from magi_fetch import manifest
+        disk=40+sum(row["size"] for row in manifest(cfg["magi_model"]))//10**9
     if cfg["cache"]:
-        mounts["/sg-models"] = runpod.NetworkVolume(CACHE,size=120)
+        mounts["/sg-models"] = runpod.NetworkVolume(CACHE,size=disk)
     app = runpod.App("stargate-video")
     build=dict(image=SOURCE_BASE,min_cuda_version="12.8",system_dependencies=list(SOURCE_TOOLS)) if source_requested(cfg) else {}
-    return app.task(gpu=cfg["gpu"],mounts=mounts,container_disk_gb=120,**build)(render_packet)
+    if cfg.get("magi_model"):
+        build.update(image=SOURCE_BASE,min_cuda_version="12.8",system_dependencies=[*SOURCE_TOOLS,"git","python3-venv"])
+    return app.task(gpu=cfg["gpu"],mounts=mounts,container_disk_gb=120 if cfg["cache"] else disk,**build)(render_packet)
 
 
 async def runpod_job(cfg):
@@ -616,7 +622,9 @@ def modal_task(cfg):
     else:
         image = (modal.Image.debian_slim(python_version="3.12")
                  .apt_install("libglib2.0-0","libgl1","ffmpeg","ca-certificates"))
-    if not cfg.get("tela"):
+    if cfg.get("magi_model"):
+        image=image.apt_install("git","build-essential")
+    elif not cfg.get("tela"):
         image=image.pip_install("torch==2.9.1","torchvision==0.24.1")
     image=image.add_local_python_source("cloud_payload")
     volumes = {}

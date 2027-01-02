@@ -92,7 +92,7 @@ window.videoModelStudio=(()=>{
       "VACE · Up to 3 reference images. Video 1 guides motion. Video 2 is an optional mask (white regenerates, black conditions). Only the selected duration from the start is used, without audio.");
     $("vmVaceHint").textContent=cloud()?
       tr("首次约 75.14 GB，确认后由节点下载。建议启用模型缓存并使用 80 GB 级 GPU。","First run downloads about 75.14 GB on the node after review. An 80 GB GPU and model caching are recommended."):
-      tr("可直接选择 Hyperstack 标准 CUDA，无需在 Mac 下载权重。","Choose Hyperstack standard CUDA to run without Mac weights.");
+      tr("本机使用已验证的 VACE 目录。","Local runs use the verified VACE snapshot.");
   }
   const licenseKey=()=>model()?.sulphur?"sulphur":model()?.name==="hunyuan"?"hunyuan":model()?.name==="ltx"?"ltx":ltx25()?"ltx25":"";
   const restricted=()=>!!licenseKey();
@@ -148,7 +148,7 @@ window.videoModelStudio=(()=>{
   let priorKey="",lastModel="",settings={},regionsKey="";
   function hide(){refNote.hidden=true;document.body.classList.remove("vace-references","vace-no-audio");panel.hidden=license.hidden=true;document.body.classList.remove("video-family-active");clearLicense();priorKey="";}
   function sulphurTarget(){
-    if(!cloud()||videoCloud.provider()==="deepinfra"||videoCloud.tela())
+    if(cloud()&&(videoCloud.provider()==="deepinfra"||videoCloud.tela()))
       return tr("请选择标准 CUDA 节点，关闭原生 tela。","Choose a standard CUDA node with native tela off.");
     return "";
   }
@@ -165,13 +165,14 @@ window.videoModelStudio=(()=>{
       variantNote.textContent=(ref?
         tr("Ref2VA · 参考生成 / H3 换人。此变体未经单独训练，建议先试短片。","Ref2VA · References / H3 swap. This variant was not trained separately. Try a short clip first."):
         tr("FL2VA · 文生视频 / 首帧 / 首尾帧。切到参考生成或 H3 换人时自动改用 Ref2VA。","FL2VA · Text / first frame / first and last frames. Switches to Ref2VA for references or H3 swap."))+
-        tr(" 每个版本约 40.2 GB，按需下载。需 80 GB 级 A100 / H100 / H200。"," Each version downloads ~40.2 GB on demand. Requires an 80 GB-class A100 / H100 / H200.");
+        (cloud()?tr(" 节点按需下载约 40.2 GB，需 80 GB 级显卡。"," Download ~40.2 GB on a node with 80 GB-class VRAM."):tr(" 使用本机 BF16 权重，约 40.2 GB。"," Local BF16 weights, ~40.2 GB."));
       setup.textContent=tr("配置 Hyperstack 标准 CUDA…","Set up Hyperstack standard CUDA…");
     }
     $("vmLicenseRegions").hidden=["ltx","ltx25"].includes(kind);
     $("vmNodeRegionRow").hidden=!cloud();
     $("vmLicenseLink").textContent=tr("阅读原始完整许可（本机）","Read the original license (local copy)");
     if(kind==="ltx25"){
+      for(const id of ["vmLtxAuthHint","vmLtxAuthCopy","vmLtxPreloadCopy","vmLtxAccessCheck","vmLtxAccessStatus"])$(id).hidden=!cloud();
       $("vmLtxAccessTitle").textContent=tr("首次授权与服务器准备（只读/手动）","First-time license & node setup (read-only/manual)");
       $("vmLtxAccessNote").textContent=tr("在官方浏览器本人登录并点击 Agree and Access；此操作会按官方声明向 Lightricks 分享联系方式。Stargate 不会代为接受条款。","Personally sign in on the official website and select Agree and Access; Hugging Face shares contact details with Lightricks as disclosed. Stargate does not accept on your behalf.");
       $("vmLtxOfficial").textContent=tr("打开官方模型条款","Open official model terms");
@@ -205,23 +206,19 @@ window.videoModelStudio=(()=>{
     if(!m||(!active()&&!m.sulphur))return "";
     if(m.sulphur_bf16&&sulphurTarget())return sulphurTarget();
     if(cloud()&&(videoCloud.provider()==="deepinfra"||videoCloud.tela()))return tr("请选择标准 CUDA 节点（关闭 tela）","Choose a standard CUDA node with tela off.");
-    if(vace()&&!cloud()&&!m.available)return tr("本机未安装 VACE。请选择 Hyperstack 标准 CUDA，确认后云端自动下载。","VACE is not installed locally. Choose Hyperstack standard CUDA for on-demand download.");
-    if(ltx25()&&(!cloud()||videoCloud.provider()!=="hyperstack"||videoCloud.tela()))return tr("LTX 2.5 需要现有 Hyperstack 标准 CUDA 与授权预置权重。","LTX 2.5 requires existing Hyperstack standard CUDA and licensed preloaded weights.");
-    if(wan22()&&!cloud())return tr("Wan 2.2 TI2V 5B 请选择标准 CUDA 云端 GPU（如 A6000），无需本机下载。","Wan 2.2 TI2V 5B requires standard cloud CUDA (for example A6000); no Mac model download.");
-    if(!cloud()&&!m.available)return m.local===false?tr("HunyuanVideo 仅支持 80GB 级云端 GPU","HunyuanVideo requires an 80GB-class cloud GPU."):tr("模型尚未完整安装或校验，请核对模型路径","Model is not installed/verified. Check Model Paths.");
+    if(!cloud()&&!m.available)return m.local_reason||tr("请在模型路径检查所选权重、校验与运行环境。","Check the chosen weights, verification and local runtime.");
+    if(ltx25()&&cloud()&&!["hyperstack","deepinfra_ssh"].includes(videoCloud.provider()))return tr("本工作流需要可预检授权权重的固定 SSH 节点。","This workflow requires an SSH node with verifiable licensed files.");
     if(!licenseOK())return licenseKey()==="ltx"?tr("LTX v0.9 仅限学术/研究，请确认用途许可","Confirm LTX v0.9 academic/research use."):tr("请确认模型许可、实际使用地及云端节点地域","Confirm the license, actual user location and cloud node region.");
     if(!active())return "";
     const p=get();
     if(m.name==="wan21"&&p.resolution==="720")return tr("Wan 1.3B 仅支持预览或 480p","Wan 1.3B supports preview or 480p.");
-    if(!cloud()&&p.resolution==="720")return tr("本机支持 480p 或预览","Local preview or 480p only.");
     if(["vmSec","vmSteps","vmSeed"].some(id=>!$(id).value||!$(id).checkValidity()))return tr("请核对时长、步数和种子","Check duration, steps and seed.");
     if(ltx25()){
       const p=get();
-      if(p.seconds>(p.resolution==="1080"?3:5))return tr("LTX 2.5 1080p 每段最多 3 秒，其他尺寸最多 5 秒。","LTX 2.5: up to 3s at 1080p; up to 5s at other sizes.");
       if(!$("vmLtxStrength").checkValidity())return tr("请核对关键帧强度。","Check keyframe strength.");
       if(state.mode==="flf2v"&&(!uploaded.first||!uploaded.last))return tr("请选择首尾关键帧。","Select both timeline keyframes.");
       if(state.mode==="ref2v"){const r=state.refAssets;if(r.videos.length||r.audios.length||r.images.some(i=>i.promptOnly)||r.images.length<2||r.images.length>5)return tr("选择按时间排序的 2–5 张图；移除视频、音轨及仅提示词引用。","Select 2–5 ordered images; remove videos, audio and prompt-only references.");}
-      if(!videoCloud.publicTarget().cache)return tr("请启用模型缓存及已验证的临时盘。","Enable model cache and verified independent storage.");
+      if(cloud()&&!videoCloud.publicTarget().cache)return tr("请启用模型缓存及已验证的临时盘。","Enable model cache and verified independent storage.");
     }
     if(vace()){
       if(!$("vmCfg").checkValidity()||!$("vmControl").checkValidity())return tr("请检查 VACE 引导与控制强度。","Check VACE guidance and control values.");
@@ -248,11 +245,11 @@ window.videoModelStudio=(()=>{
       if(hdCrop.disabled&&$("vmQuality").value==="1080")$("vmQuality").value="native";
       if(crop.disabled&&$("vmQuality").value==="720")$("vmQuality").value="native";
       const p=get();
-      $("vmRes").querySelector('[value="720"]').disabled=m.name==="wan21"||!cloud();
+      $("vmRes").querySelector('[value="720"]').disabled=m.name==="wan21";
       $("vmInfo").textContent=`${p.width} × ${p.height} · ${m.fps} fps · ${tr("无内置音轨","Silent video")} · ${cloud()?tr("提交前确认 GPU 与按需权重下载","Review GPU + on-demand model download before submission."):tr("本机 Metal/MPS，模型已校验后才可生成","Local MPS; verified model required.")}`;
       if(ltx25())$("vmInfo").textContent=`${p.width} × ${p.height} · 24 fps · 8+3 · BF16 · ${p.ltx25_offload} offload · `+tr("两阶段模型细化到原生尺寸，输出可无放大裁剪 · 无音轨 · 71.12 GB 授权预置（无自动下载） · 48GB GPU 实测待验证","Two-stage model refinement at native canvas; crop-only export · silent · 71.12 GB licensed preloaded (no auto-download) · live 48GB test pending");
       if(wan22())$("vmInfo").textContent+=tr(" · 首次约 34.20 GB · Apache 2.0 · HD 为原生采样，720p 裁剪无放大"," · ~34.20 GB first download · Apache 2.0 · Native HD sampling, 720p crop without upscale");
-      if(p.seconds>(cloud()?5:3))$("vmInfo").textContent+=tr(" · 自动分段，生成前核对。"," · Auto-split and review before rendering.");
+      if(p.seconds>(ltx25()&&p.resolution==="1080"?3:5))$("vmInfo").textContent+=tr(" · 自动分段，生成前核对。"," · Auto-split and review before rendering.");
       $("vmError").textContent=blockReason();
     }
     syncGenerateButton();

@@ -39,7 +39,9 @@ with tempfile.TemporaryDirectory(prefix="stargate-ux-smoke-") as tmp:
             assert api("tasks")["items"]==[] and api("history")["items"]==[]
             assert api("system")["ok"]
             assert b'workbench_ux.css' in get("index.html")
+            assert b'director.css' in get("index.html") and b'#sgDirectorPanel' in get("director.css")
             script=get("app.js").decode()
+            assert "window.openDirector" in script and "const directorPlan" in script
             assert 'relayStatus' in script and 'relayFile' in script
             clip=Path(tmp)/"fixture.mp4"
             clip.write_bytes(b"test input for file picker")

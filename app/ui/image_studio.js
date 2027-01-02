@@ -69,11 +69,11 @@ Object.assign(studioEnglish,{
   "云端人物设定图仅支持 Hyperstack 标准 CUDA 原版 Qwen-Image 2.1":"Cloud character sheets require stock Qwen-Image 2.1 on standard Hyperstack CUDA.",
   "云端人物设定图需要启用模型缓存":"Cloud character sheets require model caching.",
   "云端设定图需要原版 Qwen-Image 2.1 或 MiniMax H3 Image、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限":"Cloud sheets require stock Qwen-Image 2.1 or MiniMax H3 Image, standard Hyperstack CUDA, caching and at least 10 minutes total.",
-  "Qwen 与 H3 Image 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。":"Qwen and H3 Image sheets support Local Mac or standard Hyperstack CUDA. Other cloud backends are unsupported; regular image and video settings are unchanged.",
+  "Qwen 与 H3 Image 设定图支持本机或 Hyperstack / DeepInfra SSH 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。":"Qwen and H3 Image sheets support Local Mac or standard Hyperstack CUDA or DeepInfra SSH. Other cloud backends are unsupported; regular image and video settings are unchanged.",
   "H3 Image 云端许可":"H3 Image cloud license",
   "我当前所在地":"My actual location","已核实节点所在地":"Verified GPU node location",
-  "节点只检测到系统盘，没有独立临时盘。请在 Hyperstack 控制台核对实例所配临时卷，或配置独立数据卷并由管理员挂载至 /ephemeral。不会向系统盘下载权重，也不会自动创建、挂载或格式化卷。":"Only the system disk is detected; no separate scratch volume. Verify the instance's scratch volume in Hyperstack, or have an administrator attach and mount an independent volume at /ephemeral. No weights are downloaded to the system disk, and no volume is created, mounted or formatted automatically.",
-  "MiniMax H3 Image 许可排除欧盟、英国、韩国、美国。请选择你实际所在地及在 Hyperstack 控制台核实的节点所在地。年收入超过 100 万美元或为第三方提供托管服务，需额外书面许可。":"MiniMax H3 Image excludes the EU, UK, South Korea and US. Select your actual location and the GPU node location verified in Hyperstack. Annual revenue above USD 1 million or hosted services for third parties require separate written permission.",
+  "节点只检测到系统盘，没有独立临时盘。请在云平台控制台核对实例所配临时卷，或配置独立数据卷并由管理员挂载至 /ephemeral。不会向系统盘下载权重，也不会自动创建、挂载或格式化卷。":"Only the system disk is detected; no separate scratch volume. Verify the instance's scratch volume in Hyperstack, or have an administrator attach and mount an independent volume at /ephemeral. No weights are downloaded to the system disk, and no volume is created, mounted or formatted automatically.",
+  "MiniMax H3 Image 许可排除欧盟、英国、韩国、美国。请选择你实际所在地及在云平台控制台核实的节点所在地。年收入超过 100 万美元或为第三方提供托管服务，需额外书面许可。":"MiniMax H3 Image excludes the EU, UK, South Korea and US. Select your actual location and the GPU node location verified in Hyperstack. Annual revenue above USD 1 million or hosted services for third parties require separate written permission.",
   "我已阅读并接受完整使用、输出及商业许可条款，确认实际使用地与节点均符合许可。":"I have read and accept the full use, output and commercial license terms and confirm that both actual locations are permitted.",
   "请确认 H3 Image 许可、实际所在地及已核实的 GPU 节点地区。":"Confirm the H3 Image license, your actual location and the verified GPU node region.",
   "阅读原始完整许可（本机）":"Read the original license (local copy)",
@@ -86,10 +86,10 @@ Object.assign(studioEnglish,{
   "运行环境":"Runtime","本机 Mac · Apple Silicon":"Local Mac · Apple Silicon",
   "配置云端环境…":"Configure cloud runtime…","配置图片云端环境…":"Configure image cloud runtime…","模型下载…":"Model downloads…",
   "图片与视频的运行环境独立。云端任务提交前确认上传和费用。":"Image and video runtimes are independent. Confirm uploads and costs before cloud submission.",
-  "Qwen 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。":"Qwen sheets support Local Mac or standard Hyperstack CUDA. Other cloud backends are unsupported; regular image and video settings are unchanged.",
-  "Hyperstack：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。":"Hyperstack: 4 views, up to 12 renders; the Mac checks and assembles them. Review all uploads and the total timeout before submitting.",
+  "Qwen 设定图支持本机或 Hyperstack / DeepInfra SSH 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。":"Qwen sheets support Local Mac or standard Hyperstack CUDA or DeepInfra SSH. Other cloud backends are unsupported; regular image and video settings are unchanged.",
+  "固定 SSH：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。":"SSH: 4 views, up to 12 renders; the Mac checks and assembles them. Review all uploads and the total timeout before submitting.",
   "此模型的设定图仅支持本机，不上传图片和提示词。":"Character sheets for this model run locally without uploading images or prompts.",
-  "云端设定图需要 Hyperstack 标准 CUDA、启用模型缓存，建议设置较长总时限（最少 10 分钟）。":"Cloud sheets require standard Hyperstack CUDA, model caching and a total timeout of at least 10 minutes.",
+  "云端设定图需要固定 SSH 标准 CUDA、启用模型缓存，建议设置较长总时限（最少 10 分钟）。":"Cloud sheets require standard Hyperstack CUDA, model caching and a total timeout of at least 10 minutes.",
   "生成设定图（云端）":"Generate sheet (cloud)",
   "已恢复上次的云端设定图环境和参数 · 尚未提交":"Restored cloud sheet runtime and settings · Not submitted",
   "Ideogram 本机文生图，不上传图片和提示词。普通图片的环境选择保持不变。":"Local Ideogram text-to-image does not upload images or prompts. Your regular image runtime choice is preserved.",
@@ -201,7 +201,7 @@ imageStudio.innerHTML = `
         <p id="imBlockedReason" class="im-help im-error" role="status" hidden></p>
         <details id="imH3SheetLicense" open hidden>
           <summary>H3 Image 云端许可</summary>
-          <p class="im-help">MiniMax H3 Image 许可排除欧盟、英国、韩国、美国。请选择你实际所在地及在 Hyperstack 控制台核实的节点所在地。年收入超过 100 万美元或为第三方提供托管服务，需额外书面许可。</p>
+          <p class="im-help">MiniMax H3 Image 许可排除欧盟、英国、韩国、美国。请选择你实际所在地及在云平台控制台核实的节点所在地。年收入超过 100 万美元或为第三方提供托管服务，需额外书面许可。</p>
           <button id="imH3LicenseRead" type="button" class="text-btn">阅读原始完整许可（本机）</button>
           <div class="vm-grid">
             <label><span>我当前所在地</span><select id="imH3UserRegion" class="select sm"></select></label>
@@ -426,7 +426,7 @@ function imLocalOnly(){return $("imSheet").checked&&!imSheetCloud()}
 function imAllowedProvider(provider){
   if(provider==="local")return true;
   if(imLocalOnly())return false;
-  if(imSheetCloud())return provider==="hyperstack";
+  if(imSheetCloud())return ["hyperstack","deepinfra_ssh"].includes(provider);
   if(imModelChoice()==="ideogram")return ["hyperstack","deepinfra_ssh"].includes(provider);
   return provider!=="deepinfra"||imModelChoice()==="qwen";
 }
@@ -448,7 +448,7 @@ function imComputeConfig(){
   return selected;
 }
 function imRemote(){return imProvider()!=="local"}
-function imH3LicenseNeeded(){return $("imSheet").checked&&$("imBackend").value==="h3"&&imProvider()==="hyperstack"}
+function imH3LicenseNeeded(){return $("imSheet").checked&&$("imBackend").value==="h3"&&["hyperstack","deepinfra_ssh"].includes(imProvider())}
 let imH3LicenseScope="",imH3LicenseLocale="";
 function imH3LicenseClear(){
   $("imH3LicenseCheck").checked=false;
@@ -508,7 +508,7 @@ function imBlockReason(submission=true){
   }
   if(submission&&imSheetCloud()&&imRemote()){
     const c=imComputeConfig();
-    if(c.provider!=="hyperstack"||c.tela||!c.cache||c.minutes<10)return "云端设定图需要 Hyperstack 标准 CUDA、启用模型缓存，建议设置较长总时限（最少 10 分钟）。";
+    if(!["hyperstack","deepinfra_ssh"].includes(c.provider)||c.tela||!c.cache||c.minutes<10)return "云端设定图需要固定 SSH 标准 CUDA、启用模型缓存，建议设置较长总时限（最少 10 分钟）。";
   }
   if(submission&&!imH3LicenseOK())return "请确认 H3 Image 许可、实际所在地及已核实的 GPU 节点地区。";
   if(submission&&!imRemote()&&!imState.ready)return "本机图片模型不可用，请配置模型路径。";
@@ -580,7 +580,7 @@ function imControls() {
   $("imRun").textContent = window.stargatePreset?.imagePending?.()?(document.documentElement.lang==="en"?"Apply or discard imported settings":"请应用或放弃导入参数"):sheet ? (imState.resume?(remote?"续生成剩余视角（云端）":"续生成剩余视角"):(remote?"生成设定图（云端）":"生成设定图")) : !count ? (remote?"生成图片（云端）":"生成图片") :
     edit ? (remote?"按指令编辑（云端）":"按指令编辑") : (remote?"根据底图生成（云端）":"根据底图生成");
   $("imComputeStatus").textContent=sheet?
-    imSheetCloud()?(remote?"Hyperstack：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。" :"Qwen 与 H3 Image 设定图支持本机或 Hyperstack 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。"):
+    imSheetCloud()?(remote?"固定 SSH：4 个视角，最多 12 次生成，Mac 检查与合成。提交前一次确认全部素材上传与总时限。" :"Qwen 与 H3 Image 设定图支持本机或 Hyperstack / DeepInfra SSH 标准 CUDA。其他云端暂不支持；普通图片和视频环境保持不变。"):
     "此模型的设定图仅支持本机，不上传图片和提示词。" : ideo?
     "Ideogram 本机文生图或已验证 SSH 节点的原生 CUDA；云端支持参考编辑，需先预置已授权权重，确认非商业许可或另获授权。" :
     provider==="deepinfra"?"DeepInfra API 使用托管 Qwen Image 3.0 Pro，不运行本机 Qwen 2.1 权重。":
@@ -1491,7 +1491,7 @@ function restoreImageSettings(p, recovery = false) {
   // Restore only the declared compatible environment type. A saved cloud
   // job does not re-activate an old node or copy a stale target/credential.
   if(imSheetCloud()){
-    imState.sheetCompute=p.compute_provider==="hyperstack"?"hyperstack":"local";
+    imState.sheetCompute=["hyperstack","deepinfra_ssh"].includes(p.compute_provider)?p.compute_provider:"local";
   } else if(!imLocalOnly()&&imProviders.includes(p.compute_provider))imState.preferredCompute=p.compute_provider;
   if(!$("imSheet").checked&&!imLocalOnly()&&p.compute_provider==="unsupported")imState.preferredCompute="local";
   imSetManual(p.manual_mask && imState.refs.length ?

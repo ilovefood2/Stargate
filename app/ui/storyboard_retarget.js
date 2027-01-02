@@ -45,21 +45,19 @@ const stargateRetarget = (() => {
       "便携分镜批次使用固定 Hyperstack/DeepInfra SSH 标准 CUDA 节点。","Portable batches require fixed Hyperstack/DeepInfra SSH standard CUDA.");
     if(magi){
       must([24,25,30].includes(p.fps),"MAGI-2 请选 24、25 或 30fps 以保持可核验的批次输出。","Choose MAGI-2 24, 25 or 30 FPS for verifiable batch output.");
-      must(compute.provider==="local"||compute.provider==="hyperstack"&&/A100|H100|H200/.test(compute.gpu||""),"MAGI-2 云端需要 Hyperstack A100/H100/H200。","MAGI-2 cloud requires Hyperstack A100/H100/H200.");
     }
-    if(model==="hunyuan")must(compute.provider!=="local"&&/A100|H100|H200/.test(compute.gpu||""),"HunyuanVideo 需要 80GB 级云端 GPU。","HunyuanVideo needs an 80GB-class cloud GPU.");
     if(h3){
       must(!["longform","refine","control","soundtrack","force_audio","auto_relay","finish_op","reuse","refmods","save_steps","spectral"].some(k=>Array.isArray(p[k])?p[k].length:!!p[k]),
         "先关闭长视频、二采、控制、强制音轨、指定续写等全局处理，再转换精准分镜。","Disable longform, refinement, control, forced audio, extension and other global processing before exact retargeting.");
     }
-    if(/sulphur/i.test(model)&&/bf16/i.test(model)){
-      must(compute.provider==="hyperstack"&&compute.standard&&/A100|H100|H200/i.test(compute.gpu||""),"Sulphur-3 BF16 需要已验证的 80GB 级标准 CUDA（A100/H100/H200）；A6000 不支持。可切 Q4 或自行另选合适节点。","Sulphur-3 BF16 requires verified 80GB-class standard CUDA (A100/H100/H200), not A6000. Choose Q4 or select a qualified node yourself.");
+    if(compute.provider!=="local"&&/sulphur/i.test(model)&&/bf16/i.test(model)){
+      must(compute.standard&&/A100|H100|H200/i.test(compute.gpu||""),"Sulphur-3 BF16 需要已验证的 80GB 级标准 CUDA（A100/H100/H200）；A6000 不支持。可切 Q4 或自行另选合适节点。","Sulphur-3 BF16 requires verified 80GB-class standard CUDA (A100/H100/H200), not A6000. Choose Q4 or select a qualified node yourself.");
     }
     if(h3&&compute.provider&&compute.provider!=="local")must(compute.standard!==false,"精准便携分镜使用标准 CUDA，关闭 tela。","Exact portable timelines use standard CUDA; turn tela off.");
     const guides=h3&&info.family!=="hyperflow"&&!info.remix&&!/hyperflow|flash|remix/i.test(model)&&!/pika/i.test(p.lora_name||"");
     const fps=h3?24:magi?p.fps:(info.fps||known[model]),min=h3?5:2;
     must([16,24,25,30].includes(fps),"无法确认目标模型的帧率","Cannot verify target model FPS");
-    const limit=h3?360:magi?fps*(compute.provider==="local"?5:15):fps*((model===LTX&&p.resolution==="1080")?3:compute.provider==="local"?3:5);
+    const limit=h3?360:magi?fps*15:fps*((model===LTX&&p.resolution==="1080")?3:5);
     const options=mode===FL?(guides||model===LTX?["timed","split"]:["split"]):
       mode===REF?(guides||model===LTX?["timed",...(h3?["refs"]:[])]:h3||magi||model===VACE?["refs"]:[]):
       mode===I&&(h3||magi||[LTX,VACE,WAN,"ltx"].includes(model))?["start"]:mode===T?["text"]:[];

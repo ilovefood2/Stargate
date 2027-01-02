@@ -76,7 +76,8 @@ def credential(action,settings,key=""):
 def parse(raw):
     require(isinstance(raw,dict),"助手设置无效")
     provider=raw.get("provider","local")
-    require(provider in ("local","qwen","lan","deepseek"),"助手设置无效")
+    if provider=="qwen":provider="local"  # migrate the old local choice without starting an engine
+    require(provider in ("local","lan","deepseek"),"助手设置无效")
     endpoint=raw.get("endpoint","")
     model=raw.get("model","")
     deep=raw.get("deepModel",MODELS[0])

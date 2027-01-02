@@ -80,7 +80,7 @@ def read_request():
     request=json.loads(sys.stdin.buffer.readline(128*1024))
     if not (0<request["size"]<=LIMIT and 300<=request["seconds"]<=7200 and
             re.fullmatch("[a-f0-9]{64}",request["digest"]) and type(request["cache"]) is bool
-            and request.get("storage","") in ("","magi","bf16","workspace")):
+            and request.get("storage","") in ("","magi","magi_cache","bf16","workspace")):
         raise Stop("header")
     if request.get("storage")=="workspace":validate_capacity(request.get("capacity"))
     if "licensed" in request:
@@ -583,6 +583,23 @@ def workspace_capacity(rows,free,workspace,legacy,cached,packet_bytes=0):
     needed=total-reusable+reserve
     return dict(required=needed,reusable=reusable,total=total,reserve=reserve,free=free)
 
+def magi_capacity(plan):
+    rows=plan["weights"]
+    validate_capacity(rows)
+    if (type(plan.get("cache")) is not bool or type(plan.get("private_cache")) is not bool or
+            not all(r["path"].startswith("MAGI-2/") and "members" not in r for r in rows)):raise Stop("packet")
+    if plan["private_cache"]:
+        root=Path.home()/".cache"/WORKSPACE_NAME
+        info=dict(ready=True,free=shutil.disk_usage(Path.home()).free)
+    else:
+        info=ephemeral_status()
+        root=EPHEMERAL/"data"
+    total=sum(r["size"] for r in rows)
+    reusable=sum(r["size"] for r in rows if plan["cache"] and info["ready"] and candidate_cached(root/"models",r))
+    reserve=24*GIB
+    return dict(info,total=total,reusable=reusable,reserve=reserve,required=total-reusable+reserve)
+
+
 def workspace_status(rows,cached,packet_bytes=0,prepare=False):
     info=ephemeral_status(prepare=prepare)
     if info["ready"]:
@@ -693,8 +710,9 @@ def render(req,job,work,storage,card,*,bf16_cache=None,bf16_scratch=None,legacy_
         env.update(bf16_environment(bf16_cache,bf16_scratch or work))
     if job.get("magi2"):
         if card["driver"]<570:raise Stop("driver")
-        base=magi_storage()
+        base=storage if req.get("storage")=="magi_cache" else magi_storage()
         runtime=private_dir(base/"stargate-magi2")
+        env.update(SG_MAGI_HOME=str(runtime),SG_MAGI_MODELS=str(base/"models"/"MAGI-2"))
         models=private_dir(base/"models")
         # The installer validates this exact private directory even on a
         # fresh disk or with cache disabled. Create it before installation.
@@ -799,6 +817,9 @@ def _serve():
         # initialized only now, after the user confirmed this render.
         workspace=None
         if req.get("storage")=="workspace":workspace=check_workspace(req["capacity"],req["cache"],req["size"])
+        elif req.get("storage")=="magi_cache":
+            if card["driver"]<570:raise Stop("driver")
+            if shutil.disk_usage(root).free<20*GIB:raise Stop("magi_space")
         elif req.get("storage"):ephemeral_status(prepare=True)
         work_root=workspace if workspace is not None else root
         with tempfile.TemporaryDirectory(prefix="job-",dir=work_root) as tmp:
@@ -828,7 +849,7 @@ def _serve():
                 if budget["free"]<budget["required"]:
                     send("SG_STAGE disk need %.1f free %.1f GiB"%(budget["required"]/GIB,budget["free"]/GIB))
                     raise Stop("workspace_space")
-            elif kind!=req.get("storage",""):raise Stop("packet")
+            elif kind!=("magi" if req.get("storage")=="magi_cache" else req.get("storage","")):raise Stop("packet")
             warm=(job.get("tela") or {}).get("warm")=="90"
             if warm!=bool(req.get("warm")) or (warm and not (req.get("tela") and req["cache"] and
                     card["gpu"] in ("H100","H200") and job["tela"].get("sm90")=="build")):
@@ -842,7 +863,7 @@ def _serve():
                         dest=folder if req["cache"] else private_dir(storage/"models")
                         render(req,job,work,storage,card,bf16_cache=dest,bf16_scratch=scratch)
                 elif any(part.get("magi_input") for part in job.get("parts",[])):
-                    base=magi_storage()
+                    base=storage if req.get("storage")=="magi_cache" else magi_storage()
                     with tempfile.TemporaryDirectory(prefix="h3-refine-",dir=base) as scratch:
                         render(req,job,work,private_dir(base/"h3-refine") if req["cache"] else Path(scratch),card)
                 elif workspace is not None:
@@ -868,6 +889,9 @@ if __name__=="__main__":
                 info,_=workspace_status(plan.get("weights"),plan["cache"],packet)
             elif plan.get("kind") in ("licensed_tela","licensed_ltx25"):info=licensed_status(plan.get("weights"),plan.get("offload"))
             elif plan=={"kind":"ltx25_access"}:info=ltx25_access()
+            elif plan.get("kind")=="magi_capacity":info=magi_capacity(plan)
+            elif plan=={"kind":"private_cache"}:
+                info=dict(ready=True,free=shutil.disk_usage(Path.home()).free)
             else:info=ephemeral_status()
             send("SG_STORAGE "+json.dumps(info,separators=(",",":")))
         elif sys.argv[1]=="render":serve()

@@ -55,7 +55,9 @@ class CloudSheet(unittest.TestCase):
         self.assertIn("90",str(review["notes"]))
         self.assertEqual(im.picture_settings(dict(self.params,backend="cloud",cloud_render=self.cfg))["compute_provider"],"hyperstack")
         self.assertEqual(im.picture_settings(dict(self.params,backend="mlx"))["compute_provider"],"local")
-        for provider in ("colab","deepinfra","deepinfra_ssh","local"):
+        deep=wb.resolve(self.body,dict(self.cfg,provider="deepinfra_ssh"))
+        self.assertEqual(deep["cloud"]["provider"],"deepinfra_ssh")
+        for provider in ("colab","deepinfra","local"):
             with self.assertRaises(ValueError):wb.resolve(self.body,dict(self.cfg,provider=provider))
         for cfg in (dict(self.cfg,cache=False),dict(self.cfg,minutes=5),dict(self.cfg,tela=True)):
             with self.assertRaises(ValueError):wb.resolve(self.body,cfg)
@@ -90,7 +92,9 @@ class CloudSheet(unittest.TestCase):
                         dict(license_node_region="KR"),dict(license_user_region="DE"),
                         dict(image_strength=.5),dict(steps=40)):
             with self.assertRaises(ValueError):wb.resolve(dict(self.body,params=dict(self.params,**changes)),self.cfg)
-        for provider in ("colab","deepinfra","deepinfra_ssh","local"):
+        deep=wb.resolve(self.body,dict(self.cfg,provider="deepinfra_ssh"))
+        self.assertEqual(deep["cloud"]["provider"],"deepinfra_ssh")
+        for provider in ("colab","deepinfra","local"):
             with self.assertRaises(ValueError):wb.resolve(self.body,dict(self.cfg,provider=provider))
         # Licenses are validated before even read-only node storage checks.
         with patch.object(ssh_node,"storage_preflight") as storage,patch.object(cloud,"PENDING",{}):

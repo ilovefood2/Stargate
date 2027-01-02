@@ -28,7 +28,7 @@ window.magiStudio=(()=>{
       <div class="mgGrid"><label>目标画幅<select id="mgTarget"><option value="1080">高清 · 约 1080p</option><option value="720">预览 · 约 720p</option></select></label>
         <label>去噪强度<input id="mgStrength" type="number" min="0.1" max="0.35" step="0.01" value="0.18"></label>
         <label>精修步数<select id="mgH3Steps"><option>3</option><option selected>4</option><option>5</option></select></label></div>
-      <p>FL2VA INT8 · 24 fps · 等速。只上传无声画面，原声在 Mac 上合入。强度越高，人物和道具越可能变化。</p>
+      <p>FL2VA INT8 · 24 fps · 等速。云端任务只上传无声画面，原声在 Mac 上合入。强度越高，人物和道具越可能变化。</p>
     </section>
     <section id="mgPlan">
       <div class="mgGrid">
@@ -115,9 +115,9 @@ window.magiStudio=(()=>{
       const cloud=window.stargateCompute;
       local=cloud.provider()==="local";
       const tier=tiers.get(model());
-      const cloudOnly=local && model()!==QTIP;
-      const validCloud=cloud.provider()==="hyperstack"&&!cloud.tela();
-      const compute=local?tr("Mac · MPS 实验模式","Mac · MPS preview"):validCloud?"Hyperstack · CUDA":tr("当前计算资源不支持","Unsupported compute");
+      const selected=localStatus.variants?.[model()]||localStatus;
+      const validCloud=["colab","runpod","modal","deepinfra_ssh","hyperstack"].includes(cloud.provider())&&!cloud.tela();
+      const compute=local?tr("Mac · MPS 逐层加载","Mac · MPS streaming"):validCloud?cloud.provider()+" · CUDA":tr("当前引擎不兼容","Incompatible engine");
       if(inline){
         el("Title").textContent="MAGI-2 · "+tier.label;
       }else{
@@ -136,18 +136,15 @@ window.magiStudio=(()=>{
           (saved?.refs===r?"复用历史素材":"来自工作台参考栏")+" · "+r.images.length+" 张图片 · "+r.videos.length+" 段视频 · "+r.audios.length+" 段音频";
       el("Dims").textContent=refine?"H3 · 24 fps · 32 像素对齐":w+" × "+h+" · "+val("Fps")+" fps";
       el("Note").textContent=refine?"精修单独排队，确认前可查看画布和模型下载量。":
-        local&&!cloudOnly?(loading?"正在检查本机环境…":
-          localStatus.ready?"本机从磁盘逐层读取，建议先试 352p、1 秒。":
-          localStatus.message||""):
+        local?(loading?"正在检查本机环境…":
+          selected.message||""):
         "首次下载约 "+tier.gb+" GB · 确认后仅下载到云端节点 · 开启缓存可复用公共文件";
-      if(!refine&&num("Sec")>(local?5:15))el("Note").textContent+=tr(" · 自动分段，生成前逐段核对。"," · Auto-split and review before rendering.");
+      if(!refine&&num("Sec")>15)el("Note").textContent+=tr(" · 自动分段，生成前逐段核对。"," · Auto-split and review before rendering.");
       let err="";
       if(inline&&!supports(currentMode()))err="MAGI-2 仅支持文生、首帧和参考生成。";
-      else if(cloudOnly&&!refine)err="INT8 和 W4A8 需在计算资源中选择 Hyperstack SSH，关闭原生 tela。Mac 仅支持 QTIP 2bit。";
-      else if(!validCloud && (!local||refine))err="请在计算资源中选择 Hyperstack SSH 并关闭原生 tela。";
+      else if(!validCloud&&!local)err=tr("当前引擎没有 MAGI-2 采样器。请选择标准 CUDA 引擎。","This engine has no MAGI-2 sampler. Choose standard CUDA.");
       else if(refine&&!val("Movie"))err="请先生成一条 MAGI-2 视频。";
-      else if(local && !localStatus.ready)err=loading?"":"本机模型或环境未就绪。可切换到 Hyperstack SSH，关闭原生 tela。";
-      else if(!refine && local&&(num("Res")>480||el("Second").checked))err="Mac 实验模式最多 480p，仅单次采样。";
+      else if(!refine&&local&&!selected.ready)err=loading?"":selected.message||tr("请检查所选精度的本机权重和 MPS 环境。","Check the selected local weights and MPS runtime.");
       else if(!refine&&(w*h>2100000||Math.max(w,h)>2048))err="请降一档分辨率或关闭二次采样。";
       else if(!refine&&r.videos.length>3)err="MAGI-2 最多支持 3 段参考视频。";
       else if(!refine&&currentMode()!=="t2v"&&!Object.values(r).some(x=>x.length))err="请先在主工作台添加对应素材。";
@@ -201,8 +198,8 @@ window.magiStudio=(()=>{
     }
     if(!inline){
       el("Gen").onclick=()=>{refine=false;refresh();};
-      el("Example").onclick=()=>open({model:model(),magi_mode:"t2v",seconds:1,resolution:352,steps:6,magi_lora:1,
-        fps:25,seed:261231,prompt:"A continuous cinematic macro shot. A bright orange paper pinwheel on a thin wooden stem begins to spin gently in a breeze above green grass, soft golden evening light, shallow focus. Fixed camera. Only the subtle natural sound of wind and the soft rustle of paper."});
+      el("Example").onclick=()=>open({model:model(),magi_mode:"t2v",seconds:1,resolution:352,steps:4,magi_lora:1,
+        fps:12.5,seed:261231,prompt:"A continuous cinematic macro shot. A bright orange paper pinwheel on a thin wooden stem begins to spin gently in a breeze above green grass, soft golden evening light, shallow focus. Fixed camera. Only the subtle natural sound of wind and the soft rustle of paper."});
       el("Polish").onclick=()=>{refine=true;selectMovie();refresh();};
       el("Movie").onchange=selectMovie;
       el("Mode").onchange=()=>{saved=null;refresh();};
@@ -234,7 +231,7 @@ window.magiStudio=(()=>{
         window.requireMediaReady?.();
         const request=draft();
         busy=true;state.submitting=true;refresh();
-        if(!refine&&request.params.seconds>(local?5:15)){
+        if(!refine&&request.params.seconds>15){
           const id=await stargateBoard.queueLong(request);
           if(id&&!inline)dialog.close();
           return id;
@@ -254,7 +251,7 @@ window.magiStudio=(()=>{
         }
       }
     }
-    return {open,fill,check,refresh,submit,draft,assetRefs:()=>saved?.refs,blocked:()=>blocked};
+    return {open,fill,check,refresh,submit,draft,dimensions,assetRefs:()=>saved?.refs,blocked:()=>blocked};
   }
   const modal=editor(false),workbench=editor(true);
   tools.onclick=()=>modal.open();
@@ -311,5 +308,5 @@ window.magiStudio=(()=>{
   }
   window.addEventListener("computechange",()=>{if(active())workbench.check()});
   return {id:ID,isModel,active,supports,addOption,sync,restore,resumeH3,open:modal.open,refresh:workbench.refresh,
-    blocked:workbench.blocked,submit:workbench.submit,draft:workbench.draft,assetRefs:()=>[modal.assetRefs(),workbench.assetRefs()]};
+    blocked:workbench.blocked,submit:workbench.submit,draft:workbench.draft,dimensions:workbench.dimensions,assetRefs:()=>[modal.assetRefs(),workbench.assetRefs()]};
 })();

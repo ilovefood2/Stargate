@@ -210,7 +210,7 @@ def public(server,r):
     session=getattr(server,"QUEUE_OWNER_ID",None)
     owner_local=(owner==session) if owner and session else None
     for shot in r["shots"]:
-        d={k:shot.get(k) for k in ("title","index","status","job","output","message","progress","continuation_info","segment","segments")}
+        d={k:shot.get(k) for k in ("title","index","status","job","output","message","progress","continuation_info","segment","segments","acting")}
         # The shared record belongs to the project, not necessarily this
         # server's in-memory job table. A foreign leaf is not a failed render.
         d["job_local"]=False
@@ -285,7 +285,7 @@ def exact_sample(e,spec):
 
 
 def normalize_entry(raw,i):
-    require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound","exact"} and
+    require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound","exact","reframe","acting","directorWindows","frameSource"} and
             type(raw.get("index")) is int and 0<=raw["index"] and isinstance(raw.get("title"),str) and len(raw["title"])<=180,
             "分镜编号或标题无效")
     e=copy.deepcopy(raw)
@@ -301,6 +301,18 @@ def normalize_entry(raw,i):
     elif carry in TAILS:
         require(i>0 and not e["pass"] and p["mode"] in ("t2v","ref2v"),"固定尾段需要已选上一镜")
     e["carry"]=carry or 0
+    if "frameSource" in e:
+        require(type(e["frameSource"]) is int and 0<=e["frameSource"]<i and
+                carry=="auto" and p["mode"]=="t2v","回切机位只能使用本批已完成的早期镜头")
+    require(type(e.get("acting",False)) is bool,"表演检查参数无效")
+    if "directorWindows" in e:
+        values=e["directorWindows"]
+        require(p["mode"] in AUTO_MODES and not e["pass"] and "exact" not in e and
+                type(values) is list and len(values)==3 and all(type(x) is str and x.strip() and
+                len(x)<=8000 and "\0" not in x and "||" not in x for x in values),"长镜头分段提示无效")
+    if "reframe" in e:
+        require(not e["pass"] and "exact" not in e,"原片直出和精确锚点分镜不能叠加数字构图")
+        e["reframe"]=storyboard.camera_path(e["reframe"])
     if "exact" in e:
         x=e["exact"];model=e["model"]
         retarget=type(x) is dict and "sample_frames" in x
@@ -355,6 +367,21 @@ def normalize_entry(raw,i):
 def plan_budget():
     return os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//16
 
+def directed_prompt(p,values,first,last):
+    """Assign each generated beat once across both native and queue splits."""
+    opts=p.get("longform")
+    count=1
+    if opts:
+        import longform
+        frames=longform.aligned_frames(round(p["seconds"]*24),opts,p["mode"])
+        count=sum(1 for _ in longform.windows(frames,opts["window"],opts["overlap"]))
+    if count==1 and first and last:return
+    parts=[values[1]]*count
+    if first:parts[0]=values[0]
+    if last:parts[-1]=values[2]
+    p["prompt"]=" || ".join(parts)
+
+
 def split_entry(e,cloud_node,budget=None):
     """Divide on frame boundaries. One original row retains all its executions."""
     p=e["params"];mode=p["mode"]
@@ -363,15 +390,15 @@ def split_entry(e,cloud_node,budget=None):
     seconds=p.get("seconds")
     if seconds is None:return [e]  # use the model's resolver for legacy requests
     require(type(seconds) in (int,float) and seconds>0 and math.isfinite(float(str(seconds))), "请检查分镜秒数或批次数据大小")
+    director_windows=e.pop("directorWindows",None)
     if mode=="diffusers_video":
         require(e["model"] in vm.MODELS,"未知独立视频模型")
         fps=vm.MODELS[e["model"]]["fps"]
-        limit=5 if cloud_node else 3
-        if e["model"]==vm.LTX25:require(seconds<=(3 if p.get("resolution")=="1080" else 5),"LTX 2.5 请明确按每段最多 3s(1080p)/5s 分镜，不隐式重复关键帧或增加费用")
+        limit=3 if e["model"]==vm.LTX25 and p.get("resolution")=="1080" else 5
     elif mode=="magi2":
         fps=p.get("fps")
         require(fps in (12.5,24,25,30),"MAGI-2 帧率无效")
-        limit=15 if cloud_node else 5
+        limit=15
     elif mode=="viggle":
         fps=24
         limit=120 if p.get("swap_engine")=="metal" else 41
@@ -379,6 +406,15 @@ def split_entry(e,cloud_node,budget=None):
         fps=24
         if seconds<=15:p.pop("longform",None)
         limit=600 if p.get("longform") else 15
+        if director_windows and p.get("longform"):
+            import longform
+            opts=p["longform"]
+            require(type(opts) is dict and opts.get("window") in longform.WINDOWS and
+                    opts.get("overlap") in longform.OVERLAPS and opts["window"]>opts["overlap"],"无效的导演镜头采样窗口")
+            # Leave room for aligned frames within the encoder's per-request
+            # prompt budget. No cap on the total shot or story duration.
+            slots=100000//(max(map(len,director_windows))+4)-1
+            limit=min(limit,max(15,(slots*(opts["window"]-opts["overlap"])+opts["overlap"])//24))
     if e["carry"] in TAILS:limit=min(limit,(362-e["carry"])/24)
     if mode in AUTO_MODES or mode=="viggle":
         minimum=90 if mode=="viggle" and p.get("swap_engine")!="metal" else 12 if e["carry"] in TAILS else 5
@@ -392,14 +428,34 @@ def split_entry(e,cloud_node,budget=None):
             return [e]
     n=math.ceil(seconds/limit)
     require(n<=1 or "exact" not in e,"独立关键帧的镜头不可隐式切分，请调整模型或重新导入精确分镜")
-    if n<=1:return [e]
+    if n<=1:
+        if director_windows:directed_prompt(p,director_windows,True,True)
+        return [e]
     require(n*(16384+len(json.dumps(e,ensure_ascii=False).encode())*4)<=(plan_budget() if budget is None else budget),
             "分镜核对需要的内存超过本机可用容量，请分批提交")
     total=math.floor(seconds*fps+.5)
     require(all(type(g.get("frame")) is int and 0<=g["frame"]<total for g in p.get("guides",[])),"指定帧超出分镜时长")
     pieces=[]
+    # For a long LTX guide sequence, each boundary belongs to the end of
+    # one interval. The next interval uses the actual rendered last frame.
+    # A portable exact timeline was checked above and is never rewritten.
+    sequence=None
+    if e["model"]==vm.LTX25 and p.get("ltx25_mode")=="ref2v":
+        vm.ltx25_inputs(p,jobs.media)
+        sequence=p["refs"]["images"]
+        indices=p.get("ltx25_keyframe_indices") or [round(i*(total-1)/(len(sequence)-1)) for i in range(len(sequence))]
+        cuts=[0]+[index+1 for index in indices[1:]]
+        boundaries=[]
+        for k,(start,end) in enumerate(zip(cuts,cuts[1:])):
+            count=math.ceil((end-start)/(fps*limit))
+            for j in range(count):
+                a=start+round((end-start)*j/count)
+                b=start+round((end-start)*(j+1)/count)
+                boundaries.append((a,b,k,j==count-1))
+        n=len(boundaries)
     for i in range(n):
         a,b=round(i*total/n),round((i+1)*total/n)
+        if sequence:a,b,k,has_end=boundaries[i]
         part=copy.deepcopy(e);q=part["params"]
         q.update(seconds=min(limit,(b-a)/fps),seed=(p["seed"]+1000003*i)%2**31,duration_mode="manual")
         if mode in AUTO_MODES:
@@ -419,10 +475,19 @@ def split_entry(e,cloud_node,budget=None):
                 lo,hi=max(a/fps,p.get("audio_in",0)),min(b/fps,p.get("audio_out",seconds))
                 if lo<hi:q.update(audio_in=lo-a/fps,audio_out=hi-a/fps)
                 else:q["swap_audio"]="generate"
+        if sequence:
+            q.pop("refs",None);q.pop("ltx25_keyframe_indices",None)
+            q["ltx25_mode"]="flf2v" if has_end else "i2v"
+            q["image_path"]=sequence[k]
+            if has_end:q["last_image_path"]=sequence[k+1]
         # For a two-keyframe shot only the final segment targets the end image.
-        if i<n-1 and (mode=="flf2v" or q.get("vace_mode")=="flf2v"):
+        elif i<n-1 and q.get("ltx25_mode")=="flf2v":
+            q.pop("last_image_path",None)
+            q["ltx25_mode"]="i2v"
+        elif i<n-1 and (mode=="flf2v" or q.get("vace_mode")=="flf2v"):
             q.pop("last_image_path",None)
             q["vace_mode" if mode=="diffusers_video" else "mode"]="i2v"
+        if director_windows:directed_prompt(q,director_windows,i==0,i==n-1)
         refs=q.get("refs") or {}
         if refs.get("videos") and mode in ("ref2v","diffusers_video"):
             part["slice"]=True
@@ -435,6 +500,12 @@ def split_entry(e,cloud_node,budget=None):
             if q.get("vace_mode")=="ref2v" and (refs.get("videos") or len(refs.get("images",[]))>=3):use=False
             if len(refs.get("images",[]))>=9 or any(g["frame"]==0 for g in q.get("guides",[])):use=False
             part["carry"]="auto" if use else "off"
+            if director_windows and use and q["mode"]=="t2v":
+                q["prompt"]=("For the target video, at 0.00 seconds into the target video, "
+                             "<Picture 1> (from [Shot 1]) is fully referenced.\n\n"+q["prompt"])
+            if director_windows and q["mode"]=="flf2v":
+                q["prompt"]=re.sub(r"aligns with the [\d.]+-second mark",
+                                    f"aligns with the {q['seconds']:.2f}-second mark",q["prompt"],count=1)
         pieces.append(part)
     return pieces
 
@@ -489,6 +560,7 @@ def preflight(server,body):
         require(not expanded or original["index"]>expanded[-1]["index"],"分镜编号重复或顺序无效，请重新选择镜头")
         pieces=split_entry(original,cfg is not None,budget)
         for n,e in enumerate(pieces,1):
+            if n>1:e.pop("frameSource",None)
             e.update(piece=n,pieces=len(pieces))
             expanded.append(e)
         budget-=sum(16384+len(json.dumps(x,ensure_ascii=False).encode())*4 for x in pieces)
@@ -500,6 +572,8 @@ def preflight(server,body):
              "frame" if body["relay"] and i and not e["pass"] and e["carry"]!="off" else "")
         e["continuation"]=dep
         e["predecessor_index"]=entries[-1]["index"] if dep else None
+        if "frameSource" in e:
+            e["predecessor_index"]=body["shots"][e["frameSource"]]["index"]
         result_mode="i2v" if dep=="auto_frame" and p["mode"]=="t2v" else p["mode"]
         if dep in ("frame","auto_frame"):
             require(supports_frame(e["model"],p),"该模型不接受上一镜尾帧")
@@ -538,7 +612,7 @@ def preflight(server,body):
                 require(spec.get("workbench") and spec["cloud"]==cfg,"批量不能改变已核对的节点或执行方式")
                 if spec.get("family")==vm.LTX25:ssh_node.licensed_preflight(cfg,spec)
                 if expect["weights"] not in checks and ssh_node.storage_kind(spec):
-                    checks[expect["weights"]]=ssh_node.storage_preflight(cfg,spec) if ssh_node.storage_kind(spec)=="workspace" else ssh_node.storage_preflight(cfg)
+                    checks[expect["weights"]]=ssh_node.storage_preflight(cfg,spec) if spec.get("magi") or ssh_node.storage_kind(spec)=="workspace" else ssh_node.storage_preflight(cfg)
                 from colab_workbench import review
                 item=vm.review(spec) if spec.get("video_diffusers") else review(spec)
                 if spec.get("magi"):
@@ -574,7 +648,7 @@ def preflight(server,body):
                          download=item.get("download",0),uploads=item.get("uploads",[]),quality=p.get("quality"),
                          source_range=e["range"] if e.get("slice") else None,assets=list(e["assets"]),
                          continuation=dep,predecessor_index=e["predecessor_index"],result_mode=result_mode,
-                         carry=e["carry"],pass_through=e["pass"],exact=e.get("exact"),notes=item.get("notes",[])))
+                         acting=e.get("acting",False),guides=[g["frame"] for g in p.get("guides",[])],reframe=e.get("reframe"),carry=e["carry"],pass_through=e["pass"],exact=e.get("exact"),notes=item.get("notes",[])))
         entries.append(e)
     exacts=[e["expected"].get("exact") for e in entries]
     if body["merge"] and all(exacts):
@@ -673,7 +747,11 @@ def transform(server,entry,previous,relay,row=None):
         elif p["mode"]=="ref2v":
             require(len(p["refs"]["images"])<9,"自动末帧需要一个参考图位置")
             p["refs"]["images"].append(frame)
-            p["prompt"]="承接 <Picture "+str(len(p["refs"]["images"]))+"> 画面，以它作为起始构图。"+p["prompt"]
+            n=len(p["refs"]["images"])
+            if p["prompt"].startswith("subject_definitions:"):
+                p["prompt"]=p["prompt"].replace("subject_definitions:",
+                    f"subject_definitions: <Picture {n}> defines the opening composition.",1)
+            else:p["prompt"]="承接 <Picture "+str(n)+"> 画面，以它作为起始构图。"+p["prompt"]
         else:
             if dep=="auto_frame" and p["mode"]=="t2v":p["mode"]="i2v"
             p["image_path"]=frame
@@ -712,9 +790,9 @@ def reviewed_weights(body):
     return fingerprint(stamp["weights"])
 
 
-def join_outputs(server,names,holds):
+def join_outputs(server,names,holds,continuous=()):
     if len(names)==1:return names[0]
-    name=storyboard.merge_batch(names)["name"]
+    name=(storyboard.merge_batch(names,continuous) if continuous else storyboard.merge_batch(names))["name"]
     holds.enter_context(work_hold.hold(server.HISTORY/name[:-4]))
     return name
 
@@ -747,11 +825,12 @@ def run(server,rec,fd,legacy_fd=None):
                 if legacy_fd is None:legacy_fd=legacy_guard(server,rec["resource"])
                 check_assets(entry)
                 if n:require(len(parts)==n,"上一段尚未完成")
+                prior=entry.get("frameSource",i-1)
                 if entry.get("continuation") and not n:
-                    require(i>0 and rec["shots"][i-1]["status"]=="done" and
-                            rec["shots"][i-1].get("output")==outputs[-1] and
-                            rec["shots"][i-1]["index"]==entry["predecessor_index"],"实际上一镜未成功，停止衔接")
-                body,name=transform(server,entry,parts[-1] if parts else outputs[-1] if outputs else None,rec["relay"],row)
+                    require(0<=prior<i and rec["shots"][prior]["status"]=="done" and
+                            rec["shots"][prior].get("output")==outputs[prior] and
+                            rec["shots"][prior]["index"]==entry["predecessor_index"],"实际上一镜未成功，停止衔接")
+                body,name=transform(server,entry,parts[-1] if parts else outputs[prior] if outputs else None,rec["relay"],row)
                 if stopped(server,rec) and body:break
                 if body:
                     check_scope(server,rec,entry,body)
@@ -811,9 +890,24 @@ def run(server,rec,fd,legacy_fd=None):
                     break
                 continue
             name=join_outputs(server,parts,holds)
+            if entry.get("reframe"):
+                row.update(status="preparing",output=name,message="整镜数字构图 · 保留原速与音轨")
+                save(server,rec)
+                if stopped(server,rec)=="now":
+                    row.update(status="stopped",message="已停止，保留原镜头")
+                    break
+                name=storyboard.reframe_clip(name,entry["reframe"])
+                holds.enter_context(work_hold.hold(server.HISTORY/name[:-4]))
+                row["message"]="数字构图完成"
+            if entry.get("acting") and not stopped(server,rec):
+                row.update(status="preparing",output=name,message="表演抽检")
+                save(server,rec)
+                row["acting"]=storyboard.acting_review(name)
+                row["message"]=""
             outputs.append(name);row.update(status="done",output=name,progress=100);save(server,rec)
         if not stopped(server,rec) and len(outputs)==len(rec["shots"]):
-            output=join_outputs(server,outputs,holds) if rec["merge"] else outputs[-1]
+            continuous={i for i,e in enumerate(rec["plans"]) if e.get("carry") in TAILS}
+            output=join_outputs(server,outputs,holds,continuous) if rec["merge"] else outputs[-1]
             exacts=[e["expected"].get("exact") for e in rec["plans"]]
             if rec["merge"] and all(exacts):
                 fps=exacts[0]["fps"]

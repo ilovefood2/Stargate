@@ -38,10 +38,14 @@ class Vace(unittest.TestCase):
             dict(mode="diffusers_video",vace_mode=mode,resolution="preview",steps=50,seconds=1,seed=42,
                  prompt="test",negative_prompt="flicker",guidance=4.5,conditioning_scale=.85),**opts))
 
-    def test_cloud_only_review_and_missing_local(self):
-        self.assertFalse(v.local_status()[v.VACE]["ready"])
+    def test_cloud_review_independent_of_missing_local_weights(self):
+        local=v.local_status()[v.VACE]
+        self.assertTrue(local["local"])
+        self.assertFalse(local["ready"])
         body=self.body(resolution="720",seconds=5)
-        with self.assertRaisesRegex(ValueError,"目录"):v.resolve(self.body(),self.media)
+        with self.assertRaisesRegex(ValueError,"缺少权重") as failure:v.resolve(self.body(),self.media)
+        self.assertEqual(str(failure.exception),local["reason"])
+        self.assertIn(str(self.dir/"missing"),local["reason"])
         with patch.object(v,"local_status",side_effect=AssertionError("cloud checked Mac")):
             review=cloud.prepare(body,self.media)
             self.assertEqual(review["download"],75.14)

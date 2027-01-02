@@ -122,7 +122,7 @@ def _run(*args, timeout=300, cwd=None):
             "无法处理视频 · " + process.stderr.decode("utf-8", "replace").strip()[-160:])
 
 
-def _publish(out, mode, sources, duration, expect_audio, *, comparison=None):
+def _publish(out, mode, sources, duration, expect_audio, *, comparison=None, reframe=None):
     video, seconds, audio = probe(out)
     require(video and (audio or not expect_audio) and abs(seconds - duration) < .105,
             "导出时长或音轨检查失败")
@@ -130,6 +130,7 @@ def _publish(out, mode, sources, duration, expect_audio, *, comparison=None):
     folder = jobs.HISTORY / name
     meta = dict(mode=mode, seconds=seconds, width=video["width"], height=video["height"], sources=sources)
     if comparison is not None:meta["comparison"]=comparison
+    if reframe is not None:meta["reframe"]=camera_path(reframe)
     # Publish the movie last. No partially encoded work can appear in the gallery.
     folder.mkdir(mode=0o700)
     try:
@@ -183,14 +184,81 @@ def retarget_clip(name,raw,final,head):
         return _publish(out,"excerpt",[name],final["frames"]/fps,False)["name"]
 
 
-def merge_batch(names):
+def acting_note(observations):
+    n=observations["requested"]
+    if n<3 or observations["samples"]<max(3,n//2):return "有效画面不足，无法判断表演"
+    motion="可见肢体动作" if observations["gesture"] else "肢体变化不明确"
+    if observations["faces"]<max(3,n//2):return "面部样本不足，微表情无法判断 · "+motion
+    regions=[word for key,word in (("eyes","眼部"),("mouth","口部"),("head","头部")) if observations[key]]
+    return ("观察到"+"、".join(regions)+"变化" if regions else "表情变化较小，建议复看情绪转折")+ " · "+motion
+
+
+def acting_review(name):
+    # A diagnostic, never a semantic approval. Keep a successful render if
+    # Vision cannot read the clip or the actor is too small or occluded.
+    import pipeline as g
+    try:
+        proc=sp.run([g.BIN.with_name("StargateActing"),jobs.video_file(name)],stdin=sp.DEVNULL,
+                    stdout=sp.PIPE,stderr=sp.DEVNULL,env=CLEAN,timeout=60,check=True)
+        return acting_note(json.loads(proc.stdout))
+    except (OSError,sp.SubprocessError,ValueError,KeyError,TypeError):
+        return "表演抽检未完成，无法判断"
+
+
+def camera_path(values):
+    """Two source windows in percent. X/Y locate the window within the spare margin."""
+    limits=((100,200),(0,100),(0,100))*2+((0,99),(1,100),(0,1))
+    require(type(values) is list and len(values)==len(limits) and
+            all(type(x) is int and lo<=x<=hi for x,(lo,hi) in zip(values,limits))
+            and values[6]<values[7],"请检查构图轨迹的起止位置、缩放和时间范围")
+    return list(values)
+
+
+def camera_filter(values,frames):
+    """Subpixel interpolation over the existing frames, with no frame-rate conversion."""
+    z0,x0,y0,z1,x1,y1,start,end,smooth=camera_path(values)
+    require(frames>=1,"无法确定镜头帧数")
+    # perspective counts its input frames from one. The path uses zero-based indices.
+    t=f"clip((100*(in-1)/{max(1,frames-1)}-{start})/{end-start},0,1)"
+    if smooth:t=f"({t}*{t}*(3-2*{t}))"
+    def edge(axis,a,b,side):
+        left=(1-100/z0)*a/100+side*100/z0
+        right=(1-100/z1)*b/100+side*100/z1
+        return f"'{axis}*({left:.12f}+({right-left:.12f})*{t})'"
+    fields=[]
+    for k in range(4):
+        fields.extend((f"x{k}="+edge("W",x0,x1,k%2),f"y{k}="+edge("H",y0,y1,k//2)))
+    return "perspective="+":".join(fields)+":sense=source:eval=frame:interpolation=cubic"
+
+
+def reframe_clip(name,values):
+    """Finish one whole shot after segment joins and before the next shot takes its last frame."""
+    source=jobs.video_file(name)
+    info,seconds,audio=probe(source)
+    frames=int(info.get("nb_frames",0))
+    vf=camera_filter(values,frames)
+    with _edit_lock,tempfile.TemporaryDirectory(dir=jobs.HISTORY,prefix=".camera-") as scratch:
+        room(scratch,2*GIB+2*Path(source).stat().st_size)
+        out=Path(scratch)/"camera.mp4"
+        _run("-threads","2","-i",source,"-map","0:v:0","-map","0:a:0?","-vf",vf,
+             "-fps_mode","passthrough","-threads","3","-c:v","libx264","-crf","13",
+             "-preset","fast","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart",out,
+             timeout=max(300,math.ceil(seconds*5)))
+        result,_,sound=probe(out)
+        require(all(info[k]==result.get(k) for k in ("width","height","nb_frames")) and
+                Fraction(info["avg_frame_rate"])==Fraction(result["avg_frame_rate"]) and audio==sound,
+                "构图后帧数、帧率、画幅或音轨不符，已保留原镜头")
+        return _publish(out,"reframe",[name],seconds,audio,reframe=values)["name"]
+
+
+def merge_batch(names,continuous=()):
     # The storyboard queue owns read locks on every finished segment.
     # Keep manual library actions and their existing limits independent.
     with _edit_lock,tempfile.TemporaryDirectory(dir=jobs.HISTORY,prefix=".join-") as scratch:
-        return _merge(names,Path(scratch),batch=True)
+        return _merge(names,Path(scratch),batch=True,continuous=continuous)
 
 
-def _merge(names, tmp, *, batch=False):
+def _merge(names, tmp, *, batch=False, continuous=()):
     require(isinstance(names,list) and len(names)>=2,"按播放顺序选择至少两条作品")
     files = [jobs.video_file(n) for n in names]
     infos = [probe(path) for path in files]
@@ -222,6 +290,13 @@ def _merge(names, tmp, *, batch=False):
         video_filter = (f"setpts=PTS-STARTPTS,fps={fps},scale={width}:{height}:force_original_aspect_ratio=decrease:"
                         f"force_divisible_by=2:flags=lanczos,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
                         f"tpad=stop_mode=clone:stop_duration=0.1,trim=duration={length:.8f}")
+        if i and i in continuous:
+            # Match only an actual motion continuation, never a deliberate cut.
+            from longform import grade_filter,reference_frame
+            prev=tmp/f"part{i-1}.mov"
+            prior=int(probe(prev)[0]["nb_frames"])-1
+            correction=grade_filter(reference_frame(prev,prior),reference_frame(path,0))
+            if correction:video_filter+=","+correction
         extra = [] if audio or not sound else ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
         audio_opts = ["-an"]
         if sound:

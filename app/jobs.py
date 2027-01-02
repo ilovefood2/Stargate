@@ -86,6 +86,10 @@ def catalog(cfg=None):
     for slot,key,p in model_scan.entries(cfg):
         group=clips if slot=="clip" else models if slot in mp.MAIN else loras
         if p not in group.values():group[key]=p
+    for slot,key in mp.PRECISIONS.items():
+        try:file=mp.precision_file(slot,mp.path(cfg,slot))
+        except (ValueError,OSError):continue
+        (clips if key==CLIP_BF16 else models)[key]=file
     return models,clips,vaes,loras
 
 def catalog_ui(remote=False):
@@ -94,14 +98,18 @@ def catalog_ui(remote=False):
     if remote:
         import colab_workbench
         colab_workbench.supplement(models,clips,vaes,loras)
-    # Cloud-only choices are discoverable before configuring a node. These
-    # rows only exist in the UI catalog, never as local file paths for jobs.
-    for k in vm.SULPHUR_BF16:
-        models.setdefault(k,None)
+    # Show the same identities on either target, even before installation.
+    for slot,key in mp.PRECISIONS.items():
+        (clips if key==CLIP_BF16 else models).setdefault(key,mp.path(cfg,slot))
     def info(k,v):
-        if k in vm.SULPHUR_BF16:
-            return dict(name=k,format="safetensors",path="Hyperstack · CUDA · "+vm.SULPHUR_BF16[k]["file"],
-                        available=remote,sulphur_bf16=True,size_gb=round(vm.SULPHUR_BF16[k]["size"]/GIB,2))
+        if k in vm.SULPHUR_BF16 or k==REF_BF16:
+            from colab_workbench import CATALOG
+            row=CATALOG[k]
+            ready=remote or (v.is_file() and v.stat().st_size==row["size"])
+            if k==REF_BF16 and not remote:
+                ready=ready and clips[CLIP_BF16].is_file() and clips[CLIP_BF16].stat().st_size==CATALOG[CLIP_BF16]["size"]
+            return dict(name=k,format="safetensors",path="CUDA · "+row["file"] if remote else str(v),
+                        available=ready,sulphur_bf16=k in vm.SULPHUR_BF16,size_gb=round(row["size"]/GIB,2))
         try:size=v.stat().st_size
         except OSError:size=0
         if remote and colab_workbench.is_virtual(v):
@@ -172,20 +180,23 @@ def resolve(data, *, remote=False, cloud_sheet=False):
     mode=p["mode"]
     bf16=data.get("model")==REF_BF16
     if bf16 or p.get("clip_name")==CLIP_BF16:
-        require(remote and bf16 and p.get("clip_name")==CLIP_BF16 and
+        require(bf16 and p.get("clip_name")==CLIP_BF16 and
                 (mode=="ref2v" or (mode=="viggle" and p.get("swap_engine")=="metal")),
-                "请在 Hyperstack 标准 CUDA 的参考生成或 H3 换人中重新选择 BF16 高清")
+                "请为 H3 参考生成或换人匹配 BF16 主模型和编码器")
         require(not any(p.get(k) for k in ("lora_name","reuse","swap_pins"))
                 and p.get("sampler_name")=="euler" and p.get("steps") in (20,25)
                 and p.get("metal_mode","quality")=="quality",
                 "BF16 高清使用 Euler 20 或 25 步，请关闭加速 LoRA 和采样复用并选择质量模式")
-    require("magi_refine_source" not in p,"MAGI-2 精修须在 Hyperstack 工作台单独确认")
+    if "magi_refine_source" in p:
+        import magi
+        require(not remote,"精修请求需要独立核对")
+        return magi.refine(data,None)
     if mode=="diffusers_video":
         require(not remote,"请通过已配置的云端确认提交")
         return vm.resolve(data,media)
     if mode=="magi2":
         import magi
-        require(not remote,"请通过 Hyperstack 工作台提交 MAGI-2")
+        require(not remote,"请通过标准 CUDA 工作台提交 MAGI-2")
         return magi.resolve(data,media)
     if mode=="face_preview":
         return swap.preview_plan(p,media)
@@ -266,8 +277,10 @@ def resolve(data, *, remote=False, cloud_sheet=False):
         import colab_workbench as wb
         wb.supplement(models,clips,vaes,loras)
     name=data["model"]
-    if name in vm.SULPHUR_BF16:
-        require(remote,"Sulphur-3 BF16 请先配置 Hyperstack 标准 CUDA")
+    if not remote and (bf16 or name in vm.SULPHUR_BF16):
+        for slot,key in mp.PRECISIONS.items():
+            if key==name or bf16 and key==CLIP_BF16:
+                mp.precision_file(slot,mp.path(cfg,slot),verify=True)
     ref=mode in ("ref2v","viggle")
     flash="hyperflow" in name.lower()
     expected="Ref2VA" if ref else "FL2VA"
@@ -278,7 +291,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
     slot="ref2va" if ref else "fl2va"
     custom=slot in cfg and name==mp.custom_id(slot,cfg[slot])
     if vm.known_sulphur(models[name]):
-        require(name==vm.SULPHUR and not remote,"已识别 Sulphur-3 权重；请从专用 Sulphur-3 选项生成并确认许可，不要使用通用模型路径")
+        require(name in vm.SULPHUR_MODELS and not remote,"已识别 Sulphur-3 权重；请从专用 Sulphur-3 选项生成并确认许可，不要使用通用模型路径")
     if name in vm.SULPHUR_MODELS:
         spec["model_license"]=vm.license_scope(p,"sulphur",remote)
         if name==vm.SULPHUR_REF:
@@ -294,12 +307,12 @@ def resolve(data, *, remote=False, cloud_sheet=False):
             all(len(part.strip())<=8000 for part in prompt.split("||")),"请输入提示词，每窗最多 8000 字")
     clip=p.get("clip_name") or CLIP
     require(clip in clips,"找不到文本编码器")
-    if clip!=CLIP and not (remote and wb.is_virtual(clips[clip])):mp.inspect("clip",clips[clip])
+    if clip not in (CLIP,CLIP_BF16) and not (remote and wb.is_virtual(clips[clip])):mp.inspect("clip",clips[clip])
     if name==REMIX_REF and "remix" in cfg:chosen("remix")
     spec.update(prompt=prompt,model=chosen(slot) if custom else weight(models[name]),
                 clip=chosen("clip") if clip==CLIP else weight(clips[clip]),
-                vae=str(wb.default_file("video")) if bf16 else chosen("video"),
-                audio_vae=str(wb.default_file("audio")) if bf16 else chosen("audio"),flash=flash)
+                vae=str(wb.default_file("video")) if bf16 and remote else chosen("video"),
+                audio_vae=str(wb.default_file("audio")) if bf16 and remote else chosen("audio"),flash=flash)
     if name in vm.SULPHUR_MODELS:spec["sulphur"]=True
     if p.get("dials"):
         require(mode!="viggle" and name!=REMIX_REF and not p.get("extra_loras") and
@@ -400,7 +413,7 @@ def resolve(data, *, remote=False, cloud_sheet=False):
         # The cloud workbench also uses the native H3 plan for continuation,
         # but CUDA renders it. The shared 2.1 MP / 2048 edge limit applies above.
         cloud_extend=remote and p.get("finish_op")=="extend"
-        require(steps>=2 and (bf16 or cloud_extend or w*h<=METAL_AREA),
+        require(steps>=2 and (remote and bf16 or cloud_extend or w*h<=METAL_AREA),
                 "Metal 最少 2 步，生成画布上限为 1344 × 768 像素总量")
     require(native or not spec.get("swap"),"此换人模式需要原生 Metal、默认 H3 编码器与匹配的采样器")
     if ref:require(native or len(videos)<=3,"4 条视频参考需要 Metal；最多 12 份素材和 3 条音轨")

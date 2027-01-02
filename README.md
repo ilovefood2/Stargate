@@ -8,7 +8,7 @@
 
 <p align="center">A local-first AI video and image studio, designed for Apple silicon.<br>From the first prompt to the final shot, create on your Mac.</p>
 
-<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.48.1">v2.48.1 · Build 104</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="https://github.com/ilovefood2/Stargate/releases/latest"><strong>↓ Download for Mac</strong></a> &nbsp;·&nbsp; <a href="https://github.com/ilovefood2/Stargate/releases/tag/v2.53.4">v2.53.4 · Build 104</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">中文使用指南</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 
 <p align="center"><sub>Apple silicon · macOS 15+ · Metal / MLX · Optional cloud GPU</sub></p>
 
@@ -24,9 +24,15 @@
 | **Build a short film** | **Keep control of the workflow** |
 | Plan shots and presets, bulk-fill selected shots, confirm the frozen batch once on fixed SSH compute, continue from the actual previous frame and join/export clips. | Configure model paths, watch the queue, track actual sampling progress and inspect memory, disk and task logs. |
 
+**Automatic series.** Select Series to let the director choose the episode structure, duration, scene details and performance cues. The project stores the script and progress locally. Resume with the same model and media. Connect your own running loopback chat server (ports 8081 or 8082 by default), or choose a signed-in Codex or Antigravity CLI. Subscription requests require confirmation and can consume plan credits. No direct OpenAI or Gemini API keys are used. Apple Vision checks sampled motion, which cannot prove acting quality.
+
 **MOSS-Image SFT.** Choose Mac MLX 8-bit or a compatible CUDA node for text-to-image generation. The node downloads and verifies the official BF16 weights after you confirm. [Setup and supported environments](MODEL_ROUTES.md)
 
 **Independent video families.** [Wan 2.1/2.2, LTX-Video 2B v0.9 (academic/research only), LTX 2.5 22B Distilled, original HunyuanVideo 13B and Sulphur-3](VIDEO_MODELS.md) each have their own verified snapshot, compatible runtime and license limits. The app includes no model weights; availability of the Mac app does not authorize use of a restricted model.
+
+**Director.** Paste a brief and choose **Direct & render**. A local assistant plans shots, action, framing, sound and transitions. Stargate renders and joins them at normal speed. This button authorizes a local batch with the current video setup. Online services, licences and paid compute retain separate reviews. **Shot editor** optionally exposes retakes, H3 image anchors, motion references and frame-by-frame digital cropping. The standard H3 Metal path needs no ComfyUI installation.
+
+Automatic direction keeps acting notes, moment-to-moment camera cues and spoken lines separate. For H3, it prepares speaker and language tags before generation. Narration must be requested in the brief. [Directing method and example, in Chinese](DIRECTOR.md)
 
 **AI assistant.** Stage and name image/video attachments in the draft, choose a compatible vision model, and review remote uploads before sending. DeepSeek V4 Pro is text-only; [DeepSeek Flash](https://api-docs.deepseek.com/guides/vision/) supports images. Videos are represented by up to six sampled frames per clip (16 images/frames total), without audio or original video uploads.
 
@@ -84,12 +90,12 @@ For cloud rendering, install `uv` and run [setup_cloud.sh](app/setup_cloud.sh) f
 
 | Generation family | Cloud route | Notes |
 | --- | --- | --- |
-| MiniMax H3 FL2VA / Ref2VA, INT8, GGUF, Remix, Singularity, HyperFlow | Standard CUDA on supported cloud GPU nodes | Fixed downloadable sources must match; an arbitrary local checkpoint needs its own compatible, checksum-pinned public source. BF16 Ref2VA requires supported 80 GB-class Hyperstack. |
-| Sulphur-3 | Hyperstack CUDA, BF16 | Local Q4 and cloud BF16 are distinct formats; model license and location restrictions apply. |
-| Wan 2.1 1.3B, LTX-Video 2B v0.9 | Hyperstack standard CUDA | Minimum 24 GB-class GPU; LTX checkpoint is academic/research only. |
-| LTX 2.5 22B Distilled | Existing Hyperstack standard CUDA, 48GB-class | Official 71.12 GB gated preloaded weights, BF16 disk/CPU offload, two-stage native 1080p crop-only, text/first/last/timeline keyframes. [Setup and license](VIDEO_MODELS.md#ltx-25-22b-distilled); live performance not yet verified. |
-| HunyuanVideo, MAGI-2 | Hyperstack standard CUDA | Supported 80 GB-class GPU; model license, mode and storage limits still apply. |
-| Qwen-Image 2.1 / MiniMax H3 Image | Standard CUDA, including Hyperstack | Four-view character sheets: standard Hyperstack CUDA, cached models; H3 Image has separate use/location conditions. Custom MLX weights are not silently replaced. |
+| MiniMax H3 FL2VA / Ref2VA, INT8, GGUF, Remix, Singularity, HyperFlow | Standard CUDA on supported cloud GPU nodes | Fixed downloadable sources must match; an arbitrary local checkpoint needs its own compatible, checksum-pinned public source. BF16 Ref2VA needs the matching BF16 text encoder and sufficient memory. |
+| Sulphur-3 | Standard CUDA | Both local and cloud paths preserve the selected precision and the model licence checks. |
+| Wan 2.1 1.3B, LTX-Video 2B v0.9 | Standard CUDA | Minimum 24 GB-class GPU; LTX checkpoint is academic/research only. |
+| LTX 2.5 22B Distilled | Verified standard SSH CUDA, 48GB-class | Official 71.12 GB gated preloaded weights, BF16 disk/CPU offload, two-stage native 1080p crop-only, text/first/last/timeline keyframes. [Setup and license](VIDEO_MODELS.md#ltx-25-22b-distilled); live performance not yet verified. |
+| HunyuanVideo, MAGI-2 | Standard CUDA | Local MPS paths are experimental. Check weights, runtime, memory and available storage. |
+| Qwen-Image 2.1 / MiniMax H3 Image | Standard CUDA, including Hyperstack | Four-view character sheets use a fixed SSH node with cached models. H3 Image has separate use/location conditions. Custom MLX weights are not silently replaced. |
 | Ideogram 4.6 dev | Native tela CUDA on verified Hyperstack or DeepInfra SSH | Text and reference editing; requires permitted non-commercial use or separate authorization and the three preloaded original licensed files. No automatic gated-weight upload/download. Local path is text-to-image. Automatic four-view character sheets remain Qwen/H3. |
 | DeepInfra hosted API | Hosted Wan 3.0 Video / Qwen Image 3.0 Pro / LTX Upscale | Distinct hosted models, not execution of local checkpoints. |
 

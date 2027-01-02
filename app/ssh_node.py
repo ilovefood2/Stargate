@@ -212,13 +212,15 @@ def probe(body):
 
 def ltx25_access(body):
     import cloud
-    require(type(body) is dict and set(body)=={"node_id","index","gpu"} and
+    require(type(body) is dict and body.get("provider","hyperstack") in PROVIDERS and
+            set(body)-{"provider"}=={"node_id","index","gpu"} and
             type(body["node_id"]) is str and type(body["index"]) is int and type(body["gpu"]) is str,
-            "请选择已确认的 Hyperstack 节点")
-    target=lookup(dict(body,provider="hyperstack"))["target"]
+            "请选择已确认的 SSH 节点")
+    provider=body.get("provider","hyperstack")
+    target=lookup(dict(body,provider=provider))["target"]
     try:
         p=subprocess.run([cloud.BIN/"python","-IB",Path(__file__).with_name("deepinfra_ssh.py"),
-                          "storage","hyperstack"],input=json.dumps(dict(target=target,plan={"kind":"ltx25_access"})),
+                          "storage",provider],input=json.dumps(dict(target=target,plan={"kind":"ltx25_access"})),
                          text=True,env=g.CLEAN,capture_output=True,timeout=45)
         data=json.loads(p.stdout)
     except (OSError,subprocess.TimeoutExpired,ValueError):raise ValueError("无法核对官方权重访问权限") from None
@@ -254,7 +256,14 @@ def storage_preflight(cfg,spec=None):
     import cloud
     target=lookup(cfg)["target"]
     plan=None
-    if spec is not None and storage_kind(spec)=="workspace":
+    if spec is not None and spec.get("magi"):
+        # A size-only inventory never includes local asset names or a prompt.
+        from magi_fetch import location,manifest
+        root=Path("MAGI-2")
+        rows=[dict(path=str(location(root,row["file"])),size=row["size"]) for row in manifest(spec["model"])]
+        plan=dict(kind="magi_capacity",weights=rows,cache=cfg["cache"],
+                  private_cache=storage_kind(spec)=="magi_cache")
+    elif spec is not None and storage_kind(spec)=="workspace":
         import ssh_runner
         import colab_workbench
         # Estimate media staging without sending paths or media. Actual packet
@@ -267,6 +276,8 @@ def storage_preflight(cfg,spec=None):
             raise ValueError("云端模型容量清单无效") from None
         plan=dict(kind="workspace",cache=cfg["cache"],weights=rows,packet_bytes=packet)
     payload=dict(target=target,plan=plan) if plan is not None else target
+    if plan is None and cfg["provider"]=="deepinfra_ssh":
+        payload=dict(target=target,plan={"kind":"private_cache"})
     try:
         p=subprocess.run([cloud.BIN/"python","-IB",Path(__file__).with_name("deepinfra_ssh.py"),
                           "storage",cfg["provider"]],input=json.dumps(payload),text=True,env=g.CLEAN,
@@ -282,11 +293,12 @@ def storage_preflight(cfg,spec=None):
         require(all(type(data.get(k)) is int and data[k]>=0 for k in ("required","total","reusable","reserve")),
                 "节点临时盘容量估算无效")
         require(data["free"]>=data["required"],
-                f"独立临时盘剩余 {data['free']/2**30:.1f} GiB，当前任务预计需要 {data['required']/2**30:.1f} GiB（含模型、运行环境和临时空间）。未提交任务。")
+                f"所选存储剩余 {data['free']/2**30:.1f} GiB，当前任务预计需要 {data['required']/2**30:.1f} GiB（含模型、运行环境和临时空间）。未提交任务。")
     return data
 
 def storage_kind(spec):
-    if spec.get("magi") or spec.get("magi_refine"):return "magi"
+    if spec.get("family")=="ltx25_distilled_22b":return "workspace"
+    if spec.get("magi") or spec.get("magi_refine"):return "magi_cache" if spec.get("cloud",{}).get("provider")=="deepinfra_ssh" else "magi"
     if spec.get("weights",{}).get("base",{}).get("file")=="diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors":
         return "bf16"
     # Standard CUDA on Hyperstack needs the verified scratch volume for

@@ -97,7 +97,8 @@ class RefMods(unittest.TestCase):
                 write_fixture(cmd[3])
         with patch.object(rm,"audio_samples",return_value=80000):
             args=rm._plan(dict(name="Audio",inputs=["c"*32+".wav"]),lambda _:str(audio))
-        with patch.object(rm,"_state",{}),patch.object(g,"MODELS",self.root),patch.object(rm.mp,"read",return_value={}),\
+        with patch.object(g,"host_model_lock_path",return_value=self.root/".fixture-host.lock"),\
+             patch.object(rm,"_state",{}),patch.object(g,"MODELS",self.root),patch.object(rm.mp,"read",return_value={}),\
              patch.object(rm.mp,"path",return_value=model),patch.object(rm.mp,"inspect"),patch.object(rm,"_run",side_effect=run),\
              patch.object(rm,"inspect",return_value={-1:dict(kind="audio")}):
             rm._extract(args)

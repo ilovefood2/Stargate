@@ -37,7 +37,10 @@ class LTX25(unittest.TestCase):
                         dict(license_use_confirmed=False),dict(license_use="academic_research"),dict(ltx25_offload="none")):
             with self.assertRaises(ValueError):self.spec(**changes)
         with self.assertRaises(ValueError):vm.resolve(self.body(),str,None)
-        for change in (dict(cache=False),dict(provider="runpod"),dict(tela=True),dict(provider="deepinfra_ssh")):
+        s=vm.resolve(self.body(),str,dict(self.cfg,provider="deepinfra_ssh"))
+        self.assertEqual(s["cloud"]["provider"],"deepinfra_ssh")
+        self.assertTrue(s["weights"]["video_diffusers"]["gated"])
+        for change in (dict(cache=False),dict(provider="runpod"),dict(tela=True)):
             with self.assertRaises(ValueError):vm.resolve(self.body(),str,dict(self.cfg,**change))
     def test_keyframes_exact_packet_and_license(self):
         with tempfile.TemporaryDirectory() as t:
