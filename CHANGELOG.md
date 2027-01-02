@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.47.0 · Build 91
+- 外部视频可选原生 2×、1080p、2K、4K 或 8K。Mac 应用把成片另存到原视频旁，保留作品库副本，重名自动编号。「强化状态」可查看进度和保存结果。
+- 本机 RelayVSR 分段、分块处理。中断后点「续跑」并重新选择原文件，可复用已校验的进度。右键超分按环境列出可用模型，修正 SeedVR2 MLX 空元数据识别。
+- External video exports now offer native 2×, 1080p, 2K, 4K and 8K. The Mac app saves a separate copy next to the original, numbers duplicate names and keeps the gallery copy. Open **Upscale status** to track jobs and find the output.
+- Local RelayVSR processes overlapping tiles and segments. Select **Resume** and reselect the original file to reuse verified work. The upscaler picker reflects the selected environment and recognizes SeedVR2 MLX weights with null metadata.
+
 ## 2.46.1 · Build 90
 - 作品库新增「外部视频 2×」。选择文件后，RelayVSR 按当前运行环境放大，原文件保持不变。分镜底部新增「批量改参数」，可修改选中镜头的时长、种子和衔接方式。
 - Choose **External video 2×** in the gallery to upscale a file with RelayVSR in the selected environment. The original stays unchanged. Use **Edit selected** in the storyboard footer to set duration, seed and continuation for selected shots.
