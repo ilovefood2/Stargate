@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.48.0 · Build 92
+- 在作品库打开「作品批量管理」，或在图片库打开「图片批量管理」。可按缩略图多选、按住 Shift 连选、全选当前结果或反选。更改搜索条件会清空选择。
+- 确认前可核对所有选中的作品。每件作品的文件夹、生成参数和日志一起移到访达废纸篓。可停止后续操作，未移走的作品保留选中，失败原因逐项显示。素材库原件、模型和外部另存的副本保留。
+- Open **Manage works** in the video gallery or **Manage images** in the image gallery. Select thumbnails, Shift-click a range, select all results or invert the selection. Changing the search clears the selection.
+- Review selected works before moving their folders, settings and logs to Finder Trash. Stop after the current item or inspect errors on individual cards. Source assets, models and separate external copies stay in place.
+
 ## 2.47.0 · Build 91
 - 外部视频可选原生 2×、1080p、2K、4K 或 8K。Mac 应用把成片另存到原视频旁，保留作品库副本，重名自动编号。「强化状态」可查看进度和保存结果。
 - 本机 RelayVSR 分段、分块处理。中断后点「续跑」并重新选择原文件，可复用已校验的进度。右键超分按环境列出可用模型，修正 SeedVR2 MLX 空元数据识别。

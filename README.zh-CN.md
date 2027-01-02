@@ -2,7 +2,7 @@
 
 **Built on a Mac. For Mac users.**  为 Mac 用户打造的本地优先 AI 视频与图片创作工作台。
 
-[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.47.0（Build 91）](https://github.com/ilovefood2/Stargate/releases/tag/v2.47.0) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
+[**↓ 下载 Mac 最新版**](https://github.com/ilovefood2/Stargate/releases/latest) · [v2.48.0（Build 92）](https://github.com/ilovefood2/Stargate/releases/tag/v2.48.0) · [English overview](README.md) · [中英更新日志](CHANGELOG.md)
 
 ![Stargate 2.37 Mac 工作台：示例画面、资源监控、生成参数与作品库](docs/workbench-v2.37.jpg)
 
@@ -21,7 +21,7 @@
 
 应用采用 ad hoc 签名，未经 Apple 公证。下载包不包含模型权重、可选 Python 环境和用户项目数据。
 
-[观看已公开的 Lake Line 6 秒示例](https://github.com/ilovefood2/Stargate/releases/download/v2.47.0/Lake-Line-1080p.mp4) · [下载双镜头分镜](https://github.com/ilovefood2/Stargate/releases/download/v2.47.0/lake-line.md) · [查看提示词](docs/lake-line.md)
+[观看已公开的 Lake Line 6 秒示例](https://github.com/ilovefood2/Stargate/releases/download/v2.48.0/Lake-Line-1080p.mp4) · [下载双镜头分镜](https://github.com/ilovefood2/Stargate/releases/download/v2.48.0/lake-line.md) · [查看提示词](docs/lake-line.md)
 
 以下为完整使用指南。Swift 与 WebKit 负责窗口、文件选择与任务日志，工作台服务只监听本机回环地址；默认本机运行，云端生成需要选择和核对计算配置。
 
