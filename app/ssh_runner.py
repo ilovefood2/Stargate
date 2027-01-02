@@ -28,7 +28,7 @@ LIMIT = 16 << 30
 BLOCK = 1 << 20
 LTX25_LICENSED = [{'path': '69ecadd4932572caf956135d41cbcdbd697aa442/diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors', 'size': 42018190584}, {'path': '69ecadd4932572caf956135d41cbcdbd697aa442/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors', 'size': 995778752}, {'path': '69ecadd4932572caf956135d41cbcdbd697aa442/text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors', 'size': 26263858182}, {'path': '69ecadd4932572caf956135d41cbcdbd697aa442/vae/ltx-2.5-audio-vae-bf16.safetensors', 'size': 364866540}, {'path': '69ecadd4932572caf956135d41cbcdbd697aa442/vae/ltx-2.5-video-vae-bf16.safetensors', 'size': 1472223346}]
 SCRIPTS = {"worker.py","cuda_workbench.py","cuda_media.py","cuda_weights.py",
-           "cuda_optim.py","cuda_reuse.py","encoder_merge.py"}
+           "cuda_optim.py","cuda_reuse.py","encoder_merge.py","cuda_diagnostics.py"}
 
 
 class Stop(Exception):
@@ -173,6 +173,10 @@ def launch(args,work,env,abort,phase):
     heartbeat=time.monotonic()
     pending=b""
     failure=phase
+    diagnostic_sent=False
+    if phase=="inference":
+        import cuda_diagnostics as diagnostic
+        last_phase="startup"
     try:
         while True:
             if abort.is_set():raise Stop("disconnect")
@@ -187,13 +191,25 @@ def launch(args,work,env,abort,phase):
             for line in lines:
                 if phase=="inference":
                     failure=WEIGHT_FAILURES.get(line,failure)
+                    last_phase=diagnostic.safe_phase(line,last_phase)
                 if phase=="magi_setup":
                     failure=SETUP_FAILURES.get(line,failure)
-                if re.fullmatch(rb"SG_STAGE [A-Za-z0-9 /_.-]{1,80}|SG_PREVIEW [A-Za-z0-9+/=]{40,65536}",line):
+                if phase=="inference" and line.startswith(b"SG_DIAG "):
+                    if diagnostic_sent:continue
+                    row=diagnostic.parse(line)
+                    safe=diagnostic.wire(row)
+                    if safe:
+                        send(safe.decode("ascii"))
+                        diagnostic_sent=True
+                elif re.fullmatch(rb"SG_STAGE [A-Za-z0-9 /_.-]{1,80}|SG_PREVIEW [A-Za-z0-9+/=]{40,65536}",line):
                     send(line.decode("ascii"))
         status=proc.wait(timeout=10)
         if phase=="magi_fetch" and status==73:raise Stop("magi_space")
-        if status:raise Stop(failure)
+        if status:
+            if phase=="inference" and failure==phase and not diagnostic_sent and not abort.is_set():
+                safe=diagnostic.wire(diagnostic.exit_record(status,last_phase))
+                if safe:send(safe.decode("ascii"))
+            raise Stop(failure)
     finally:
         terminate(proc)
         proc.stdout.close()

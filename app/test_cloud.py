@@ -308,7 +308,7 @@ class CloudTests(unittest.TestCase):
         spec = jobs.resolve(body)
         cloud.package(spec,body["_photos"],self.root)
         with zipfile.ZipFile(self.root/"input.zip") as z:
-            self.assertEqual(set(z.namelist()),{"worker.py","job.json","ref0.png"})
+            self.assertEqual(set(z.namelist()),{"worker.py","cuda_diagnostics.py","job.json","ref0.png"})
             data = z.read("job.json").decode()
             for word in [key,".gguf","/private","token","other.mov"]:
                 self.assertNotIn(word,data)

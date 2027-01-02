@@ -71,7 +71,9 @@ if {bool(cfg['cache'])} and not cache.parents[1].is_dir(): raise RuntimeError('D
 env=dict(os.environ,SG_MODEL_DIR=str(cache))
 # An inherited OS stdout is not a Jupyter IOPub stream. Forward only
 # worker markers through the notebook thread; never print package logs.
-import threading, signal
+import threading, signal, runpy
+diagfile=work/'cuda_diagnostics.py'
+diag=runpy.run_path(str(diagfile)) if diagfile.is_file() else None
 with subprocess.Popen([sys.executable,'-Iu','worker.py'],cwd=work,env=env,
                       stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True) as worker:
     def stop_job():
@@ -81,10 +83,25 @@ with subprocess.Popen([sys.executable,'-Iu','worker.py'],cwd=work,env=env,
     deadline=threading.Timer({cfg["minutes"]*60 if cfg.get("web") else 0},stop_job)
     if {bool(cfg.get("web"))}:deadline.start()
     try:
+        diagnostic_sent=False
+        last_phase="startup"
         for line in iter(lambda:worker.stdout.readline(131072),b''):
-            if line.startswith((b'SG_STAGE ',b'SG_PREVIEW ')):
+            if diag and line.startswith(b'SG_DIAG '):
+                if diagnostic_sent:continue
+                row=diag['parse'](line.rstrip(b'\\r\\n'))
+                safe=diag['wire'](row)
+                if safe:
+                    print(safe.decode('ascii'),flush=True)
+                    diagnostic_sent=True
+            elif line.startswith((b'SG_STAGE ',b'SG_PREVIEW ')):
+                if diag:last_phase=diag['safe_phase'](line.rstrip(b'\\r\\n'),last_phase)
                 print(line.decode('utf-8','replace').strip(),flush=True)
-        if worker.wait():raise RuntimeError("Stargate worker failed")
+        status=worker.wait()
+        if status:
+            if diag and not diagnostic_sent:
+                safe=diag['wire'](diag['exit_record'](status,last_phase))
+                if safe:print(safe.decode('ascii'),flush=True)
+            raise RuntimeError("Stargate worker failed")
     finally:
         deadline.cancel()
         stop_job()

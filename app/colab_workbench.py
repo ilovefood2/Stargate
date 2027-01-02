@@ -556,10 +556,10 @@ class Packet:
                 from magi_fetch import manifest
                 z.write(RES/"magi_worker.py","worker.py")
                 z.writestr("magi_files.json",json.dumps(manifest(self.s["model"])))
-                for filename in ("magi_fetch.py","magi_install.sh"):
+                for filename in ("magi_fetch.py","magi_install.sh","cuda_diagnostics.py"):
                     z.write(RES/filename,filename)
             else:
-                for filename in ("cuda_worker.py","cuda_workbench.py","cuda_media.py","cuda_weights.py","cuda_optim.py","cuda_reuse.py","encoder_merge.py"):
+                for filename in ("cuda_worker.py","cuda_workbench.py","cuda_media.py","cuda_weights.py","cuda_optim.py","cuda_reuse.py","encoder_merge.py","cuda_diagnostics.py"):
                     z.write(RES/filename,"worker.py" if filename=="cuda_worker.py" else filename)
                 if self.s.get("image_engine")=="moss":z.write(RES/"moss_cuda.py","moss_cuda.py")
                 if self.s.get("video_diffusers"):z.write(RES/"video_worker.py","video_worker.py")

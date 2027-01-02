@@ -66,6 +66,9 @@ def run(s,core,models,mac=False):
     import torch
     variant=verified_variant(s,models,mac)
     check_components(models,variant)
+    if not mac:
+        import cuda_diagnostics as diagnostic
+        diagnostic.mark("magi_model_load")
     stage("MAGI-2 initialize "+variant.label)
     n=load_modules(core,models)
     import comfy.model_management as mm,comfy.utils
@@ -94,6 +97,7 @@ def run(s,core,models,mac=False):
             items.append(n.media_tools.MediaItem(kind,slot,str(Path(name).resolve())))
     r=next(key for key in n.RESOLUTIONS if key.startswith(str(s["resolution"])+"P"))
     mode={"t2v":n.MODE_TEXT,"i2v":n.MODE_FIRST,"ref2v":n.MODE_REFERENCE}[s["mode"]]
+    if not mac:diagnostic.mark("magi_conditioning")
     stage("MAGI-2 conditioning")
     model,context=n.FeiHouEasyMAGI2().generate(engine,s['prompt'],mode,s["aspect"],r,s["seconds"],str(s["fps"]),s["seed"],
                                                dict(items=items,video_audio=s.get("video_audio",False)))
@@ -106,12 +110,14 @@ def run(s,core,models,mac=False):
     def progress(i,total,*args,**kw):
         if total in (s["steps"],3,5):stage(f"step {i}/{total}")
     comfy.utils.set_progress_bar_global_hook(progress)
+    if not mac:diagnostic.mark("magi_sampling")
     stage("MAGI-2 sampling")
     result=sample(z,s["steps"],1.)
     if s.get("second"):
         stage("MAGI-2 second pass")
         large=n.FeiHouEasyMAGI2Second().enlarge(context,result,1.5)[0]
         result=sample(large,3 if s["lora"] else 5,.30)
+    if not mac:diagnostic.mark("magi_decode")
     stage("MAGI-2 decoding")
     encode(result,v,a,s["frames"],fps)
     stage(f"MAGI-2 complete {time.monotonic()-tick:.1f}s")
@@ -139,7 +145,7 @@ def provision(part):
     os.execve(str(home/"env/bin/python"),[str(home/"env/bin/python"),"-IBu",str(Path(__file__).resolve())],env)
 
 
-if __name__=="__main__":
+def main():
     local=sys.platform=="darwin"
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     if local:os.chdir(sys.argv[1])
@@ -151,3 +157,16 @@ if __name__=="__main__":
     models=Path(os.environ["SG_MAGI_MODELS"])
     with torch.inference_mode():run(part,home/"ComfyUI",models,local)
     if not local:stage("complete")
+
+if __name__=="__main__":
+    if sys.platform=="darwin":
+        main()
+    else:
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        import cuda_diagnostics as diagnostic
+        diagnostic.mark("magi_setup")
+        try:main()
+        except Exception as exc:
+            diagnostic.emit(exc)
+            stage("failed "+diagnostic.exception_class(exc))
+            raise SystemExit(1) from None

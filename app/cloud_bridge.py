@@ -22,6 +22,7 @@ import colab_lease
 import colab_public
 import colab_web
 from cuda_worker import matches_gpu
+import cuda_diagnostics as diagnostic
 
 CLI = Path(sys.executable).with_name("colab")
 CACHE = "stargate-h3-cache"
@@ -47,7 +48,19 @@ def record_compute(label):
         if label not in entries and len(entries)<48:entries.append(label)
 
 
+def retain_diagnostic(row,provider):
+    if diagnostic.valid(row) is None:return
+    entries=REPORT.setdefault("diagnostics",[])
+    if row in entries or len(entries)>=4:return
+    entries.append(row)
+    for line in diagnostic.lines(row):
+        with contextlib.suppress(OSError):stage(provider+" · "+line)
+
+
 def worker_event(line,provider):
+    if line.startswith(diagnostic.PREFIX):
+        retain_diagnostic(diagnostic.parse(line),provider)
+        return
     event = re.search(rb"SG_STAGE ([a-zA-Z0-9 /_.-]{1,60})",line)
     if event:
         label=event[1].decode().strip()
@@ -111,6 +124,11 @@ async def command(*args, code=None, drive=False, stream=False):
             await proc.wait()
         else:
             data,_ = await proc.communicate(code.encode() if code is not None else b"")
+            # Legacy single-clip Colab uses a non-streaming exec. Retain
+            # only validated diagnostic markers, not its raw stdout.
+            if code and "worker.py" in code:
+                for line in data[-65536:].splitlines():
+                    if line.startswith(diagnostic.PREFIX):worker_event(line,"Colab")
         return proc.returncode,data.decode("utf8","replace")
     finally:
         if proc.returncode is None:
@@ -535,8 +553,19 @@ def remote_input():
 
 def save(response):
     if "failed" in response:
-        phase = re.sub("[^a-zA-Z0-9 ]","",str(response["failed"]))[:48]
-        raise Failure("CUDA 生成失败 · "+phase)
+        row=diagnostic.valid(response.get("diagnostic"))
+        if row:
+            retain_diagnostic(row,"CUDA")
+            raise Failure("CUDA 生成失败 · "+diagnostic.summary(row))
+        phase=response["failed"]
+        # Legacy provider failures may not include a diagnostic. Never
+        # forward arbitrary response text as an exception message.
+        if isinstance(phase,str) and phase.startswith("failed ") and phase[7:] in diagnostic.CLASSES:
+            label=phase
+        elif isinstance(phase,str) and phase in ("GPU check","CUDA setup","CUDA dependencies","image","sampling","decoding"):
+            label=phase
+        else:label="未知阶段 / unknown stage"
+        raise Failure("CUDA 生成失败 · "+label)
     if "bundle" in response:
         Path("result.zip").write_bytes(base64.b64decode(response["bundle"],validate=True))
         return
@@ -627,6 +656,21 @@ async def modal_job(cfg):
     save(response)
 
 
+def persist_report():
+    import tempfile
+    path=Path("../cloud-usage.json")
+    partial=None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",prefix=".usage-",dir=path.parent,delete=False) as file:
+            partial=Path(file.name)
+            json.dump(REPORT,file,indent=2)
+        partial.replace(path)
+    except (OSError,ValueError,TypeError):
+        with contextlib.suppress(OSError):
+            if partial:partial.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            stage("无法保存云端诊断摘要；已收到的安全阶段日志仍保留")
+
 async def dispatch(cfg):
     provider = cfg["provider"]
     task = asyncio.current_task()
@@ -681,7 +725,7 @@ async def dispatch(cfg):
         elif provider=="colab" and REPORT.get("released") is None:
             stage("Colab · 未创建 GPU 会话，无需释放")
         else:stage("已完成释放流程" if REPORT["released"] else "未确认释放，请检查云平台控制台")
-        Path("../cloud-usage.json").write_text(json.dumps(REPORT,indent=2))
+        persist_report()
 
 
 if __name__=="__main__":

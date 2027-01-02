@@ -249,6 +249,8 @@ def setup(job):
     import torch
     if not torch.cuda.is_available() or not matches_gpu(job["gpu"],torch.cuda.get_device_name(0)):
         raise RuntimeError("CUDA unavailable")
+    import cuda_diagnostics as diagnostic
+    diagnostic.mark("weights")
     files=fetch(job["weights"],Path(os.environ["SG_MODEL_DIR"]))
     os.environ.update(HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1")
     return files
