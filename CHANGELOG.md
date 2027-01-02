@@ -2,6 +2,11 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.53.3 · Build 103 (local development)
+- CUDA failures now retain bounded, privacy-safe diagnostics before remote cleanup. The log distinguishes H3 image text/conditioning/model/sampler/VAE stages, recognized error categories, safe dtype/shape details, best-effort allocator memory, known public traceback frames, and abrupt process exits. Unknown exceptions remain unknown. Raw exception messages, source paths, private prompts, media and credentials are never emitted by the diagnostic protocol.
+- The existing task log and job usage report retain the original diagnostic even if cleanup or later transport fails. Existing explicit approval, cancellation, cache reuse and cleanup handling stay intact. No automatic retry.
+- 云端CUDA失败记录具体阶段、错误分类、可安全披露的显存/类型/维度及已知公共调用位置；不记录原始异常文本、个人路径、提示词与凭据。进程异常退出不推断OOM；保留原诊断及清理状态，不自动重投。
+
 ## 2.53.2 · Build 102
 - 反应近景起落景别相同时，默认稳住机位，保留指定推拉。侧面构图保持近眼焦点。对白按完整对话和听者反应设计语气与停顿。
 - Hold matched reaction close-ups, respect requested camera motion and adjust focus for profile views. Plan speech as exchanges.
