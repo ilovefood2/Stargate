@@ -157,6 +157,36 @@ class Diagnostic(unittest.TestCase):
         self.assertEqual(r["memory"],{"allocated_mib":3,"peak_mib":4})
         self.assertNotIn(PRIVATE,diag.wire(r).decode())
 
+    def test_actual_pipeline_durable_log_report_and_task_note(self):
+        import studio_server
+        row=failure("Expected scalar type Float but found BFloat16 "+PRIVATE)
+        with tempfile.TemporaryDirectory() as t:
+            job=Path(t);packet=job/"packet";packet.mkdir()
+            src=str(Path(diag.__file__).parent)
+            code=("import sys,os;sys.path.insert(0,"+repr(src)+");os.chdir("+repr(str(packet))+");"
+                  "import cuda_diagnostics as d,cloud_bridge as b;"
+                  "b.worker_event(d.wire("+repr(row)+"),'Hyperstack SSH');"
+                  "b.REPORT['remote_cleanup']='confirmed';b.persist_report();"
+                  "print('远端推理失败 · '+d.summary("+repr(row)+"),flush=True);sys.exit(1)")
+            log=job/"render.log"
+            with log.open("w",encoding="utf8") as stream,patch.object(pipeline,"log",stream):
+                with self.assertRaisesRegex(ValueError,"H3 sampling.*Tensor dtype mismatch"):
+                    pipeline.run([sys.executable,"-IBu","-c",code])
+            written=log.read_text()
+            self.assertIn("错误诊断 · H3 sampling",written)
+            self.assertIn("float32 → bfloat16",written)
+            self.assertNotIn(PRIVATE,written)
+            report=json.loads((job/"cloud-usage.json").read_text())
+            self.assertEqual(report["diagnostics"],[row]);self.assertEqual(report["remote_cleanup"],"confirmed")
+            self.assertFalse((job/"packet"/"cloud-usage.json").exists())
+            for line in written.splitlines():
+                if line.startswith("STAGE ") and "错误诊断" in line:
+                    task={"image":True}
+                    studio_server.stage(task,studio_server.image_progress(line))
+                    self.assertIn("错误诊断",task["note"])
+                    break
+            else:self.fail("Diagnostic not in the actual task log")
+
     def test_hosted_result_validates_record(self):
         row=failure("CUDA out of memory "+PRIVATE)
         with patch.dict(cloud_bridge.REPORT,{},clear=True),patch.object(cloud_bridge,"stage") as stage:
