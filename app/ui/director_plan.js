@@ -5,7 +5,9 @@ const directorPlan = (() => {
   function check(ok,zh,en){if(!ok)throw Error(tr(zh,en))}
   function instruction({story,style,seconds,count},revision,auto){
     check(story.trim(),"请先写下故事或想法。","Enter a story or brief first.");
-    const format=auto?'{"continuity":"…","shots":[{"title":"…","seconds":4,"event":"…","place":"…","take":"…","action":"…","camera":"…","sound":"…","details":"…","performance":"…","micro":"…","continuityOut":"…","link":"cut","finish":"native"}]}':'{"continuity":"…","shots":[{"title":"…","seconds":4,"action":"…","camera":"…","sound":"…"}]}';
+    const sample={title:"…",seconds:4,action:"…",camera:"…",sound:"…"};
+    if(auto)Object.assign(sample,{event:"…",place:"…",take:"…",details:"…",performance:"…",micro:"…",continuityOut:"…",link:"cut",capture:directorGeneration.shape});
+    const format=JSON.stringify({continuity:"…",shots:[sample]});
     // Never send workbench asset IDs or path controls to an assistant.
     const textOnly=s=>s&&({title:s.title,seconds:s.seconds,action:s.action,camera:s.camera,sound:s.sound,details:s.details,performance:s.performance,micro:s.micro,continuityOut:s.continuityOut});
     const task=revision?{
@@ -36,8 +38,7 @@ const directorPlan = (() => {
         "独立完成编剧、现场调度、摄影和剪辑设计。直接从能推动故事的动作开场，按因果安排建立空间、事件变化、反应和最后的落点。每次剪切都由动作、视线或声音引发。不要机械重复构图。服装、方向、光源、相对位置保持一致，避免越轴。写实实拍电影质感，自然皮肤、衣料、重量与接触。禁止字幕和水印。全片固定描述须适用于每一镜。每镜在 action 里点明主体。声音跨镜连贯。无需用户另写剧本。",
         "Take responsibility for script, blocking, cinematography and editing. Open in action. Establish geography, a cause, a reaction and a payoff. Motivate cuts by movement, eyeline or sound. Vary framing, preserve screen direction, light and wardrobe. Use realistic contact, weight and textures, no titles or watermark. Name each subject in the action. Keep continuity applicable to every shot. Bridge ambient sound across cuts."),
         tr("place 填固定的地点和时段编号，take 填连续表演的机位编号。一镜内能拍完就不要切。首镜、真正转场、反打或插入特写用 link=cut 并更换 take。同地同人仍在持续的动作即便缓慢改变构图也沿用 take 和 link=match，承接前一瞬，禁止所有连续片段都写 cut。遵守用户明确指定的镜头与风格。","Set place to a stable location/time ID and take to a continuous setup ID. Use link=cut and a new take for scene changes, reverses or inserts. Otherwise continue the same action from the preceding frame with link=match and the same take, including gradual framing changes. Respect explicit style and shot requests."),
-        tr("finish 通常用 native，由视频模型呈现真实运镜。只有简单的数字推近、拉远、向左、右、上、下移框时才分别写 push、pull、left、right、up、down，camera 此时写固定机位的起始构图并留画面余量。若提供参考图，用 <Picture 1> 等现有编号在合适的镜头绑定主体，不得编造未提供的图片。",
-        "Use finish=native for physical camera work. For a simple digital crop only, choose push, pull, left, right, up or down and describe a stable base frame with safe margins. If references exist, use supplied <Picture 1> etc. for the appropriate subjects. Never invent references."),
+        directorGeneration.brief(),
         JSON.stringify(auto)]:[]),
       JSON.stringify({story,style,...task})
     ].join("\n");
@@ -54,13 +55,17 @@ const directorPlan = (() => {
     check(only(data,["continuity","shots"])&&Array.isArray(data.shots)&&data.shots.length&&
       typeof data.continuity==="string","需要 continuity 和非空 shots 数组，不接受额外指令。","Expected continuity and a nonempty shots array without extra commands.");
     const shots=data.shots.map((s,i)=>{
-      check(only(s,["title","seconds","action","camera","sound",...(auto?["event","place","take","link","finish","details","performance","micro","continuityOut"]:[])])&&positive(s.seconds)&&
+      check(only(s,["title","seconds","action","camera","sound",...(auto?["event","place","take","link","finish","capture","details","performance","micro","continuityOut"]:[])])&&positive(s.seconds)&&
         ["event","place","take","performance","details","micro","continuityOut"].every(k=>s[k]===undefined||typeof s[k]==="string")&&
         (s.link===undefined||["cut","match"].includes(s.link))&&
         ["title","action","camera"].every(k=>typeof s[k]==="string"&&s[k].trim())&&typeof s.sound==="string",
         "第 "+(i+1)+" 镜需要标题、正数秒数、动作、运镜和声音文字。","Check title, positive numeric seconds, action, camera and sound in shot "+(i+1)+".");
       if(auto){
-        const {link,finish,...shot}=s;
+        const {link,finish,capture,...shot}=s;
+        if(auto.production||capture){
+          shot.capture=directorGeneration.validate(s,auto,i);
+          return {...shot,explicitCut:link==="cut",control:directorControls.automaticShot(i&&auto.canContinue&&link==="match","native")};
+        }
         return {...shot,control:directorControls.automaticShot(i&&auto.canContinue&&link==="match",finish)};
       }
       return s;
@@ -78,11 +83,12 @@ const directorPlan = (() => {
     const normalize=value=>(value||"").normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu,"");
     for(const original of plan.shots){
       const s={...original,control:{...original.control}};
+      if(s.breakBefore)seen.clear();
       const event=normalize(s.event),action=normalize(s.action);
       const scope=normalize(s.place||"");
       const repeated=[event&&scope+"|e|"+event,action&&scope+"|a|"+action].filter(Boolean);
       const script=(s.sound+" "+s.action).replace(/(?:无|没有|禁止|不含|不要|不加)(?:台词|对白)|no dialogue/gi,"");
-      const dialogue=/[“”「」『』"]|台词|对白|说[出道]|whispers?|says?|dialogue/i.test(script);
+      const dialogue=s.capture?!!s.capture.lines.length:/[“”「」『』"]|台词|对白|说[出道]|whispers?|says?|dialogue/i.test(script);
       if(!dialogue&&repeated.some(k=>seen.has(k)))continue;
       repeated.forEach(k=>seen.add(k));
       const prev=kept.at(-1);
@@ -92,14 +98,31 @@ const directorPlan = (() => {
         const sameSpace=scope&&scope===normalize(prev.place);
         const sameTake=sameSpace&&s.take&&s.take===prev.take;
         const link=auto.canContinue&&(s.control.carry||sameTake)&&
-          !(s.place&&prev.place&&!sameSpace)&&!s.breakBefore;
+          !(s.place&&prev.place&&!sameSpace)&&!s.breakBefore&&!s.explicitCut;
         s.control.carry=link?1:0;
-        if(link&&auto.canTail&&prev.seconds>=1&&prev.seconds<=600&&s.seconds>=.5&&!prev.control.path&&!s.control.path)
+        // The fixed H3 tail conditions on audio too. A new line or a
+        // listening shot must not inherit the previous speaker's syllables.
+        const speech=prev.capture?.lines.length||s.capture?.lines.length;
+        if(link&&!speech&&auto.canTail&&prev.seconds>=1&&prev.seconds<=600&&s.seconds>=.5&&!prev.control.path&&!s.control.path)
           s.control.carry=22;
       }
       kept.push(s);
     }
-    return {...plan,shots:kept};
+    const locked=directorGeneration.continuity(kept);
+    // Leave source-synchronized timelines untouched. Otherwise reserve a
+    // natural read with a breath between turns before choosing boundaries.
+    const shots=auto.motionVideos||auto.mode==="viggle"?locked:locked.map(s=>{
+      if(!s.capture?.lines.length)return s;
+      const fps=auto.capabilities?.fps||24;
+      const seconds=s.capture.lines.reduce((total,l)=>{
+        const letters=l.text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)||[];
+        const words=l.text.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu," ").match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu)||[];
+        return total+letters.length/4.5+words.length/2.6+.4;
+      },0);
+      const read=Math.ceil(seconds*fps)/fps;
+      return {...s,readSeconds:read,seconds:Math.max(s.seconds,read)};
+    });
+    return {...plan,shots};
   }
 
   // The board parser represents timed MD to four decimal places. Round
@@ -119,9 +142,15 @@ const directorPlan = (() => {
   // Redistribute only the proposed shot lengths. No footage is resampled.
   function distribute(plan,seconds){
     const {total,ranges}=timeline(plan.shots);
-    let cursor=0;
+    // An explicit running time wins. Use available slack in non-speaking
+    // shots first. Never time-stretch footage or drop the supplied words.
+    const reserved=plan.shots.reduce((sum,s)=>sum+(s.readSeconds||0),0);
+    const preserve=reserved>0&&reserved<seconds&&reserved<total;
+    let cursor=0,read=0;
     const shots=plan.shots.map((s,i)=>{
-      const end=+(ranges[i].end/total*seconds).toFixed(4);
+      read+=s.readSeconds||0;
+      const t=preserve?read+(ranges[i].end-read)*(seconds-reserved)/(total-reserved):ranges[i].end/total*seconds;
+      const end=+(i===plan.shots.length-1?seconds:t).toFixed(4);
       const duration=+(end-cursor).toFixed(4);
       cursor=end;
       return {...s,seconds:duration};
@@ -134,11 +163,11 @@ const directorPlan = (() => {
     const move=/上摇|下摇|左摇|右摇|推镜|拉镜|移镜|镜头.{0,5}(推近|拉远|跟拍|横移)|\b(pan|zoom|dolly|tilt|track)(s|ing)?\b/i;
     return hold.test(value)&&move.test(value);
   }
-  function markdown(plan,source=false,offset=0){
+  function markdown(plan,source=false,offset=0,setup=null){
     const {ranges}=timeline(plan.shots);
     const line=s=>s.trim().replace(/[\r\n\u2028\u2029]+/g," ");
     const shared=line(plan.continuity);
-    const sources=[];
+    const sources=[],compiled=[];
     const md=plan.shots.map((s,i)=>{
       const {start,end}=ranges[i];
       const control=directorControls.compile(s,i,source);
@@ -146,10 +175,13 @@ const directorPlan = (() => {
       check(s.title.trim()&&s.action.trim()&&control.camera.trim(),"请补齐第 "+(i+1)+" 镜的标题、动作和运镜。","Complete the title, action and camera for shot "+(i+1)+".");
       const title=line(s.title).replace(/[|｜]/g,"·");
       const handoff=s.control?.carry?line(plan.shots[i-1]?.continuityOut||""):"";
-      const prompt=["integrated_multimodal_description: "+[shared,line(s.sceneContext||""),...control.words,handoff?tr("沿用前一瞬的发型、服装、持物手与机位。从此状态继续，不回放起势：","Keep the exact hair, wardrobe, props, hand and camera. Continue from this state without replaying the action: ")+handoff:"",line(s.details||""),line(control.action),line(s.performance||""),line(s.micro||""),line(control.camera),line(s.continuityOut||"")].filter(Boolean).join(" "),
+      if(setup?.production&&!s.capture)throw Error(tr("旧版分镜缺少拍摄与声音信息，请重新编排。","Replan legacy shots to separate speech and visual cues."));
+      const prompt=setup?.production?directorGeneration.prompt(s,{...setup,motionVideos:control.video?setup.motionVideos:0}):
+        ["integrated_multimodal_description: "+[shared,line(s.sceneContext||""),...control.words,handoff?tr("沿用前一瞬的发型、服装、持物手与机位。从此状态继续，不回放起势：","Keep the exact hair, wardrobe, props, hand and camera. Continue from this state without replaying the action: ")+handoff:"",line(s.details||""),line(control.action),line(s.performance||""),line(s.micro||""),line(control.camera),line(s.continuityOut||"")].filter(Boolean).join(" "),
         s.sound.trim()?"overall_soundscape: "+line(s.sound):""].filter(Boolean).join("\n");
       check(!prompt.includes("||")&&!prompt.includes("\0")&&prompt.length<=8000,
         "第 "+(i+1)+" 镜含有分镜符、无效文字或超出 8000 字。","Shot "+(i+1)+" contains separators, invalid characters or exceeds 8000 characters.");
+      compiled.push(prompt);
       const at=n=>+(n+offset).toFixed(4);
       return ["## "+String(i+1).padStart(2,"0")+" "+title+" ｜ "+at(start)+"–"+at(end)+" ｜ "+(+(end-start).toFixed(4))+" s",
         control.video?"@video on":"@video off",...control.directives,...(s.performance?.trim()||s.micro?.trim()?["@acting on"]:[]),"",prompt].join("\n");
@@ -157,7 +189,7 @@ const directorPlan = (() => {
     // Fail closed if the receiving parser ever interprets anything else.
     const parsed=stargateBoard.parse(md);
     check(!parsed.warnings.length&&parsed.rows.length===plan.shots.length&&parsed.rows.every((r,i)=>
-      r.video===sources[i]&&!r.pass&&r.prompt&&r.duration>0&&r.start===+(ranges[i].start+offset).toFixed(4)),
+      r.video===sources[i]&&!r.pass&&r.prompt&&(!setup?.production||r.prompt===compiled[i])&&r.duration>0&&r.start===+(ranges[i].start+offset).toFixed(4)),
       "请检查镜头格式和时间轴。","Check shot formatting and timing.");
     return md;
   }
@@ -167,6 +199,14 @@ const directorPlan = (() => {
     const p=entry.params,frames=Math.round(p.seconds*24);
     if(!shot||frames<=360||frames>14400||entry.carry===22||p.mode!=="t2v"||p.longform||p.guides?.length)return;
     const window=243,overlap=22,count=Math.ceil((frames-overlap)/(window-overlap));
+    if(shot.capture){
+      const parts=Array.from({length:count},(_,i)=>directorGeneration.prompt(shot,{mode:p.mode},i===0?"open":i===count-1?"close":"middle"));
+      if(parts.every(x=>x.length<=8000&&!x.includes("||"))&&parts.join(" || ").length<=100000){
+        p.prompt=parts.join(" || ");
+        p.longform={window,overlap,follow:false,match_grade:true};
+      }
+      return;
+    }
     const units=shot.action.trim().split(/(?<=[。！？.!?；;])\s*/u).filter(Boolean);
     const parts=[];
     for(let i=0;i<count;i++){

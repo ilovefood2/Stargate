@@ -1547,8 +1547,11 @@ const stargateBoard = (() => {
         fail("自动分镜包含不支持的参数。","Unexpected parameters in the automatic storyboard.");
       const chosen=data.rows;
       const entries=chosen.map((r,i)=>({...plan(r,base,i),index:i,title:r.title,carry:r.carry||0}));
-      if(canTail&&film?.shots?.length===entries.length){
-        entries.forEach((e,i)=>directorPlan.nativeTake(e,film.shots[i],film.continuity));
+      if(film?.shots?.length===entries.length){
+        entries.forEach((e,i)=>{
+          if(canTail)directorPlan.nativeTake(e,film.shots[i],film.continuity);
+          directorGeneration.prepareWindows(e,film.shots[i]);
+        });
       }
       const ranges=entries.filter(e=>e.source&&(e.slice||e.params.mode==="viggle"));
       checking=true;syncImport();

@@ -82,6 +82,16 @@ def _select_videos(s,part,n):
     say("STAGE 参考视频 · "+(", ".join(f"Video {i+1}" for i in indices) or "本窗不使用视频"))
 
 
+def aligned_frames(count,opts,mode):
+    if opts.get("chain") and opts.get("loop"):
+        count=max(374,min(14399,17*((count+8)//17)))
+    # Every window and overlap is 5 mod 17. Align the whole FLF timeline
+    # so the final anchor actually lands on the last retained output frame.
+    if mode=="flf2v":
+        count = min(5 + 17*((14400-5)//17), 5 + 17*((count-5+8)//17))
+    return count
+
+
 def configure(s, p, *, allow_short=False):
     opts = p["longform"]
     require(isinstance(opts,dict) and s["mode"] in ("t2v","ref2v","i2v","flf2v")
@@ -93,12 +103,7 @@ def configure(s, p, *, allow_short=False):
     require(p.get("duration_mode") != "auto", "长视频需指定时长")
     count = round(s["seconds"]*24)
     require((21 if allow_short else 360) < count <= 14400, "长视频需超过 15 秒，最长 600 秒")
-    if opts.get("chain") and opts.get("loop"):
-        count=max(374,min(14399,17*((count+8)//17)))
-    # Every window and overlap is 5 mod 17. Align the whole FLF timeline
-    # so the final anchor actually lands on the last retained output frame.
-    if s["mode"]=="flf2v":
-        count = min(5 + 17*((14400-5)//17), 5 + 17*((count-5+8)//17))
+    count = aligned_frames(count,opts,s["mode"])
     parts = list(windows(count,limit,overlap))
     prompts = [v.strip() for v in s["prompt"].split("||")]
     require(all(prompts) and len(prompts) in (1,len(parts)),

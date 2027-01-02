@@ -45,7 +45,7 @@ w.eval(`
   const state=window.state={mode:"t2v",models:[],history:[],refAssets:{images:[{path:"private.png"}]}};
   const videoCloud={publicTarget:()=>window.cloud,storyboardScope:()=>window.cloud,prepareStoryboard:b=>window.review(b)};
   function videoDraft(){return {model:$("modelSelect").value,params:{mode:state.mode,seed:8,width:960,height:544,steps:4}}}
-`+["media_views","storyboard","director_controls","director_plan","director_series","director"].map(read).join("\n;\n")+
+`+["media_views","storyboard","director_controls","director_generation","director_plan","director_series","director"].map(read).join("\n;\n")+
   ";window.board=stargateBoard;window.core=directorPlan;");
 const set=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new w.Event("input"))};
 const select=p=>{$("dirProvider").value=p;$("dirProvider").onchange()};
@@ -177,21 +177,28 @@ const values=key=>all('#dirCards [data-key="'+key+'"]').map(el=>el.value);
     await $("dirAuto").onclick(click);
     assert.equal(starts().length,previous);
     assert.match(confirms.at(-1),/订阅/);
+    assert.match(confirms.at(-1),/MiniMax H3.*960 × 544.*24 fps/);
+    assert.doesNotMatch(confirms.at(-1),/private\.png|cloud-only-video/);
   }
   select("local");set("dirStory","A stormy night.");set("dirSeconds","");
   proposed.shots[0].performance="右手攥住相纸";
   proposed.shots[0].details="雨滴滑过玻璃";
   proposed.shots[0].micro="眼睑轻颤";
   proposed.shots[0].continuityOut="相纸落回托盘";
+  proposed.shots.forEach((s,i)=>s.capture={focus:i===1?"reaction":"action",move:i===1?"push":"hold",pace:"slow",
+    frame:"A woman at a darkroom tray wears a navy shirt.",cue:"A face appears on the print.",
+    landing:"Her eyes fill the upper third.",response:"The crease between her brows softens.",
+    ambience:"Rain on the window.",lines:[]});
   reply=answer(proposed);
   await $("dirAuto").onclick(click);
   assert.equal(events.filter(e=>e.op==="confirm").length,1,$("dirStatus").textContent);
   assert.ok(last.merge);
   assert.equal(last.shots[0].acting,true);
-  assert.match(last.shots[0].params.prompt,/雨滴滑过玻璃.*眼睑轻颤/);
-  assert.match(last.shots[1].params.prompt,/相纸落回托盘/);
+  assert.match(last.shots[0].params.prompt,/navy shirt.*crease/);
+  assert.match(last.shots[1].params.prompt,/pushes in.*both eyes.*crease/);
+  assert.ok(last.shots.every(s=>!s.reframe&&!/[\p{Script=Han}]/u.test(s.params.prompt)));
   assert.equal(last.shots[1].carry,"auto");
-  assert.equal(last.shots[2].reframe[3],108);
+  assert.match(last.shots[1].params.prompt,/^For the target video.*<Picture 1>/);
   assert.equal(last.shots.reduce((n,s)=>n+s.params.seconds,0),12);
   console.log("PASS director: planning, retakes, review, provider isolation, external drafts, invalid replies and cancellation");
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>w.close());

@@ -251,7 +251,7 @@ window.magiStudio=(()=>{
         }
       }
     }
-    return {open,fill,check,refresh,submit,draft,assetRefs:()=>saved?.refs,blocked:()=>blocked};
+    return {open,fill,check,refresh,submit,draft,dimensions,assetRefs:()=>saved?.refs,blocked:()=>blocked};
   }
   const modal=editor(false),workbench=editor(true);
   tools.onclick=()=>modal.open();
@@ -308,5 +308,5 @@ window.magiStudio=(()=>{
   }
   window.addEventListener("computechange",()=>{if(active())workbench.check()});
   return {id:ID,isModel,active,supports,addOption,sync,restore,resumeH3,open:modal.open,refresh:workbench.refresh,
-    blocked:workbench.blocked,submit:workbench.submit,draft:workbench.draft,assetRefs:()=>[modal.assetRefs(),workbench.assetRefs()]};
+    blocked:workbench.blocked,submit:workbench.submit,draft:workbench.draft,dimensions:workbench.dimensions,assetRefs:()=>[modal.assetRefs(),workbench.assetRefs()]};
 })();

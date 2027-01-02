@@ -27,8 +27,18 @@ def schema(kind):
     require(kind in ("auto","shots"),"分镜格式无效")
     fields=dict(title=text,seconds={"type":"number"},action=text,camera=text,sound=text)
     if kind=="auto":
-        fields.update(event=text,place=text,take=text,details=text,performance=text,micro=text,continuityOut=text,link=dict(type="string",enum=["cut","match"]),
-                      finish=dict(type="string",enum=["native","push","pull","left","right","up","down"]))
+        def choice(*values):return dict(type="string",enum=list(values))
+        # Keep the human-readable script out of the video encoder. The app,
+        # not the assistant, builds speech delimiters and camera instructions.
+        capture=obj(focus=choice("space","action","insert","reaction"),frame=text,cue=text,
+                    cast=rows(look=text,appearance=text),light=text,
+                    move=choice("hold","push","pull","pan_left","pan_right","truck_left","truck_right",
+                                "tilt_up","tilt_down","track","arc","rise","descend","handheld","zoom_in","zoom_out","rack_focus"),
+                    pace=choice("slow","normal","fast"),landing=text,response=text,ambience=text,
+                    lines=rows(id=text,speaker=text,kind=choice("dialogue","offscreen","voiceover"),
+                               language=text,text=text,when=choice("cue","response")))
+        fields.update(event=text,place=text,take=text,details=text,performance=text,micro=text,
+                      continuityOut=text,link=choice("cut","match"),capture=capture)
     return obj(continuity=text,shots=rows(**fields))
 
 

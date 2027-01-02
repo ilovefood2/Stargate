@@ -1,7 +1,7 @@
 // Exercise the real director planner, queue adapter, and resume path with in-memory receipts.
 const fs=require("node:fs"),assert=require("node:assert/strict"),path=require("node:path"),vm=require("node:vm");
 const src=process.env.SG_TEST_RESOURCES||path.resolve(__dirname,"..");
-const files=["storyboard","director_controls","director_plan","director_series"];
+const files=["storyboard","director_controls","director_generation","director_plan","director_series"];
 const scripts=files.map(file=>fs.readFileSync(path.join(src,"ui",file+".js"),"utf8")).join("\n;\n");
 let saved=null,admitted=[],events=[],partial=true;
 const response=async(route,{body})=>{
@@ -28,18 +28,22 @@ vm.runInContext(scripts+';globalThis.series=directorSeries;globalThis.board=star
 const series=env.series;
 const directing={base:{model:"h3",params:{mode:"t2v",width:256,height:256}},
   async render(md,remember){const rows=env.board.parse(md).rows;
-    assert.ok(rows.every(s=>s.prompt.includes("深蓝衬衣")&&s.prompt.includes("眼睑")&&s.prompt.includes("左侧窗口")&&s.acting));
+    assert.ok(rows.every(s=>s.prompt.includes("navy shirt")&&s.prompt.includes("eyelids")&&s.prompt.includes("left window")&&s.acting));
+    assert.ok(rows.every(s=>!s.reframe&&!/<d>|[\p{Script=Han}]/u.test(s.prompt)));
     const id=String(admitted.length+1).padStart(32,"0");admitted.push({id,shots:rows});await remember(id);return id}
 };
 const scene={title:"暗房",setting:"左侧窗口",beat:"等候",handoff:"她望着相纸"};
 const story="第一集 等待\n照片还没有显影。\n第二集 照片\n终于看清了照片。";
 let calls=[];
-const options={story,provider:"local",settings:{canContinue:true},directing,note(){},refresh(){},paused:()=>false,
+const options={story,provider:"local",settings:{canContinue:true,production:true,mode:"t2v",dialogue:false,narration:false},directing,note(){},refresh(){},paused:()=>false,
   scope:{provider:"local"},view:()=>{},ask:async(kind,prompt)=>{
     calls.push([kind,prompt]);
     if(kind==="series")return JSON.stringify({title:"显影",bible:"深蓝衬衣",episodes:[{title:"等待",arc:"看向相纸"},{title:"重逢",arc:"认出照片"}]});
     if(kind==="episode")return JSON.stringify({scenes:[scene]});
-    return JSON.stringify({continuity:"同一房间",shots:[1,2].map((i)=>({title:"反应",action:i===1?"抬头":"认出面孔",performance:"先停一拍",details:"指尖沾水",micro:"眼睑轻颤",continuityOut:"低下头",camera:"固定特写",sound:"水声",seconds:i===1?38:41,link:"match",finish:"native"}))});
+    assert.match(prompt,/深蓝衬衣/);assert.match(prompt,/左侧窗口/);
+    const capture={focus:"reaction",frame:"Woman in a navy shirt at the left window.",cue:"Her gaze stops.",
+      move:"hold",pace:"normal",landing:"A clear close-up.",response:"Her eyelids relax.",ambience:"Rain.",lines:[]};
+    return JSON.stringify({continuity:"同一房间",shots:[1,2].map((i)=>({title:"反应",action:i===1?"抬头":"认出面孔",performance:"先停一拍",details:"指尖沾水",micro:"眼睑轻颤",continuityOut:"低下头",camera:"固定特写",sound:"水声",seconds:i===1?38:41,link:"match",capture}))});
   }};
 (async()=>{
   assert.equal(series.sourceEpisodes(story).length,2);

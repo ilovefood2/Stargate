@@ -294,7 +294,7 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
     for (int step = 0; step < suffix.steps; step++)
         keyframes[keyframe_count++] = suffix.keyframes[step];
 
-    tokenizer = h3_tokenizer_load(tokenizer_path, detail, sizeof(detail));
+    tokenizer = h3_tokenizer_load_video(tokenizer_path, detail, sizeof(detail));
     if (!tokenizer) {
         snprintf(message, message_size, "%s", detail);
         goto done;

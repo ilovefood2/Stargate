@@ -345,8 +345,8 @@ static NSArray<NSDictionary *> *h3_config_tokens(NSString *tokenizer_json,
     return tokens;
 }
 
-h3_tokenizer *h3_tokenizer_load(const char *path, char *error,
-                                size_t error_size) {
+static h3_tokenizer *load_tokenizer(const char *path, int video, char *error,
+                                    size_t error_size) {
     @autoreleasepool {
         if (error && error_size) error[0] = '\0';
         if (!path) {
@@ -472,6 +472,26 @@ h3_tokenizer *h3_tokenizer_load(const char *path, char *error,
             added_tokens[content] = identifier;
             inverse_added[identifier.unsignedIntegerValue] = content;
         }
+        if (video) {
+            // Only H3 video has learned rows for these tags. Match the
+            // released IDs even when the model bundle lacks the sidecar.
+            NSArray *tags = @[@"<d>", @"</d>", @"<|cutoff|>", @"<|lyrics_start|>",
+                              @"<|lyrics_end|>", @"<|caption_start|>", @"<|caption_end|>"];
+            for (NSUInteger i = 0; i < tags.count; ++i) {
+                NSUInteger slot = 151669 + i;
+                NSString *tag = tags[i];
+                if ([added_tokens[tag] isEqual:@(slot)] &&
+                    [inverse_added[slot] isEqual:tag]) continue;
+                if (added_tokens[tag] || tokenizer.vocab[tag] || inverse_added.count != slot ||
+                    tokenizer.vocab.count + added_tokens.count != slot) {
+                    h3_tok_error(error, error_size, @"unexpected H3 video special token IDs");
+                    return NULL;
+                }
+                added_tokens[tag] = @(slot);
+                [inverse_added addObject:tag];
+                [inverse_vocab addObject:NSNull.null];
+            }
+        }
         tokenizer.addedTokens = added_tokens;
         tokenizer.inverseAddedTokens = inverse_added;
         tokenizer.addedAlternatives = [added_tokens.allKeys
@@ -499,6 +519,14 @@ h3_tokenizer *h3_tokenizer_load(const char *path, char *error,
         memcpy(tokenizer->byteDecoder, decoder, sizeof(decoder));
         return (__bridge_retained h3_tokenizer *)tokenizer;
     }
+}
+
+h3_tokenizer *h3_tokenizer_load(const char *path, char *error, size_t error_size) {
+    return load_tokenizer(path, 0, error, error_size);
+}
+
+h3_tokenizer *h3_tokenizer_load_video(const char *path, char *error, size_t error_size) {
+    return load_tokenizer(path, 1, error, error_size);
 }
 
 void h3_tokenizer_free(h3_tokenizer *tokenizer) {

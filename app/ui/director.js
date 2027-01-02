@@ -117,7 +117,7 @@
       $("dirAuto").textContent=busy?tr("正在制作…","Working…"):record?tr("继续制作","Resume series"):tr("自动制作全剧","Produce series");
     }else{
       $("dirIntro").querySelector("h3").textContent=tr("你写故事，Stargate 拍成短片","From a brief to a finished film");
-      $("dirIntro").querySelector("p").textContent=tr("由导演决定时长，自动编排剧情、机位和表演，逐镜生成并按原速合成。","The director sets the duration, plans shots, blocking and camera, then renders and joins them at normal speed.");
+      $("dirIntro").querySelector("p").textContent=tr("按剧情决定时长和运镜。转折时看清人物反应，台词与环境声分开编排。","Story-led pacing and camera movement. Hold on reactions. Plan dialogue separately from ambience.");
     }
     $("dirLocalServer").hidden=route!=="local";
     $("dirConnect").disabled=busy||checkingAI;
@@ -130,7 +130,7 @@
     $("dirAccount").hidden=!subscription();
     $("dirPrefer").hidden=!config||route===(config.director||"local")||!(subscription()||route==="local");
     if(subscription()){
-      $("dirPolicy").textContent=tr("通过已登录的官方客户端使用订阅，发送导演文字。受账号使用限额与积分设置影响，不使用 API Key。","Uses the signed-in subscription client. Text only. Account limits and credit settings apply. No API key.");
+      $("dirPolicy").textContent=tr("通过已登录的订阅客户端发送剧本文字和拍摄参数，不附加素材。不使用 API Key，受账号额度与积分设置影响。","The signed-in client receives script text and shooting parameters, without attachments. Account limits apply. No API key.");
     }
     showUsage();
   }
@@ -512,9 +512,9 @@
     if(auto&&!request.story)throw Error(tr("请填写故事或想法。","Enter a story or idea."));
     const series=auto&&seriesOn;
     const directing=auto?stargateBoard.beginDirection(click,series):null;
-    const p=directing?.base.params;
-    const settings=auto?{canContinue:directing.canContinue,canTail:directing.canTail,mode:p.mode,pictures:p.refs?.images?.length||0,
-      motionVideos:p.refs?.videos?.length||0,canvas:[p.width,p.height],language:document.documentElement.lang}:null;
+    const settings=auto?directorGeneration.settings(directing,request.story,source&&$("dirSource").checked,
+      directing.base.params.mode==="magi2"?window.magiStudio?.dimensions?.():undefined):null;
+    const shared=directorGeneration.disclosure(settings);
     if(auto){request.count=undefined;request.style=""}
     const change=auto?null:revision(),text=directorPlan.instruction(request,change,settings);
     if(route==="external"){
@@ -527,13 +527,13 @@
     if(!series&&text.length>(deep||sub?64000:8000))throw Error(tr("超出助手输入上限。请分场撰写或选择外部 Agent。","Assistant input too long. Split by scene or choose an external agent."));
     if(sub){
       const cost=tr("使用官方订阅客户端，可能消耗订阅额度或已有积分。如账号启用超额付费或自动充值，可能产生费用。不会调用按量 API。","Uses your signed-in client and can consume plan quota or credits. Account overages or auto-reload may cost extra. No metered API fallback.");
-      const content=series?tr("将多次发送本项目剧本、人物设定及分镜文字，直至完成或暂停。","Multiple requests send this series script, character notes and shots until complete or paused."):tr("本次仅发送故事和分镜文字。","Send story and shot text for this request.");
-      if(!confirm(providerName(route)+"\n"+content+"\n"+cost+"\n"+tr("确认使用所选订阅？","Use this subscription?")))return;
+      const content=series?tr("将多次发送本项目剧本、人物设定及分镜文字，直至完成或暂停。","Multiple requests send this series script, character notes and shots until complete or paused."):tr("发送故事和分镜文字。","Send story and shot text.");
+      if(!confirm(providerName(route)+"\n"+content+shared+"\n"+cost+"\n"+tr("确认使用所选订阅？","Use this subscription?")))return;
     }else if(remote){
       const destination=deep?"DeepSeek · "+config.deepModel:config.endpoint+" · "+(config.model||tr("单一模型","Single model"));
       const details=change?tr("含故事、风格、修改意见、全片一致性和相邻镜头。","Includes the story, style, notes, continuity, current and adjacent shots."):
         tr("含故事、风格和分镜要求。","Includes the story, style and shot requirements.");
-      if(!confirm(destination+"\n"+details+"\n"+text.length+tr(" 字文字，不发送附件。"," characters of text. No attachments.")+
+      if(!confirm(destination+"\n"+details+shared+"\n"+text.length+tr(" 字文字，不发送附件。"," characters of text. No attachments.")+
         (deep?tr(" 本次按用量计费，输出上限 8192 token。"," Usage charges apply, with up to 8192 output tokens."):"")+
         "\n"+tr("确认发送一次？","Send this request?")))return;
     }
@@ -564,9 +564,9 @@
             next=directorPlan.decode(r.text||"",null,settings);
           }
           // Fit the proposed timeline before rendering. No playback speed changes.
-          const timed=directorPlan.editSequence(request.seconds?directorPlan.distribute(next,request.seconds):next,settings);
+          const timed=request.seconds?directorPlan.distribute(next,request.seconds):next;
           const useSource=source&&$("dirSource").checked;
-          const md=directorPlan.markdown(timed,useSource,useSource&&state.mode==="viggle"?Number($("swStart")?.value||0):0);
+          const md=directorPlan.markdown(timed,useSource,useSource&&state.mode==="viggle"?Number($("swStart")?.value||0):0,settings);
           undo=plan;plan=timed;target=null;$("dirCount").value="";$("dirReply").value="";
           $("dirStyle").value="";draw();
           note(tr("已完成导演编排，正在检查本片的模型、素材和时长…","Direction complete. Checking the model, media and timing…"));

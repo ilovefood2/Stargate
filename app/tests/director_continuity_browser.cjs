@@ -1,6 +1,6 @@
 const fs=require("fs"),path=require("path"),assert=require("node:assert/strict");
 const js=names=>names.map(n=>fs.readFileSync(path.resolve(__dirname,"..","ui",n+".js"),"utf8")).join("\n;\n");
-let d=eval(js(["storyboard","director_controls","director_plan"])+';({stargateBoard,directorPlan})');
+let d=eval(js(["storyboard","director_controls","director_generation","director_plan"])+';({stargateBoard,directorPlan})');
 global.document={documentElement:{lang:"zh-Hans"}};
 global.state={mode:"t2v"};
 const settings={canTail:true,canContinue:true};

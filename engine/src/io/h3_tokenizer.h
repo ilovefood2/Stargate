@@ -14,6 +14,10 @@ typedef struct h3_tokenizer h3_tokenizer;
  * the IDs transformers gives them. */
 h3_tokenizer *h3_tokenizer_load(const char *tokenizer_json,
                                 char *error, size_t error_size);
+/* FL2VA / Ref2VA only. Some local packages ship the base Qwen vocabulary
+ * without the released H3 video's tokenizer_config.json. */
+h3_tokenizer *h3_tokenizer_load_video(const char *tokenizer_json,
+                                     char *error, size_t error_size);
 void h3_tokenizer_free(h3_tokenizer *tokenizer);
 
 /* The caller owns *ids and releases it with h3_tokenizer_ids_free(). */

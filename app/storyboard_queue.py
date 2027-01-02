@@ -285,7 +285,7 @@ def exact_sample(e,spec):
 
 
 def normalize_entry(raw,i):
-    require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound","exact","reframe","acting"} and
+    require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound","exact","reframe","acting","directorWindows"} and
             type(raw.get("index")) is int and 0<=raw["index"] and isinstance(raw.get("title"),str) and len(raw["title"])<=180,
             "分镜编号或标题无效")
     e=copy.deepcopy(raw)
@@ -302,6 +302,11 @@ def normalize_entry(raw,i):
         require(i>0 and not e["pass"] and p["mode"] in ("t2v","ref2v"),"固定尾段需要已选上一镜")
     e["carry"]=carry or 0
     require(type(e.get("acting",False)) is bool,"表演检查参数无效")
+    if "directorWindows" in e:
+        values=e["directorWindows"]
+        require(p["mode"] in AUTO_MODES and not e["pass"] and "exact" not in e and
+                type(values) is list and len(values)==3 and all(type(x) is str and x.strip() and
+                len(x)<=8000 and "\0" not in x and "||" not in x for x in values),"长镜头分段提示无效")
     if "reframe" in e:
         require(not e["pass"] and "exact" not in e,"原片直出和精确锚点分镜不能叠加数字构图")
         e["reframe"]=storyboard.camera_path(e["reframe"])
@@ -359,6 +364,21 @@ def normalize_entry(raw,i):
 def plan_budget():
     return os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//16
 
+def directed_prompt(p,values,first,last):
+    """Assign each generated beat once across both native and queue splits."""
+    opts=p.get("longform")
+    count=1
+    if opts:
+        import longform
+        frames=longform.aligned_frames(round(p["seconds"]*24),opts,p["mode"])
+        count=sum(1 for _ in longform.windows(frames,opts["window"],opts["overlap"]))
+    if count==1 and first and last:return
+    parts=[values[1]]*count
+    if first:parts[0]=values[0]
+    if last:parts[-1]=values[2]
+    p["prompt"]=" || ".join(parts)
+
+
 def split_entry(e,cloud_node,budget=None):
     """Divide on frame boundaries. One original row retains all its executions."""
     p=e["params"];mode=p["mode"]
@@ -367,6 +387,7 @@ def split_entry(e,cloud_node,budget=None):
     seconds=p.get("seconds")
     if seconds is None:return [e]  # use the model's resolver for legacy requests
     require(type(seconds) in (int,float) and seconds>0 and math.isfinite(float(str(seconds))), "请检查分镜秒数或批次数据大小")
+    director_windows=e.pop("directorWindows",None)
     if mode=="diffusers_video":
         require(e["model"] in vm.MODELS,"未知独立视频模型")
         fps=vm.MODELS[e["model"]]["fps"]
@@ -382,6 +403,15 @@ def split_entry(e,cloud_node,budget=None):
         fps=24
         if seconds<=15:p.pop("longform",None)
         limit=600 if p.get("longform") else 15
+        if director_windows and p.get("longform"):
+            import longform
+            opts=p["longform"]
+            require(type(opts) is dict and opts.get("window") in longform.WINDOWS and
+                    opts.get("overlap") in longform.OVERLAPS and opts["window"]>opts["overlap"],"无效的导演镜头采样窗口")
+            # Leave room for aligned frames within the encoder's per-request
+            # prompt budget. No cap on the total shot or story duration.
+            slots=100000//(max(map(len,director_windows))+4)-1
+            limit=min(limit,max(15,(slots*(opts["window"]-opts["overlap"])+opts["overlap"])//24))
     if e["carry"] in TAILS:limit=min(limit,(362-e["carry"])/24)
     if mode in AUTO_MODES or mode=="viggle":
         minimum=90 if mode=="viggle" and p.get("swap_engine")!="metal" else 12 if e["carry"] in TAILS else 5
@@ -395,7 +425,9 @@ def split_entry(e,cloud_node,budget=None):
             return [e]
     n=math.ceil(seconds/limit)
     require(n<=1 or "exact" not in e,"独立关键帧的镜头不可隐式切分，请调整模型或重新导入精确分镜")
-    if n<=1:return [e]
+    if n<=1:
+        if director_windows:directed_prompt(p,director_windows,True,True)
+        return [e]
     require(n*(16384+len(json.dumps(e,ensure_ascii=False).encode())*4)<=(plan_budget() if budget is None else budget),
             "分镜核对需要的内存超过本机可用容量，请分批提交")
     total=math.floor(seconds*fps+.5)
@@ -452,6 +484,7 @@ def split_entry(e,cloud_node,budget=None):
         elif i<n-1 and (mode=="flf2v" or q.get("vace_mode")=="flf2v"):
             q.pop("last_image_path",None)
             q["vace_mode" if mode=="diffusers_video" else "mode"]="i2v"
+        if director_windows:directed_prompt(q,director_windows,i==0,i==n-1)
         refs=q.get("refs") or {}
         if refs.get("videos") and mode in ("ref2v","diffusers_video"):
             part["slice"]=True
@@ -464,6 +497,12 @@ def split_entry(e,cloud_node,budget=None):
             if q.get("vace_mode")=="ref2v" and (refs.get("videos") or len(refs.get("images",[]))>=3):use=False
             if len(refs.get("images",[]))>=9 or any(g["frame"]==0 for g in q.get("guides",[])):use=False
             part["carry"]="auto" if use else "off"
+            if director_windows and use and q["mode"]=="t2v":
+                q["prompt"]=("For the target video, at 0.00 seconds into the target video, "
+                             "<Picture 1> (from [Shot 1]) is fully referenced.\n\n"+q["prompt"])
+            if director_windows and q["mode"]=="flf2v":
+                q["prompt"]=re.sub(r"aligns with the [\d.]+-second mark",
+                                    f"aligns with the {q['seconds']:.2f}-second mark",q["prompt"],count=1)
         pieces.append(part)
     return pieces
 
@@ -702,7 +741,11 @@ def transform(server,entry,previous,relay,row=None):
         elif p["mode"]=="ref2v":
             require(len(p["refs"]["images"])<9,"自动末帧需要一个参考图位置")
             p["refs"]["images"].append(frame)
-            p["prompt"]="承接 <Picture "+str(len(p["refs"]["images"]))+"> 画面，以它作为起始构图。"+p["prompt"]
+            n=len(p["refs"]["images"])
+            if p["prompt"].startswith("subject_definitions:"):
+                p["prompt"]=p["prompt"].replace("subject_definitions:",
+                    f"subject_definitions: <Picture {n}> defines the opening composition.",1)
+            else:p["prompt"]="承接 <Picture "+str(n)+"> 画面，以它作为起始构图。"+p["prompt"]
         else:
             if dep=="auto_frame" and p["mode"]=="t2v":p["mode"]="i2v"
             p["image_path"]=frame

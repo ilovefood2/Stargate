@@ -19,6 +19,17 @@ import storyboard
 
 
 class SeriesTests(unittest.TestCase):
+    def test_capture_is_text_and_has_no_postproduction_controls(self):
+        shape=director_cli.schema("auto")["properties"]["shots"]["items"]
+        self.assertIn("capture",shape["required"])
+        self.assertNotIn("finish",shape["properties"])
+        capture=shape["properties"]["capture"]
+        self.assertEqual(set(capture["required"]),{"frame","cue","landing","response","cast","light",
+                                                    "focus","move","pace","ambience","lines"})
+        self.assertEqual(set(capture["properties"]["lines"]["items"]["required"]),
+                         {"speaker","id","language","kind","when","text"})
+        self.assertNotIn("capture",director_cli.schema("shots")["properties"]["shots"]["items"]["properties"])
+
     def test_project_preference_does_not_start_or_authorize_a_client(self):
         with tempfile.TemporaryDirectory() as root,patch.object(director_cli.g,"RUNTIME",Path(root)), \
              patch.object(director_cli,"command") as client:

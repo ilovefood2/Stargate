@@ -2,6 +2,16 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.51.1 · Build 96
+- 自动导演结合画幅、帧率、工作流和原生声音能力编排。订阅确认时展示本次发送的拍摄参数。
+- 增加固定机位转焦、跨镜造型与说话人描述、场景光源连续性和对白时间估算。详见[导演案例](DIRECTOR.md)。
+- The director now plans against actual capture capabilities. Added rack focus, consistent cast descriptions and scene lighting, and time for scripted lines.
+
+## 2.51.0 · Build 95
+- 自动导演按剧情转折安排机位、视线、推近和停留，在生成前分开表演笔记、环境声、对白与旁白。长镜中台词只编排一次。
+- 修正原生 H3 视频分词器缺失对白标记的情况。保留原始词表和图片分词路径。
+- Automatic direction separates camera and performance cues from speech before generation. Native H3 video tokenization recognizes dialogue markers even when the tokenizer sidecar is missing.
+
 ## 2.50.0 · Build 94
 - 自动导演按剧情决定片长。新增分集制作、剧本存档、续作、表演调度和本机抽帧检查。
 - 导演助手支持本机模型、ChatGPT 和 Google 订阅客户端。GPT 与 Gemini 不使用按量 API Key。
