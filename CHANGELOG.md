@@ -2,6 +2,11 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.53.5 · Build 105
+- H3 image and video sampling on pre-13 CUDA runtimes now selects PyTorch SDPA on the model itself, before the sampler can use the checkpoint’s preferred Kitchen INT8 attention. CUDA 13 keeps its existing backend. The selected checkpoint, precision, node and review steps stay unchanged.
+- The job log records the SDPA selection and distinguishes an insufficient driver from a missing device. This update does not resubmit failed jobs.
+- 修复 CUDA 12 上 H3 图片和视频采样仍可能调用不兼容的 INT8 注意力内核的问题。改用模型级 PyTorch SDPA，保留所选权重、精度、计算节点和确认流程。任务日志会单独标明驱动版本过低。
+
 ## 2.53.4 · Build 104
 - This combined release includes Director and local MAGI-2 streaming from builds 93–102, plus the CUDA diagnostics and task log checks from build 103 and the 2.48.1 stable release. Use the full version number to distinguish the two Build 104 packages.
 - Director can plan a film or series from a brief, keep actors consistent across inserts and time dialogue and reactions. Review model, compute and any paid work before generation. See the [Director guide](DIRECTOR.md).

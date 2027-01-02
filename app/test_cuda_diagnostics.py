@@ -33,6 +33,8 @@ class Diagnostic(unittest.TestCase):
             ("mat1 and mat2 shapes cannot be multiplied (12x64 and 32x16) "+PRIVATE,"shape",{"dimensions":[12,64,32,16]}),
             ("CUDA error: an illegal memory access was encountered "+PRIVATE,"illegal_access",{}),
             ("CUDA error: device-side assert triggered "+PRIVATE,"device_assert",{}),
+            ("CUDA error: CUDA driver version is insufficient for CUDA runtime version "+PRIVATE,"cuda_driver",{}),
+            ("CUDA unavailable "+PRIVATE,"cuda_device",{}),
             ("CUBLAS_STATUS_ALLOC_FAILED "+PRIVATE,"cuda_alloc",{"status":"CUBLAS_STATUS_ALLOC_FAILED"}),
             ("No available kernel. Aborting execution. "+PRIVATE,"sdpa",{}),
             ("CUDA error: no kernel image is available for execution "+PRIVATE,"kernel_image",{}),

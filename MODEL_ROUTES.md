@@ -17,6 +17,12 @@ Each new generative model needs a reviewed cloud-node path. Keep the selected de
 - 模型与环境分开选择。可在兼容的本机环境或已验证的固定 Hyperstack / DeepInfra SSH 标准 CUDA 节点核对整批。MAGI-2 使用所选标准 CUDA 节点。动态节点仍沿用单次确认流程。许可、存储、显存、素材有效性和用户设定的任务超时仍需满足。
 - There is no fixed generated shot count, duration or combined timeline ceiling. Native sampling windows apply to individual executions. The local service checks request size, planning memory and free disk space. It retains progress and referenced media IDs without duplicating segment prompts or persisting license approvals. Stopping or failing the batch prevents later submissions. Already completed clips stay in the gallery.
 
+## H3 CUDA attention / 注意力兼容性
+
+H3 image and video workers on CUDA 12 or earlier select PyTorch SDPA before sampling. This takes precedence over checkpoint INT8 attention preferences. It does not dequantize the checkpoint, change the chosen GPU or start another job. CUDA 13 retains the existing selection. A pre-existing explicit attention override is preserved.
+
+H3 图片和视频在 CUDA 12 及更早的运行环境中使用 PyTorch SDPA，优先于权重内的 INT8 注意力偏好。已有显式覆盖和 CUDA 13 的选择保持不变。计算环境、模型权重、任务核对和费用确认流程不变。
+
 ## 导演模式 / Director
 
 自动导演使用[拍摄条件与原声规则](DIRECTOR.md)。H3 视频的 Metal 分词器按发布词表识别对白起止符，补全缺失的特殊词元。自动导演与长剧只把编译后的拍摄提示交给所选视频模型。H3 的对白、语言和角色编号不放进环境声字段。分段提示在上传核对前展开，服务器和本机遵循相同的分段次序，原始导演笔记不进入生成提示。没有增加模型、后配音、静音或自动换模步骤。手动剪辑依然可用。

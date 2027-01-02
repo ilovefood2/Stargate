@@ -42,6 +42,7 @@ APP_MODULES=frozenset(("worker","cuda_worker","cuda_workbench","cuda_media","cud
 LIB_MODULES=frozenset(("comfy","comfy.sd","comfy.ops","comfy.model_management","comfy.model_patcher",
     "comfy.model_base","comfy.samplers","comfy.sample","comfy.utils","comfy.patcher_extension",
     "comfy.latent_formats","comfy.nested_tensor","comfy.ldm","comfy.ldm.modules.attention",
+    "comfy_kitchen.sage_attention",
     "comfy.ldm.modules.diffusionmodules.openaimodel","comfy.ldm.minimax.model",
     "comfy.ldm.minimax.h3","comfy.ldm.minimax_h3.model","comfy.ldm.minimax_h3",
     "comfy.ldm.modules.diffusionmodules.util","comfy_extras","comfy_extras.nodes_custom_sampler",
@@ -58,6 +59,7 @@ FUNCTIONS=frozenset(("other","<module>","main","run","still","solve","video","ne
     "load_diffusion_model_state_dict","load_clip","load_models_gpu","load_model_gpu","cast_bias_weight",
     "cast_to_device","linear","forward_comfy_cast_weights","forward_comfy_cast_weights_quantized",
     "scaled_dot_product_attention","attention_pytorch","attention_basic","optimized_attention",
+    "_attention_comfy_kitchen_int8_containers","prequantize_int8_attention","int8_attention_from_prequantized",
     "common_ksampler","prepare_sampling","sampler_function","inner_sample","denoise","matmul",
     "step","get_sigmas","prepare_noise","load_state_dict","load_torch_file","_load_from_state_dict",
     "prepare_latents","_encode_vae_image","_decode_latents","_run","check_call","run_inference"))
@@ -74,6 +76,7 @@ MESSAGES={
     "kernel_image":"GPU内核架构不兼容 / CUDA kernel image unavailable",
     "cuda_launch":"CUDA内核启动或资源错误 / CUDA kernel launch failed",
     "cuda_device":"CUDA设备不可用 / CUDA device unavailable",
+    "cuda_driver":"驱动版本低于 CUDA 运行时要求 / Insufficient driver for CUDA runtime",
     "sdpa":"注意力内核不可用 / No compatible SDPA/attention kernel",
     "dtype":"张量数据类型不匹配 / Tensor dtype mismatch",
     "shape":"张量形状不匹配 / Tensor shape mismatch",
@@ -128,7 +131,8 @@ def classify(exc):
     elif "device-side assert" in low or "device side assert" in low:kind="device_assert"
     elif "no kernel image is available" in low or "invalid device function" in low:kind="kernel_image"
     elif any(x in low for x in ("unspecified launch failure","too many resources requested for launch","launch timed out","invalid configuration argument")):kind="cuda_launch"
-    elif any(x in low for x in ("wrong gpu","cuda unavailable","cuda is not available","invalid device ordinal","cuda driver version is insufficient","bf16 is unavailable")):kind="cuda_device"
+    elif "cuda driver version is insufficient" in low:kind="cuda_driver"
+    elif any(x in low for x in ("wrong gpu","cuda unavailable","cuda is not available","invalid device ordinal","bf16 is unavailable")):kind="cuda_device"
     elif any(x in low for x in ("no available kernel","no viable backend","no suitable kernel","scaled_dot_product_attention is not supported")):kind="sdpa"
     elif any(x in low for x in ("expected scalar type","same dtype","same data type","input type","dtype mismatch","expected dtype","expected object of scalar type","must have the same dtype")):
         kind="dtype"
@@ -287,6 +291,7 @@ def lines(r):
         "dtype":"核对当前模型、计算精度与失败算子；不要自动替换权重。",
         "shape":"检查模型、编码器、参考输入和上方张量尺寸；不要自动缩放或丢弃参考。",
         "kernel_image":"核对GPU架构与CUDA/PyTorch构建的兼容性。",
+        "cuda_driver":"请核对节点驱动与 PyTorch 及加速扩展各自的 CUDA 版本。",
         "sdpa":"核对当前PyTorch注意力内核及张量类型/形状。",
         "runtime":"具体异常未匹配已知类别；请保留上方阶段、调用位置及显存数据，不要盲目重试。",
         "worker_exit":"只有退出状态与最后安全阶段可核实；不能由信号或退出码推断显存不足，检查节点系统日志。",

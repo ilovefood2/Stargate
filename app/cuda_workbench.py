@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import zipfile
 
-from cuda_worker import stage,encode
+from cuda_worker import stage,encode,configure_h3_attention
 import cuda_weights as weights
 import cuda_optim
 import cuda_reuse
@@ -235,7 +235,10 @@ def preview_callback(original,z):
 
 def solve(s,model,pos,z,sigmas,neg=None):
     import torch,cuda_diagnostics as diagnostic
-    if s["mode"] in ("image","flf2v","t2v","i2v","ref2v","viggle"):diagnostic.mark("h3_sampler_prepare")
+    h3=s["mode"] in ("image","flf2v","t2v","i2v","ref2v","viggle")
+    if h3:
+        diagnostic.mark("h3_sampler_prepare")
+        configure_h3_attention(model,torch)
     from comfy_extras import nodes_custom_sampler as sam
     if s["mode"]=="viggle":
         import sg_viggle
@@ -256,7 +259,7 @@ def solve(s,model,pos,z,sigmas,neg=None):
             target=getattr(model.model.diffusion_model,{"pre":"condition_proj","post":"token_refiner"}[mode])
             def steer(layer,inputs,output,offset=torch.tensor(values)):return output+offset.to(output)
             hooks.callback(target.register_forward_hook(steer).remove)
-        if s["mode"] in ("image","flf2v","t2v","i2v","ref2v","viggle"):
+        if h3:
             diagnostic.mark("h3_sampling")
             stage("H3 sampler execute")
         return sam.SamplerCustomAdvanced.execute(noise,guider,sam.KSamplerSelect.execute(s.get("sampler","euler"))[0],sigmas,z)[0]

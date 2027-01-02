@@ -45,6 +45,22 @@ def stage(message):
     print("SG_STAGE "+message,flush=True)
 
 
+def configure_h3_attention(model, torch):
+    """Select attention on this H3 ModelPatcher before constructing the guider."""
+    # Comfy 0.46.2 can dispatch to a checkpoint's preferred Kitchen INT8
+    # kernel even when the global backend is PyTorch and CK disabled CUDA.
+    # A model override takes precedence over that preference in wrap_attn.
+    version = torch.version.cuda or ""
+    major = version.split(".", 1)[0]
+    if major.isdecimal() and int(major) >= 13:
+        return
+    if "optimized_attention_override" in model.model_options["transformer_options"]:
+        return
+    from comfy.ldm.modules.attention import attention_pytorch
+    model.set_model_optimized_attention(attention_pytorch)
+    stage("CUDA H3 attention PyTorch SDPA / CK INT8 bypass")
+
+
 def checkout(repository, revision, folder):
     archive = Path(folder+".tar.gz")
     url = f"https://codeload.github.com/{repository}/tar.gz/{revision}"
@@ -170,6 +186,8 @@ def infer(job,files):
         model = comfy.sd.load_bypass_lora_for_models(model,None,weights,1.,0.)[0]
         del weights
         sigmas = sampler.BasicScheduler.execute(model,"simple",4,1.)[0]
+    diagnostic.mark("h3_sampler_prepare")
+    configure_h3_attention(model, torch)
     diagnostic.mark("h3_sampling")
     samples = sampler.SamplerCustomAdvanced.execute(sampler.RandomNoise.execute(job["seed"])[0],
               sampler.BasicGuider.execute(model,pos)[0],sampler.KSamplerSelect.execute("euler")[0],sigmas,z)[0]

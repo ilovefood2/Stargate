@@ -2,12 +2,18 @@
 from pathlib import Path
 import json
 import re
+import sys
 import tempfile
+from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 import zipfile
 
 import cloud
+import cloud_bridge
+import cuda_diagnostics
+import cuda_worker
+import cuda_workbench
 import colab_workbench as wb
 import jobs
 import magi_fetch
@@ -21,6 +27,45 @@ ROOT = Path(__file__).parent
 
 
 class ModelRoutes(unittest.TestCase):
+    def test_h3_cuda12_overrides_checkpoint_attention_before_guider(self):
+        # A checkpoint can choose Kitchen even when the global SDPA flag is set.
+        pytorch=object()
+        sampler=Mock()
+        sampler.RandomNoise.execute.return_value=["noise"]
+        sampler.KSamplerSelect.execute.return_value=["euler"]
+        sampler.SamplerCustomAdvanced.execute.return_value=["result"]
+        sampler.BasicGuider.execute.side_effect=lambda model,pos:[model.model_options["transformer_options"].copy()]
+        modules={"torch":NS(version=NS(cuda="12.8")),
+                 "comfy.ldm.modules.attention":NS(attention_pytorch=pytorch),
+                 "comfy_extras":NS(nodes_custom_sampler=sampler),
+                 "sg_viggle":NS(RemakeNoise=lambda:NS(run=lambda pos,seed:["noise"]))}
+        self.addCleanup(cuda_diagnostics.mark,cuda_diagnostics.PHASE)
+        for mode in ("image","t2v","i2v","flf2v","ref2v","viggle","relay"):
+            options={}
+            model=NS(model_options={"transformer_options":options},
+                     set_model_optimized_attention=lambda fn:options.update(optimized_attention_override=fn))
+            with self.subTest(mode=mode),patch.dict(sys.modules,modules),patch.object(cuda_worker,"stage") as stage,\
+                 patch.object(cuda_workbench,"stage"),patch.object(cloud_bridge,"REPORT",{}):
+                sample=sampler.SamplerCustomAdvanced.execute
+                sample.reset_mock()
+                spec=dict(mode=mode,seed=42,cuda={"mode":"original"})
+                self.assertEqual(cuda_workbench.solve(spec,model,None,None,None),"result")
+                sample.assert_called_once()
+                if mode=="relay":
+                    stage.assert_not_called()
+                    self.assertEqual(options,{})
+                else:
+                    self.assertIs(sample.call_args.args[1]["optimized_attention_override"],pytorch)
+                    stage.assert_called_once()
+                    cloud_bridge.record_compute(stage.call_args.args[0])
+                    self.assertIn("PyTorch SDPA",cloud_bridge.REPORT["cuda"][0])
+
+    def test_h3_keeps_cuda13_and_explicit_attention(self):
+        for version,options in (("13.0",{}),("13.2",{}),("12.8",{"optimized_attention_override":object()})):
+            model=Mock(model_options={"transformer_options":options})
+            cuda_worker.configure_h3_attention(model,NS(version=NS(cuda=version)))
+            model.set_model_optimized_attention.assert_not_called()
+
     def test_invalid_relay_decoder_is_not_advertised(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
