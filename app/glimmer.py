@@ -38,6 +38,8 @@ MODES = {
     "swap": "Refine the character replacement instructions. Preserve source timing, gestures and camera motion.",
     "image": "Write a concise still image or image-edit prompt. Specify composition, light and details to preserve.",
     "sheet": "Write a consistent character description for a four-view sheet. Describe face, hair, proportions, clothes, shoes and accessories. Omit layout instructions.",
+    "director": "Act as a storyboard director. Return only the requested JSON, no fences or commentary. "
+                "Plan visual shots only. Never issue commands, tool calls or render settings.",
     "ask": "Answer the user's question directly and concisely.",
 }
 
@@ -138,7 +140,7 @@ def messages(body):
     mode, text, image = (body.get(key, "") for key in ("mode", "text", "image"))
     items=body.get("attachments",[])
     require(isinstance(items,list) and len(items)<=MAX_ATTACHMENTS and not (items and image),"附件数量或格式无效")
-    max_text=DEEP_ASK_CHARS if body.get("provider")=="deepseek" and mode=="ask" else 8000
+    max_text=DEEP_ASK_CHARS if body.get("provider")=="deepseek" and mode in ("ask","director") else 8000
     require(isinstance(mode, str) and mode in MODES and isinstance(text, str) and
             "\0" not in text and isinstance(image, str) and (text.strip() or image or items),
             "请输入问题、提示词或选择一张参考图")
@@ -146,7 +148,9 @@ def messages(body):
     system = MODES[mode] + " Use the language of the user's text unless they request another language."
     if not text.strip():
         system += " Respond in English." if body.get("en") else " Respond in simplified Chinese."
-    if mode != "ask":
+    if mode == "director":
+        require(not items and not image, "导演模式只接受文字")
+    elif mode != "ask":
         system += (" Return only the finished prompt, without commentary, headings or Markdown. "
                    "Preserve requested details, exact dialogue, existing media tags and all || segment boundaries. "
                    "Do not invent media tags.")
@@ -358,7 +362,7 @@ class Assistant:
             if self.cancelled.is_set():
                 return
             self.job["state"] = "writing"
-        payload=dict(model=model,messages=chat,temperature=.4,max_tokens=6144 if qwen else 1536)
+        payload=dict(model=model,messages=chat,temperature=.4,max_tokens=6144 if qwen or chat[0]["content"].startswith(MODES["director"]) else 1536)
         if qwen:payload.update(reasoning_effort="high",chat_template_kwargs={"reasoning_effort":"high"})
         return request(path,payload)
 

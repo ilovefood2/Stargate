@@ -29,6 +29,19 @@ class GlimmerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 g.messages(dict(self.start, **change))
 
+    def test_director_only_accepts_text(self):
+        data = dict(self.start, mode="director")
+        system, user = g.messages(data)
+        self.assertIn("JSON", system["content"])
+        self.assertNotIn("finished prompt", system["content"])
+        self.assertEqual(user["content"], [dict(type="text", text=data["text"])])
+        for change in [dict(image="x"), dict(attachments=[{}]), dict(continuation="x"), dict(text="x"*8001)]:
+            with self.assertRaises(ValueError):
+                g.messages(dict(data, **change))
+        g.messages(dict(data, provider="deepseek", text="x"*64000))
+        with self.assertRaises(ValueError):
+            g.messages(dict(data, provider="deepseek", text="x"*64001))
+
     def test_unavailable_or_busy(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(g,"ROOT",Path(folder)):
             self.assertFalse(self.a.handle(dict(action="check"),False)["ready"])

@@ -17,6 +17,12 @@ Each new generative model needs a reviewed cloud-node path. Keep the selected de
 - 模型与环境分开选择。可在兼容的本机环境或已验证的固定 Hyperstack / DeepInfra SSH 标准 CUDA 节点核对整批。MAGI-2 云端使用 Hyperstack 标准 CUDA。动态节点仍沿用单次确认流程。许可、存储、显存、素材有效性和用户设定的任务超时仍需满足。
 - There is no fixed generated shot count, duration or combined timeline ceiling. Native sampling windows apply to individual executions. The local service checks request size, planning memory and free disk space. It retains progress and referenced media IDs without duplicating segment prompts or persisting license approvals. Stopping or failing the batch prevents later submissions. Already completed clips stay in the gallery.
 
+## 导演模式 / Director
+
+导演助手与视频执行环境分开选择。Mac 上可用 Glimmer 或 Qwen4 规划纯文字分镜。助手输出只能描述分镜，不能提供节点、命令、文件名、授权或更换模型。视频任务冻结工作台上的原模型、运行环境与素材。自动模式下本机生成由「一键导演并生成」确认，受限许可与云端任务始终另行核对。手动分镜继续使用原核对页。未增加新模型。
+
+H3 的指定帧以 24 fps 转为 guides，长镜由现有队列按段重排帧号。动作视频按入点截取。数字构图在视频返回本项目后、镜内分段合并后、取下一镜所需尾帧前执行，不随模型请求上传。每镜保留原片，检查输出帧数、帧率、分辨率和声音。支持同一套分镜模型及节点审批路径。相关验证见 [导演 UI 测试](app/tests/director_browser.cjs) 和 [逐帧测试](app/test_director.py)。
+
 ## 图片与视频
 
 下表中的标准节点包括 Hyperstack SSH、DeepInfra SSH、Colab、RunPod 和 Modal。可用性取决于已配置的运行环境、卡型、磁盘空间和模型许可。RunPod 和 Modal 使用工作台配置，手动指定的旧版云端预设仍按预设执行。

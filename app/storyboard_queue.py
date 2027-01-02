@@ -285,7 +285,7 @@ def exact_sample(e,spec):
 
 
 def normalize_entry(raw,i):
-    require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound","exact"} and
+    require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound","exact","reframe"} and
             type(raw.get("index")) is int and 0<=raw["index"] and isinstance(raw.get("title"),str) and len(raw["title"])<=180,
             "分镜编号或标题无效")
     e=copy.deepcopy(raw)
@@ -301,6 +301,9 @@ def normalize_entry(raw,i):
     elif carry in TAILS:
         require(i>0 and not e["pass"] and p["mode"] in ("t2v","ref2v"),"固定尾段需要已选上一镜")
     e["carry"]=carry or 0
+    if "reframe" in e:
+        require(not e["pass"] and "exact" not in e,"原片直出和精确锚点分镜不能叠加数字构图")
+        e["reframe"]=storyboard.camera_path(e["reframe"])
     if "exact" in e:
         x=e["exact"];model=e["model"]
         retarget=type(x) is dict and "sample_frames" in x
@@ -574,7 +577,7 @@ def preflight(server,body):
                          download=item.get("download",0),uploads=item.get("uploads",[]),quality=p.get("quality"),
                          source_range=e["range"] if e.get("slice") else None,assets=list(e["assets"]),
                          continuation=dep,predecessor_index=e["predecessor_index"],result_mode=result_mode,
-                         carry=e["carry"],pass_through=e["pass"],exact=e.get("exact"),notes=item.get("notes",[])))
+                         guides=[g["frame"] for g in p.get("guides",[])],reframe=e.get("reframe"),carry=e["carry"],pass_through=e["pass"],exact=e.get("exact"),notes=item.get("notes",[])))
         entries.append(e)
     exacts=[e["expected"].get("exact") for e in entries]
     if body["merge"] and all(exacts):
@@ -811,6 +814,15 @@ def run(server,rec,fd,legacy_fd=None):
                     break
                 continue
             name=join_outputs(server,parts,holds)
+            if entry.get("reframe"):
+                row.update(status="preparing",output=name,message="整镜数字构图 · 保留原速与音轨")
+                save(server,rec)
+                if stopped(server,rec)=="now":
+                    row.update(status="stopped",message="已停止，保留原镜头")
+                    break
+                name=storyboard.reframe_clip(name,entry["reframe"])
+                holds.enter_context(work_hold.hold(server.HISTORY/name[:-4]))
+                row["message"]="数字构图完成"
             outputs.append(name);row.update(status="done",output=name,progress=100);save(server,rec)
         if not stopped(server,rec) and len(outputs)==len(rec["shots"]):
             output=join_outputs(server,outputs,holds) if rec["merge"] else outputs[-1]

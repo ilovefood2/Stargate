@@ -28,6 +28,8 @@
 
 **Independent video families.** [Wan 2.1/2.2, LTX-Video 2B v0.9 (academic/research only), LTX 2.5 22B Distilled, original HunyuanVideo 13B and Sulphur-3](VIDEO_MODELS.md) each have their own verified snapshot, compatible runtime and license limits. The app includes no model weights; availability of the Mac app does not authorize use of a restricted model.
 
+**Director.** Paste a brief and choose **Direct & render**. A local assistant plans shots, action, framing, sound and transitions. Stargate renders and joins them at normal speed. This button authorizes a local batch with the current video setup. Online services, licences and paid compute retain separate reviews. **Shot editor** optionally exposes retakes, H3 image anchors, motion references and frame-by-frame digital cropping. The standard H3 Metal path needs no ComfyUI installation.
+
 **AI assistant.** Stage and name image/video attachments in the draft, choose a compatible vision model, and review remote uploads before sending. DeepSeek V4 Pro is text-only; [DeepSeek Flash](https://api-docs.deepseek.com/guides/vision/) supports images. Videos are represented by up to six sampled frames per clip (16 images/frames total), without audio or original video uploads.
 
 **Local first.** Local rendering uses your Mac rather than a cloud generation subscription. Model weights and compatible hardware are separate. Optional cloud GPUs and remote services require setup and can incur provider charges.

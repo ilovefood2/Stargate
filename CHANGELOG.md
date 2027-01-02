@@ -2,6 +2,10 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.49.0 · Build 93
+- 自动导演从一段描述完成编排、逐镜生成、末帧承接与整片合成。可选分镜编辑支持单镜返工、动作锚点和本机逐帧构图。
+- Director turns a brief into a rendered sequence with cuts or last-frame continuity. Optional editing supports retakes, timed guides and local digital framing.
+
 ## 2.48.0 · Build 92
 - 在作品库打开「作品批量管理」，或在图片库打开「图片批量管理」。可按缩略图多选、按住 Shift 连选、全选当前结果或反选。更改搜索条件会清空选择。
 - 确认前可核对所有选中的作品。每件作品的文件夹、生成参数和日志一起移到访达废纸篓。可停止后续操作，未移走的作品保留选中，失败原因逐项显示。素材库原件、模型和外部另存的副本保留。
