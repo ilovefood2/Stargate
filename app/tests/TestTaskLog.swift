@@ -8,6 +8,12 @@ struct TestTaskLog {
         precondition(i.stage.contains("图片采样") && i.fraction==0.48)
         precondition(LogSnapshot.parse("STAGE 导出 1920 × 1080\n",result:false).stage.hasPrefix("导出"))
         precondition(LogSnapshot.parse("PROGRESS audio VAE 1/1\nERROR disk",result:false).stage=="生成失败")
+        let diagnostic="STAGE Hyperstack SSH · 错误诊断 · H3 sampling · 张量数据类型不匹配 / Tensor dtype mismatch (RuntimeError) · float32 → bfloat16"
+        let diagnosticStage=LogSnapshot.parse(diagnostic,result:false)
+        precondition(diagnosticStage.stage.contains("Tensor dtype mismatch") && !diagnosticStage.ended)
+        let terminal=diagnostic+"\nSTAGE Hyperstack SSH · 已确认本次远端任务清理完成\nERROR 远端推理失败"
+        precondition(LogSnapshot.parse(terminal,result:false).stage=="生成失败")
+        precondition(LogSnapshot.parse(terminal,result:false,cancelled:true).stage=="已停止")
         precondition(LogSnapshot.parse("old",result:false,cancelled:true).stage=="已停止")
         precondition(LogSnapshot.parse("old",result:true).stage=="已完成")
         precondition(LogSnapshot.parse("STAGE 导出\nERROR disk full",result:true).stage=="生成失败")
