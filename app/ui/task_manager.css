@@ -55,3 +55,33 @@
 }
 
 #tmStoryboard:not([hidden]){margin:8px 14px;text-align:left;color:var(--accent-text);background:var(--accent-glow)}
+
+/* Gallery batch selection is independent of active queue cards. */
+#manageWorks,#imageStudio #managePictures{color:var(--accent-text);background:var(--selected);border:1px solid var(--border-light);border-radius:7px;padding:5px 10px;cursor:pointer;font-size:12px;font-weight:600}
+#imageStudio #managePictures{margin-left:12px}
+#workManager{margin:auto;width:min(1100px,94vw);height:min(800px,90vh);padding:0;color:var(--text);background:var(--panel);border:1px solid var(--border-light);border-radius:16px;box-shadow:0 24px 80px var(--shadow)}
+#workManager[open]{display:flex;flex-direction:column}
+#workManager [hidden]{display:none!important}
+#workManager::backdrop{background:var(--backdrop);backdrop-filter:blur(6px)}
+#workManager :is(header,footer,#wmFilters){display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 20px}
+#workManager header{border-bottom:1px solid var(--border)}
+#wmTitle{font-size:17px;flex:1}
+#workManager :is(input,button){background:var(--panel-2);border:1px solid var(--border-light);border-radius:8px;color:var(--text);font:inherit;font-size:13px;padding:8px 12px;cursor:pointer}
+#workManager input{flex:1;min-width:155px;cursor:text;background:var(--inset)}
+#workManager button:disabled{opacity:.5;cursor:default}
+#workManager button:hover:not(:disabled){border-color:var(--accent-2)}
+#workManager .wmDanger{background:var(--danger-bg);color:var(--danger-text);border-color:currentColor}
+#wmWarning{padding:12px 20px;margin:0;font-size:13px;line-height:1.65;color:var(--amber)}
+#wmList{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:grid;align-content:start;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));grid-auto-rows:max-content;gap:12px;background:var(--bg-2);padding:16px 20px}
+#wmList button{position:relative;padding:0;overflow:hidden;text-align:left;border:2px solid var(--border);border-radius:10px;align-self:start;min-width:0}
+#wmList button[aria-pressed=true]{border-color:var(--accent-2);background:var(--selected)}
+#wmList button:disabled{opacity:1}
+#wmList button::before{content:"";position:absolute;top:8px;left:8px;width:20px;height:20px;border:1px solid #fffc;background:#090c1488;color:#fff;border-radius:6px;text-align:center;font-weight:bold;line-height:20px}
+#wmList button[aria-pressed=true]::before{content:"✓";background:var(--accent)}
+#wmList [data-cover-target]{display:grid;place-items:center;background:#090c14;aspect-ratio:16/10;width:100%;overflow:hidden}
+#wmList img{width:100%;height:100%;min-height:0;object-fit:contain}
+#wmList :is(strong,small){display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:8px 10px 0;font-size:12px}
+#wmList small{padding:4px 10px 10px;color:var(--muted)}
+#wmList .wmFailure:not(:empty){display:block;padding:0 10px 10px;color:var(--danger-text);overflow-wrap:anywhere}
+#workManager footer{border-top:1px solid var(--border);font-size:13px}
+#wmMessage{flex:1;color:var(--muted);overflow-wrap:anywhere}

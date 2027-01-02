@@ -9,7 +9,7 @@ let html=try String(contentsOfFile:CommandLine.arguments[1],encoding:.utf8)
 let config=WKWebViewConfiguration()
 config.websiteDataStore = .nonPersistent()
 let view=WKWebView(frame:NSRect(x:0,y:0,width:640,height:520),configuration:config)
-let deadline=Date().addingTimeInterval(30)
+let deadline=Date().addingTimeInterval(90)
 var started=false
 let check="""
 (async()=>{
@@ -33,6 +33,13 @@ let check="""
       el("woTheme").value=theme;el("woTheme").dispatchEvent(new Event("change"));
       el("woScale").value="100";el("woScale").dispatchEvent(new Event("change"));
       await tick();
+      el("manageWorks").click();await tick();
+      for(const id of ["wmSearch","wmAll","wmInvert","wmClear","wmReview","wmClose"])fits(id);
+      el("wmAll").click();el("wmReview").click();await tick();
+      fits("wmConfirm");fits("wmBack");
+      if(el("wmList").children.length!==3||el("wmList").firstElementChild.offsetHeight<110)
+        throw Error("Batch thumbnails missing or collapsed");
+      el("wmBack").click();el("wmClose").click();await tick();
       for(const family of ["magi-active","video-family-active"]){
         document.body.classList.add(family);
         if(getComputedStyle(el("sgBoardOpen")).display==="none")throw Error(family+" hides the editor");
@@ -75,7 +82,10 @@ let check="""
     throw Error("Old failure displayed by default or recovery unavailable");
   const card=el("imStrip").querySelector("button");card.click();await tick();
   if(!imState.selected||!el("imOutput").hasAttribute("src"))throw Error("Explicit history image inaccessible");
-  el("imClose").click();
+  el("managePictures").click();await tick();
+  fits("wmAll");fits("wmReview");
+  if(el("wmList").children.length!==1)throw Error("Image batch list missing");
+  el("wmClose").click();el("imClose").click();
   window.layoutResult="PASS";
 })().catch(e=>window.layoutResult=String(e));
 """
