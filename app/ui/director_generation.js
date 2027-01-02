@@ -23,7 +23,8 @@ const directorGeneration=(()=>{
     const narration=/旁白|画外音|内心独白|voice[- ]?over|narrat(?:or|ion)/i.test(story)&&
       !/(?:无|不要|没有|不加|禁止)(?:任何)?(?:旁白|画外音|内心独白)|旁白[、字幕配乐对白和，及 ]*都?不要|no (?:voice[- ]?over|narrat(?:or|ion))/i.test(story);
     const locked=/(?:全程|全片|始终|要求|只用|必须)固定(?:机位|镜头)|禁止运镜|镜头不动|locked[- ]off throughout|no camera move/i.test(story);
-    return {production:true,silence,dialogue:!silence&&!noVoice,
+    const specifiedMove=/推近|推镜|拉远|拉镜|变焦|摇镜|跟拍|横移|\b(?:zoom|dolly|push in|pull out|pan|track)\b/i.test(story);
+    return {production:true,silence,dialogue:!silence&&!noVoice,specifiedMove,
       narration:!silence&&narration&&!/(?:无|不要|禁止|不含)(?:任何)?人声|no (?:voices?|speech)/i.test(story),locked};
   }
 
@@ -76,6 +77,8 @@ const directorGeneration=(()=>{
         "Use reaction to read a face. Show a clue, then move attention using blocking, focus or a push. Settle BEFORE the face changes. Show both eyes, brows and lips, near-axis eyeline, eye level or just below with catchlights. Avoid top views and buried chins. Contrast a readable baseline with delayed release of one feature. Stay when already close. Track, reveal or hold for action, geography and inserts. Honor explicit stillness, occlusion and style."),
       tr("只有 capture 送给视频模型。除 lines.text 保留原话，其余 capture 用简洁英文，不写姓名汉字。转折前先建立关系，等线索出现才转向反应；若确需改变摄影机距离，选择相符的运动。在 cast 里列出入画角色，其他字段只写角色称呼、道具与位置，不重复或改写外形。frame 写风格、起幅与起始状态，cue 写可见或可听的触发，landing 写落幅，response 写停稳后的具体变化和保留的姿势。各字段只写画面事实，禁止旁白、心理解说、引号、标签或重复写运镜。镜头动作只选一次，写入 move，pace 为 slow/normal/fast。保持本镜 camera 与 capture 一致。",
         "Only capture reaches the video model. Use concise English inside capture except verbatim lines.text. Choose the move matching any change in camera distance. Keep appearance and lighting in cast and light only, referring to visible actors by role elsewhere. frame is the opening look and state, cue the observable trigger, landing the final composition, response the visible change and resting pose once settled. No exposition, quoted speech, tags or camera movement in those fields. Select one move and slow/normal/fast pace matching camera."),
+      tr("对白场先按两人的关系把整段话顺读一遍再落镜。人说话时有明确对象，重音只落在改变关系的字眼，听者的反应可以先于切镜。不要给每个字安排停顿，不用播音腔、朗诵腔或强行耳语。句中逗号不是剪辑点。若人脸已经占据画面，优先让演员完成反应，整句说完再改变机位。保持同一电话、持握手、窗外时间及光源。",
+        "Read a whole exchange for the relationship before assigning shots. Address the listener with one natural emphasis. Let the listener react before a cut. Avoid syllable pauses, announcer cadence, declamation and forced whispers. Do not cut on every comma. When already close, stay for the answer. Preserve the phone, hand, time outside the window and light source."),
       "focus = space/action/insert/reaction. move = "+Object.keys(moves).join("/")+".",
       tr("每场比较两种拍法，选一种能让观众自己发现变化的方案。先决定视点、主次和明暗对照，再让表演、摄影和剪切相互配合。人物与物件间的距离、手上未完成的事、对视或避开都能表现关系。尽量让起因和后果同镜可读。声音和动作可跨切点，别把故事讲两遍。能用调度说清就不必推近。rack_focus 表示机位不动、只转焦一次，frame 和 landing 的前后景在同一构图里，分别点明起焦和落焦对象。禁止同时推镜。",
         "Consider two approaches and deliver the one that lets viewers discover a change. Choose POV, visual priority and tonal contrast. Coordinate blocking, camera and cut. Show relationships through distance, interrupted tasks and eye contact. Keep cause and effect together when legible. If blocking is enough, hold. For rack_focus specify two existing depth planes in one locked composition, the sharp subject in frame and the new one in landing. No push."),
@@ -115,8 +118,11 @@ const directorGeneration=(()=>{
       "对白与反应的顺序有冲突。","Speech cues are out of sequence.");
     const changeScale=c.focus==="reaction"&&c.move==="hold"&&/\b(?:wide|medium|waist[- ]up)\b/i.test(c.frame)&&
       !/\bclose[- ]?up\b/i.test(c.frame)&&/\bclose[- ]?up\b/i.test(c.landing);
+    const close=/\b(?:close[- ]?up|tight portrait|facial close|close portrait)\b/i;
+    const alreadyClose=c.focus==="reaction"&&close.test(c.frame)&&close.test(c.landing);
+    const hold=alreadyClose&&!settings.specifiedMove&&["push","pull","zoom_in","zoom_out"].includes(c.move);
     const push=changeScale&&!settings.locked;
-    return {...c,lines,move:settings.locked&&c.move!=="rack_focus"?"hold":push?"push":c.move,pace:push?"slow":c.pace,
+    return {...c,lines,move:hold||settings.locked&&c.move!=="rack_focus"?"hold":push?"push":c.move,pace:push?"slow":c.pace,
       ambience:settings.silence?"N/A":c.ambience};
   }
 
@@ -162,6 +168,7 @@ const directorGeneration=(()=>{
     const read=when=>c.lines.filter(l=>l.when===when);
     const opening=first?read("cue"):[],ending=last?read("response"):[];
     const hasMouth=[...opening,...ending].some(l=>l.kind==="dialogue");
+    const syncTrack=["provided","mixed"].includes(setup.capabilities?.audio);
     const spoken=l=>mode==="magi2"?l.speaker+(l.kind==="dialogue"?" says ":" speaks off screen ")+
       "in "+l.language+": “"+l.text+"”":speech(l);
     const subject=c.focus==="reaction";
@@ -170,11 +177,15 @@ const directorGeneration=(()=>{
       ...(c.cast||[]).map(a=>sentence(a.appearance)),c.light?sentence(c.light):"",
       first?sentence(c.cue):"",...opening.map(spoken),
       first?direction(c):"The camera remains steady in the settled composition.",sentence(c.landing),
-      subject?"Both eyes, brows and mouth stay clear in the steady facial close-up, with light reflected in both eyes. Hold the gaze for a beat.":"",
+      subject?(/profile|side view/i.test(c.landing)?"Hold the profile. The near eye catches a reflection and stays sharp.":
+        "Keep both eyes and the mouth readable in the settled composition. Hold the gaze for a beat."):"",
+      hasMouth?"Natural conversational phrasing addressed to the listener, with no syllable-by-syllable pauses.":"",
       last?sentence(c.response):"Sustain the current posture with natural breathing.",
       ...ending.map(spoken),
       subject&&last?"Hold on the changed expression before cutting.":"",
-      !hasMouth&&["action","reaction"].includes(c.focus)?"The mouth stays quiet, moving only with the expression.":""];
+      !hasMouth&&["action","reaction"].includes(c.focus)?
+        syncTrack?"Follow the supplied audio timing for speech and pauses. Listeners remain silent.":
+        "The mouth stays quiet, moving only with the expression.":""];
     const body=actions.filter(Boolean).join(" ");
     const sound="overall_soundscape: "+c.ambience+"\n\nnon_diegetic_music: N/A";
     if(mode==="ref2v"||mode==="viggle"){

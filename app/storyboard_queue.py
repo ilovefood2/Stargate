@@ -285,7 +285,7 @@ def exact_sample(e,spec):
 
 
 def normalize_entry(raw,i):
-    require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound","exact","reframe","acting","directorWindows"} and
+    require(isinstance(raw,dict) and set(raw)<={"title","index","model","params","source","carry","slice","range","pass","sound","exact","reframe","acting","directorWindows","frameSource"} and
             type(raw.get("index")) is int and 0<=raw["index"] and isinstance(raw.get("title"),str) and len(raw["title"])<=180,
             "分镜编号或标题无效")
     e=copy.deepcopy(raw)
@@ -301,6 +301,9 @@ def normalize_entry(raw,i):
     elif carry in TAILS:
         require(i>0 and not e["pass"] and p["mode"] in ("t2v","ref2v"),"固定尾段需要已选上一镜")
     e["carry"]=carry or 0
+    if "frameSource" in e:
+        require(type(e["frameSource"]) is int and 0<=e["frameSource"]<i and
+                carry=="auto" and p["mode"]=="t2v","回切机位只能使用本批已完成的早期镜头")
     require(type(e.get("acting",False)) is bool,"表演检查参数无效")
     if "directorWindows" in e:
         values=e["directorWindows"]
@@ -557,6 +560,7 @@ def preflight(server,body):
         require(not expanded or original["index"]>expanded[-1]["index"],"分镜编号重复或顺序无效，请重新选择镜头")
         pieces=split_entry(original,cfg is not None,budget)
         for n,e in enumerate(pieces,1):
+            if n>1:e.pop("frameSource",None)
             e.update(piece=n,pieces=len(pieces))
             expanded.append(e)
         budget-=sum(16384+len(json.dumps(x,ensure_ascii=False).encode())*4 for x in pieces)
@@ -568,6 +572,8 @@ def preflight(server,body):
              "frame" if body["relay"] and i and not e["pass"] and e["carry"]!="off" else "")
         e["continuation"]=dep
         e["predecessor_index"]=entries[-1]["index"] if dep else None
+        if "frameSource" in e:
+            e["predecessor_index"]=body["shots"][e["frameSource"]]["index"]
         result_mode="i2v" if dep=="auto_frame" and p["mode"]=="t2v" else p["mode"]
         if dep in ("frame","auto_frame"):
             require(supports_frame(e["model"],p),"该模型不接受上一镜尾帧")
@@ -819,11 +825,12 @@ def run(server,rec,fd,legacy_fd=None):
                 if legacy_fd is None:legacy_fd=legacy_guard(server,rec["resource"])
                 check_assets(entry)
                 if n:require(len(parts)==n,"上一段尚未完成")
+                prior=entry.get("frameSource",i-1)
                 if entry.get("continuation") and not n:
-                    require(i>0 and rec["shots"][i-1]["status"]=="done" and
-                            rec["shots"][i-1].get("output")==outputs[-1] and
-                            rec["shots"][i-1]["index"]==entry["predecessor_index"],"实际上一镜未成功，停止衔接")
-                body,name=transform(server,entry,parts[-1] if parts else outputs[-1] if outputs else None,rec["relay"],row)
+                    require(0<=prior<i and rec["shots"][prior]["status"]=="done" and
+                            rec["shots"][prior].get("output")==outputs[prior] and
+                            rec["shots"][prior]["index"]==entry["predecessor_index"],"实际上一镜未成功，停止衔接")
+                body,name=transform(server,entry,parts[-1] if parts else outputs[prior] if outputs else None,rec["relay"],row)
                 if stopped(server,rec) and body:break
                 if body:
                     check_scope(server,rec,entry,body)

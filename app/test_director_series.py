@@ -19,6 +19,11 @@ import storyboard
 
 
 class SeriesTests(unittest.TestCase):
+    def test_long_script_allows_a_single_longer_turn(self):
+        short=director_cli.google_deadline("A moment", "shots")
+        self.assertGreater(director_cli.google_deadline("雨"*8000, "shots"),short)
+        self.assertGreater(director_cli.google_deadline("A scene", "auto"),short)
+
     def test_capture_is_text_and_has_no_postproduction_controls(self):
         shape=director_cli.schema("auto")["properties"]["shots"]["items"]
         self.assertIn("capture",shape["required"])

@@ -214,6 +214,12 @@ def read_reply(provider,raw,folder):
     return dict(state="done",text=reply,usage=usage,model=MODELS[provider])
 
 
+def google_deadline(task,kind):
+    # Waiting on an existing request consumes no additional requests. Long
+    # scene breakdowns can produce no visible delta until the whole JSON is ready.
+    return 1800 if len(task)>7000 or kind in ("series","episode","auto") else 900
+
+
 def run(provider,chat,kind,owner):
     with tempfile.TemporaryDirectory(prefix="sg-director-") as folder:
         base=command(provider)
@@ -230,15 +236,16 @@ def run(provider,chat,kind,owner):
                   "--output-last-message",str(Path(folder)/"answer.json"),"--json","-"]
             data=task.encode()
         else:
+            deadline=google_deadline(task,kind)
             args=[*base,"--sandbox","--disable-slash-commands","--model",MODELS[provider],
-                  "--effort","high","--print-timeout","540s","--input-format","stream-json","--output-format","stream-json","--json-schema",str(spec)]
+                  "--effort","high","--print-timeout",f"{deadline}s","--input-format","stream-json","--output-format","stream-json","--json-schema",str(spec)]
             data=(json.dumps(dict(event="user",message=dict(content=task)))+"\n").encode()
         with owner.lock:
             require(not owner.cancelled.is_set(),"已停止")
             proc=owner.child=subprocess.Popen(args,cwd=folder,env=environment(),stdin=subprocess.PIPE,
                                              stdout=subprocess.PIPE,stderr=subprocess.PIPE if provider=="antigravity" else subprocess.DEVNULL)
         if provider=="antigravity":
-            return read_reply(provider,_google_turn(proc,data,owner.cancelled),folder)
+            return read_reply(provider,_google_turn(proc,data,owner.cancelled,idle=deadline+15,total=deadline+60),folder)
         try:raw,_=proc.communicate(data,timeout=600)
         finally:
             if proc.poll() is None:proc.kill();proc.wait()

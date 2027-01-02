@@ -2,6 +2,22 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.53.2 · Build 102
+- 反应近景起落景别相同时，默认稳住机位，保留指定推拉。侧面构图保持近眼焦点。对白按完整对话和听者反应设计语气与停顿。
+- Hold matched reaction close-ups, respect requested camera motion and adjust focus for profile views. Plan speech as exchanges.
+
+## 2.53.1 · Build 101
+- Gemini 长篇编排允许一次请求等待更长时间，保留取消与超时，不在后台重复消耗订阅额度。
+- Gemini receives a longer response window for long-form scripts. Cancellation remains available and no retry is issued automatically.
+
+## 2.53.0 · Build 100
+- 自动导演从物件特写回切时，在同场同机位、同造型且支持首帧的文生视频中可沿用插镜前的人物末帧。核对页列出取帧来源。明确硬切、换场和续作批次边界不会借用旧帧。
+- Director can return to a previous camera setup across an insert using an earlier actor frame from the same reviewed batch.
+
+## 2.52.2 · Build 99
+- 指定音轨时按实际停顿安排口型，去除与对白冲突的闭口指令。极小两步预览提示彩斑风险。
+- Supplied audio no longer forces silent mouths. Tiny two-step previews show a color-artifact warning.
+
 ## 2.52.1 · Build 98
 - 移除旧版 GPT-6 Astra 选项。保留 GPT-6.3 Astra 和 Gemini Carbon。外部 Agent 入口明确标记手动交接。
 - Removed the legacy GPT-6 Astra choice and added a direct link to the manual external-agent editor.

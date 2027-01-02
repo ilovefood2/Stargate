@@ -672,6 +672,9 @@
     $("dirLoginStatus").textContent="";
     const {provider,gpu}=videoCloud.publicTarget();
     $("dirRender").textContent=[tr("视频","Video"),$("modelSelect")?.value,provider==="local"?tr("本机 Mac","Local Mac"):provider,provider==="local"?"":gpu].filter(Boolean).join(" · ");
+    const w=Number($("width")?.value),h=Number($("height")?.value);
+    if(w>0&&h>0&&w*h<320*192&&/^pi_h3_1_5_2step/i.test($("loraSelect")?.value||""))
+      $("dirRender").textContent+=tr(" · 极小画布可能出现彩斑，横屏试片可用 320 × 192。"," · Tiny previews may show color artifacts. Try 320 × 192 for landscape.");
     refreshMedia();
     const preferred=route;
     route="";config=null;

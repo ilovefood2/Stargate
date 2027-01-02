@@ -52,6 +52,14 @@ class DirectorTests(unittest.TestCase):
         exposed=[bytes(n+14 for n in x),*source[1:]]
         self.assertTrue(longform.grade_filter(source,exposed).startswith("lutyuv="))
 
+    def test_return_frame_only_looks_back_inside_this_batch(self):
+        e={"index":3,"title":"Return","model":jobs.FL,"pass":False,"slice":False,"carry":"auto",
+           "params":{"mode":"t2v","seconds":4,"prompt":"The same woman","seed":42},"frameSource":0}
+        self.assertEqual(queue.normalize_entry(e,2)["frameSource"],0)
+        for bad in [True,-1,2,4,"0",None]:
+            with self.assertRaises(ValueError):queue.normalize_entry(dict(e,frameSource=bad),2)
+        with self.assertRaises(ValueError):queue.normalize_entry(dict(e,carry="off"),2)
+
     def test_path_contract(self):
         path=[100,50,50,120,70,30,10,95,1]
         shot={"index":0,"title":"Test","model":"test","pass":False,"slice":False,

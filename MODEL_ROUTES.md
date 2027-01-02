@@ -72,3 +72,6 @@ MAGI-2 本机目录默认为 `/Volumes/Data/models/MAGI-2`，可在「模型路�
 ## MOSS-Image 安装
 
 在「图片生成」里选 MOSS-Image SFT 和运行环境。Mac 使用独立的 `moss-mlx` 环境与 [moss-image-mlx](https://github.com/felix-ab/moss-image-mlx)。从源码安装可运行 `bash app/setup_moss.sh /path/to/project [absolute-model-folder]`。云节点单独校验 [固定快照](app/moss_cuda.json) 和上游推理模块，无需运行此 Mac 安装脚本。
+
+### 物件插镜与人物回切
+在同批次自动导演的文生模式，若中间只有物件插镜，返回同一场景、同一 take 且造型编号仍相同的角色镜可选择之前人物末帧。只从已核对的本批镜头按序号选取，不能由助手提供文件路径。传递一帧画面，不传音轨。与普通末帧承接共用模型、环境、许可和上传确认逻辑。重新提交或恢复制作时仅核对当前批次，不跨项目取图。普通手动分镜导出不携带这一运行时关系。

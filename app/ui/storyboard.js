@@ -1549,6 +1549,7 @@ const stargateBoard = (() => {
       const entries=chosen.map((r,i)=>({...plan(r,base,i),index:i,title:r.title,carry:r.carry||0}));
       if(film?.shots?.length===entries.length){
         entries.forEach((e,i)=>{
+          directorPlan.matchReturn(e,film.shots,i,canContinue);
           if(canTail)directorPlan.nativeTake(e,film.shots[i],film.continuity);
           directorGeneration.prepareWindows(e,film.shots[i]);
         });

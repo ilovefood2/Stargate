@@ -37,7 +37,7 @@ const directorPlan = (() => {
         "Write performance for each actor shot. Translate the character’s objective or subtext and an observable cue into a timed reaction. Give the gaze a target and the decision a beat. Choose a meaningful breath, weight shift or hand gesture. End on a pose that carries forward. Keep intensity consistent with the relationship. Preserve exact lines, identify speaker and listener, leave room for a visible reaction and show the face at emotional turns. Avoid mechanical nods and exaggerated expressions. Use an empty performance string on shots without actors."),tr(
         "独立完成编剧、现场调度、摄影和剪辑设计。直接从能推动故事的动作开场，按因果安排建立空间、事件变化、反应和最后的落点。每次剪切都由动作、视线或声音引发。不要机械重复构图。服装、方向、光源、相对位置保持一致，避免越轴。写实实拍电影质感，自然皮肤、衣料、重量与接触。禁止字幕和水印。全片固定描述须适用于每一镜。每镜在 action 里点明主体。声音跨镜连贯。无需用户另写剧本。",
         "Take responsibility for script, blocking, cinematography and editing. Open in action. Establish geography, a cause, a reaction and a payoff. Motivate cuts by movement, eyeline or sound. Vary framing, preserve screen direction, light and wardrobe. Use realistic contact, weight and textures, no titles or watermark. Name each subject in the action. Keep continuity applicable to every shot. Bridge ambient sound across cuts."),
-        tr("place 填固定的地点和时段编号，take 填连续表演的机位编号。一镜内能拍完就不要切。首镜、真正转场、反打或插入特写用 link=cut 并更换 take。同地同人仍在持续的动作即便缓慢改变构图也沿用 take 和 link=match，承接前一瞬，禁止所有连续片段都写 cut。遵守用户明确指定的镜头与风格。","Set place to a stable location/time ID and take to a continuous setup ID. Use link=cut and a new take for scene changes, reverses or inserts. Otherwise continue the same action from the preceding frame with link=match and the same take, including gradual framing changes. Respect explicit style and shot requests."),
+        tr("place 填固定的地点和时段编号，take 填连续表演的机位编号。一镜内能拍完就不要切。首镜、真正转场、反打或插入特写用 link=cut 并更换 take。同地同人仍在持续的动作即便缓慢改变构图也沿用 take 和 link=match，承接前一瞬，禁止所有连续片段都写 cut。插入道具特写后回到同一人物机位，恢复原人物的 take 并用 match。遵守用户明确指定的镜头与风格。","Set place to a stable location/time ID and take to a continuous setup ID. Use link=cut and a new take for scene changes, reverses or inserts. Otherwise continue the same action from the preceding frame with link=match and the same take, including gradual framing changes. After a detail insert, return to the same actor setup with its original take and match. Respect explicit style and shot requests."),
         directorGeneration.brief(),
         JSON.stringify(auto)]:[]),
       JSON.stringify({story,style,...task})
@@ -76,6 +76,30 @@ const directorPlan = (() => {
     return {...plan,shots:plan.shots.map((s,i)=>i===index?{...s,...shots[0],seconds:s.seconds}:s)};
   }
 
+  // On a cut back to the same setup after a detail, the immediately preceding
+  // frame is a prop. Match the actor's last pose instead. Resolve indices
+  // inside the actual submitted list, including resumed episodes.
+  function returnFrame(shots,i){
+    const s=shots[i],cast=s.capture?.cast;
+    if(!s.take||!s.place||s.breakBefore||s.explicitCut||!cast?.length||s.capture.focus==="insert")return;
+    for(let j=i-1;j>=0;j--){
+      const prior=shots[j];
+      if(prior.place!==s.place)return;
+      if(prior.capture?.focus==="insert"&&!prior.breakBefore)continue;
+      const actors=prior.capture?.cast;
+      if(j<i-1&&prior.take===s.take&&actors?.length===cast.length&&
+         actors.every((a,k)=>a.look===cast[k].look))return j;
+      return;
+    }
+  }
+  function matchReturn(entry,shots,i,canContinue){
+    if(!canContinue||entry.params.mode!=="t2v")return;
+    const from=returnFrame(shots,i);
+    if(from===undefined)return;
+    entry.frameSource=from;
+    entry.carry="auto";
+    entry.params.prompt="For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\n"+entry.params.prompt;
+  }
   // Decisions here never change the compute target or model. A beat is a change of
   // dramatic state, not a new way of describing the preceding gesture.
   function editSequence(plan,auto){
@@ -98,7 +122,8 @@ const directorPlan = (() => {
         const sameSpace=scope&&scope===normalize(prev.place);
         const sameTake=sameSpace&&s.take&&s.take===prev.take;
         const link=auto.canContinue&&(s.control.carry||sameTake)&&
-          !(s.place&&prev.place&&!sameSpace)&&!s.breakBefore&&!s.explicitCut;
+          !(s.place&&prev.place&&!sameSpace)&&!s.breakBefore&&!s.explicitCut&&
+          !(prev.capture?.focus==="insert"&&s.capture?.focus!=="insert");
         s.control.carry=link?1:0;
         // The fixed H3 tail conditions on audio too. A new line or a
         // listening shot must not inherit the previous speaker's syllables.
@@ -228,5 +253,5 @@ const directorPlan = (() => {
     p.prompt=parts.join(" || ");
     p.longform={window,overlap,follow:false,match_grade:true};
   }
-  return {nativeTake,instruction,decode,editSequence,timeline,distribute,conflictingCamera,markdown};
+  return {matchReturn,nativeTake,instruction,decode,editSequence,timeline,distribute,conflictingCamera,markdown};
 })();
