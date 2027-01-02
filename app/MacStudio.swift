@@ -4,6 +4,59 @@ import Metal
 import UniformTypeIdentifiers
 
 final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    // The web view can redeem only the most recent native selection. The
+    // absolute source path travels directly to this app's loopback service.
+    private let relayKey = UUID().uuidString
+    private var relaySelection: (String,URL)?
+    private func relayFile(_ message:WKScriptMessage,_ reply:@escaping(Any?,String?)->Void) {
+        guard message.frameInfo.isMainFrame, let endpoint=endpoint, web.url==endpoint,
+              message.frameInfo.request.url==endpoint, let action=message.body as? String else {
+            reply(nil,"Invalid file request");return
+        }
+        if action=="choose" {
+            relaySelection=nil
+            let panel=NSOpenPanel()
+            panel.allowedContentTypes=["mp4","mov","m4v","webm","mkv","avi"].compactMap{UTType(filenameExtension:$0)}
+            panel.allowsMultipleSelection=false
+            panel.canChooseDirectories=false
+            panel.message=InterfaceLanguage.current == .english
+                ? "Save a separate upscaled video beside the original and in the gallery."
+                : "强化后另存到原视频所在目录，同时保留作品库副本。"
+            panel.beginSheetModal(for:window){ result in
+                guard result == .OK, let url=panel.url else {reply(nil,nil);return}
+                guard let info=try? url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey]),
+                      info.isRegularFile == true,info.isSymbolicLink != true,let bytes=info.fileSize else {
+                    reply(nil,"Invalid video file");return
+                }
+                let key=UUID().uuidString
+                self.relaySelection=(key,url)
+                reply(["key":key,"name":url.lastPathComponent,"size":bytes],nil)
+            }
+            return
+        }
+        guard let (key,url)=relaySelection,key==action,
+              let port=endpoint.port,let body=try? JSONEncoder().encode(["source":url.path]) else {
+            reply(nil,"Select the video again");return
+        }
+        relaySelection=nil
+        var req=URLRequest(url:endpoint.appendingPathComponent("api/relay-import"))
+        req.httpMethod="POST"
+        req.timeoutInterval=300
+        req.httpBody=body
+        req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        req.setValue("http://127.0.0.1:\(port)",forHTTPHeaderField:"Origin")
+        req.setValue(relayKey,forHTTPHeaderField:"X-Stargate-Picker")
+        URLSession.shared.dataTask(with:req){ data,response,error in
+            DispatchQueue.main.async {
+                guard let data=data,(response as? HTTPURLResponse)?.statusCode==200,
+                      let result=try? JSONDecoder().decode([String:String].self,from:data) else {
+                    reply(nil,error?.localizedDescription ?? "无法导入视频，请检查原文件和可用空间 / Check source and free space")
+                    return
+                }
+                reply(result,nil)
+            }
+        }.resume()
+    }
     private let bundleContainer = Bundle.main.bundleURL.deletingLastPathComponent()
     private(set) lazy var root = ProjectFolders.suggestedRoot(container:bundleContainer)
     let service = Process()
@@ -117,6 +170,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         let config=WKWebViewConfiguration()
         installPreferences(in:config.userContentController)
         config.userContentController.add(self,name:"folders")
+        config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"relayFile")
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"modelPicker")
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"videoDraft")
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"inspirationExport")
@@ -202,6 +256,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
         }
         env["STARGATE_GPU"]=MTLCreateSystemDefaultDevice()?.name ?? "Metal unavailable"
         env["STARGATE_RAM"]=String(ProcessInfo.processInfo.physicalMemory)
+        env["STARGATE_RELAY_KEY"]=relayKey
         service.environment=env
         service.terminationHandler={ _ in
             let reason=String(data:err.fileHandleForReading.readDataToEndOfFile(),encoding:.utf8) ?? ""
@@ -295,6 +350,7 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage,
                                replyHandler:@escaping(Any?,String?)->Void) {
         // Never inject a private draft into document-start scripts or expose it to other pages.
+        if message.name=="relayFile" {relayFile(message,replyHandler);return}
         if message.name=="videoPresetExport" {
             guard message.frameInfo.isMainFrame, let endpoint=endpoint, web.url==endpoint,
                   message.frameInfo.request.url==endpoint, let text=message.body as? String,

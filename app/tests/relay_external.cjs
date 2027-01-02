@@ -39,5 +39,27 @@ async function choose(name){
   }
   onImport=()=>target="local";await choose("race.mp4");
   assert.match(errors.at(-1),/Environment changed/);assert.equal(jobs.length,6);
+  // Native picker: only a one-use token reaches job submission, never a path.
+  const nativeDom=new JSDOM('<html lang="zh"><span id="histCount"></span></html>',{runScripts:"outside-only"});
+  const n=nativeDom.window;
+  let posted=null;
+  Object.assign(n,{
+    $:k=>n.document.getElementById(k),state:{serviceReady:true,activeJobs:[]},
+    toast(){},confirm:()=>true,addGenPlaceholder(){},startJobPolling(){},
+    webkit:{messageHandlers:{relayFile:{postMessage:async action=>action==="choose"?
+      {key:"opaque",name:"movie.mp4",size:100}:{ticket:"grant",path:id}}}},
+    videoCloud:{selectionKey:()=>"local",publicTarget:()=>({provider:"local"}),
+      submit:async b=>{posted=b;return {job_id:"ok"}}}
+  });
+  n.eval(src.slice(src.indexOf("async function queueRelayVideo"),src.indexOf('bindExternalRelay();')+20));
+  n.$("relayOutput").value="4K";
+  await n.$("relayExternal").onclick();
+  assert.equal(posted.relay_ticket,"grant");
+  assert.equal(posted.params.relay_output,"4K");
+  assert.equal(posted.params.source_video,id);
+  assert.ok(!JSON.stringify(posted).includes("movie.mp4"));
+  assert.equal(await n.reselectRelay(id),"grant");
+  await assert.rejects(n.reselectRelay("other"),/不匹配/);
+  nativeDom.window.close();
   console.log("PASS external picker, cancel, validation, local/cloud and selection guard");
 })().catch(e=>{console.error(e);process.exitCode=1});

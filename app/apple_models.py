@@ -230,6 +230,10 @@ def encode(dest,blocks,audio=None,relay_size=None):
                 cmd+=['-movflags','+faststart',str(video_path)]
                 proc=sp.Popen(cmd,stdin=sp.PIPE)
             for f in frames:
+                if f.dtype==torch.uint8:
+                    proc.stdin.write(f.numpy().tobytes())
+                    n+=1
+                    continue
                 require(bool(torch.isfinite(f).all()),'模型输出非有限值')
                 proc.stdin.write((f.detach().cpu().float().clamp(0,1)*255).round().byte().numpy().tobytes())
                 n+=1
@@ -249,30 +253,69 @@ def encode(dest,blocks,audio=None,relay_size=None):
 
 def upscale(s,dest):
     from pipeline import relay_probe
+    import relay_local as local
     info,seconds,a=relay_probe(s['source'])
     w,h=info['width'],info['height']
-    print('STAGE RelayVSR · 载入原版模型及 Flash 解码器')
-    model=getmodel(s['relay'])
-    decoder=vae(s['decoder'])
-    def render():
-        # Long clips share a boundary key frame to bound unified memory.
-        count=max(1,min(6,12000000//(15*w*h)))*15
-        batch=[]
-        offset=0
-        def block():
-            x=torch.stack(batch).float().div_(255)
-            print(f'STAGE RelayVSR · {offset+1}–{offset+len(x)} 帧')
-            y=relay(x,model,decoder,s['seed']+offset)
-            require(tuple(y.shape)==(len(x),2*h,2*w,3),'RelayVSR 返回尺寸不符合 2×')
-            return y
-        for frame in read_frames(s['source'],math.ceil(seconds*24)+2,w,h):
-            batch.append(frame)
-            if len(batch)==count+1:
-                yield block()[:-1]
-                offset+=count
-                batch=batch[-1:]
-        if batch:yield block()
-    encode(dest,render(),s['source'] if a else None,s.get('relay_size'))
+    total=max(1,round(seconds*24))
+    size=s.get("relay_size",[w*2,h*2])
+    # The eager kernel's score budget is per head. Keep every attention
+    # mask small even when the source is already 1080p or larger.
+    if not args.cpu:
+        from comfy_kitchen.backends.eager import na
+        na.NA_SCORE_BUDGET=min(na.NA_SCORE_BUDGET,1<<19)
+    print(f'STAGE RelayVSR · 检查分段 · {total} 帧',flush=True)
+    model=decoder=None
+    limit=288
+    def trim():
+        gc.collect()
+        if not args.cpu:
+            torch.mps.synchronize()
+            torch.mps.empty_cache()
+    def render_part(batch,count,offset,tmp,cache):
+        nonlocal limit,model,decoder
+        if model is None:
+            print('STAGE RelayVSR · 载入原版模型及 Flash 解码器',flush=True)
+            model=getmodel(s['relay'])
+            decoder=vae(s['decoder'])
+        def infer(frames,x,y,end_x,end_y,keep):
+            tile=torch.stack([f[y:end_y,x:end_x] for f in frames]).float().div_(255)
+            result=relay(tile,model,decoder,s['seed']+offset)
+            require(tuple(result.shape)==(len(frames),2*(end_y-y),2*(end_x-x),3),'RelayVSR 返回尺寸不符合 2×')
+            pixels=result[:keep].detach().cpu().float()
+            require(torch.isfinite(pixels).all().item(),'超分输出非有限值')
+            return pixels.clamp_(0,1).mul_(255).round_().byte().numpy()
+        def report(i,tiles):
+            if i:trim()
+            def status(v,steps,*unused,**kw):
+                trim_if_requested()
+                if steps==1 and v:return
+                if v in (0,1,steps) or v%5==0:
+                    # Start on a clean line after tqdm's carriage return.
+                    label=f"第 {offset//local.SPAN+1} 段 · 块 {i+1}/{tiles}"
+                    fraction=0
+                    if steps>1:
+                        decode=steps==len(batch)
+                        label+=f" · {'解码' if decode else '推理'} {v}/{steps}"
+                        fraction=(0.1+0.9*v/steps) if decode else 0.1*v/steps
+                    progress=min(9999,int(10000*(offset+count*(i+fraction)/tiles)/total))
+                    print(f'\nPROGRESS RelayVSR · {label} {progress}/10000',flush=True)
+            comfy.utils.set_progress_bar_global_hook(status)
+            status(0,1)
+        while True:
+            try:
+                pixels=local.render_tiles(batch,count,infer,report,limit,cache)
+                break
+            except RuntimeError as exc:
+                if args.cpu or limit<=192 or "out of memory" not in str(exc).lower():raise
+                cache.clear()
+                limit=224 if limit>224 else 192
+                print(f'STAGE RelayVSR · 内存不足，当前段改用 {limit}px 分块重试',flush=True)
+            trim()
+        trim()
+        # Stream uint8 frames rather than expanding the whole UHD window to float.
+        encode(tmp,(torch.from_numpy(frame[None]) for frame in pixels),relay_size=size)
+    frames=read_frames(s['source'],total+2,w,h)
+    local.run(s,dest,frames,total,size,a,render_part)
 
 def free():
     mm.unload_all_models()

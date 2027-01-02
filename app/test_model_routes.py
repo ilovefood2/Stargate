@@ -43,11 +43,12 @@ class ModelRoutes(unittest.TestCase):
              patch.object(mp,"read",return_value={}),patch.dict(mp.DEFAULTS,{k:Path(tmp)/k for k in ("relay","decoder")}):
             clip=Path(tmp)/("c"*32+".mp4")
             clip.write_bytes(b"fixture")
-            req=dict(params=dict(mode="viggle_2x",source_video=clip.name,seed=12))
+            req=dict(params=dict(mode="viggle_2x",source_video=clip.name,seed=12),relay_ticket="LOCAL_ONLY_GRANT")
             cfg=dict(provider="hyperstack",gpu="H100",profile="workbench",cache=True)
             info=dict(width=1920,height=1080,side_data_list=[dict(rotation=90)])
             with patch.object(jobs.g,"probe",return_value=(info,5,True)):
                 spec=wb.resolve(req,cfg)
+                self.assertNotIn("LOCAL_ONLY_GRANT",str(spec))
                 self.assertEqual((spec["slot"],spec["width"],spec["height"]),("relay",2160,3840))
                 self.assertEqual(spec["weights"],dict(base=wb.CATALOG["relay"],video=wb.CATALOG["decoder"]))
                 self.assertEqual(spec["source"],str(clip.resolve()))

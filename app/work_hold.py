@@ -48,6 +48,7 @@ def sources(body):
         candidates.append(p["sheet_resume"]+".png")
     if p.get("mode") in ("metal_scale", "viggle_2x"):
         candidates.append(p.get("source_video"))
+        if isinstance(p.get("relay_resume"),str):candidates.append(p["relay_resume"]+".mp4")
     for field, key in (("take_edit","source"), ("take_import","library")):
         if isinstance(body.get(field),dict):
             candidates.append(body[field].get(key))

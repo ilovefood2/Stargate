@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix="stargate-ux-smoke-") as tmp:
     root=Path(tmp)/"project"
     home=Path(tmp)/"home"
     root.mkdir();home.mkdir()
-    env=dict(os.environ,HOME=str(home),HF_HOME=str(home/"hf"),STARGATE_RAM=str(48*1024**3),STARGATE_GPU="Fixture")
+    env=dict(os.environ,STARGATE_RELAY_KEY="native-fixture",HOME=str(home),HF_HOME=str(home/"hf"),STARGATE_RAM=str(48*1024**3),STARGATE_GPU="Fixture")
     with tempfile.TemporaryFile(mode="w+") as log:
         proc=subprocess.Popen(["/usr/bin/python3","-ISBu",str(server),str(root)],cwd=root,env=env,
                               stdout=subprocess.PIPE,stderr=log,text=True)
@@ -40,6 +40,19 @@ with tempfile.TemporaryDirectory(prefix="stargate-ux-smoke-") as tmp:
             assert api("system")["ok"]
             assert b'workbench_ux.css' in get("index.html")
             script=get("app.js").decode()
+            assert 'relayStatus' in script and 'relayFile' in script
+            clip=Path(tmp)/"fixture.mp4"
+            clip.write_bytes(b"test input for file picker")
+            req=urllib.request.Request(url+"api/relay-import",data=json.dumps(dict(source=str(clip))).encode(),
+                                       headers={"Origin":url.rsplit("/",2)[0],"Content-Type":"application/json"})
+            try:urllib.request.urlopen(req,timeout=5)
+            except urllib.error.HTTPError as exc:assert exc.code==400
+            else:raise AssertionError("untrusted file path accepted")
+            req.add_header("X-Stargate-Picker","native-fixture")
+            with urllib.request.urlopen(req,timeout=6) as response:
+                token=json.load(response)
+                assert set(token)=={"path","ticket"} and str(clip) not in str(token)
+                assert (root/"StargateRuntime"/"uploads"/token["path"]).read_bytes()==clip.read_bytes()
             assert 'workspaceTools' in script and 'loadCatalog' in script
             assert 'id="imRecoveryActions"' not in script
             assert 'id="imRecovery"' in script and 'id="imReviewRecovery"' in script

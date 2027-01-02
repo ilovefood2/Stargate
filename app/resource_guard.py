@@ -90,20 +90,28 @@ class ImagePressure:
         return ""
 
 # Preserve the more conservative MPS/Viggle limits.
-def decision(foot,space,baseline,now,initial_space):
+def decision(foot,space,baseline,now,initial_space,*,relay=False):
     disk=disk_reason(space,initial_space)
     if disk:return disk
     if foot>20*GiB:return "单进程内存占用超过 20 GiB"
     if now[1]-baseline[1]>256*(1<<20):return "系统已开始大量交换内存"
     # Count free and inactive pages separately from compressor growth. Loading
     # clean, memory-mapped weights can compress idle apps with spare RAM left.
-    if now[0]-baseline[0]>6*GiB:return "压缩内存增加超过 6 GiB"
+    level=pressure_level() if relay else None
+    if level==CRITICAL:return "macOS 内存压力已达危急级别"
+    # The external Relay worker maps ~5 GiB of clean weights. Allow extra
+    # compression only while the system is healthy, with no swap activity.
+    if now[0]-baseline[0]>6*GiB:
+        if not (level==NORMAL and now[1]==baseline[1] and now[3]>=10*GiB and
+                foot<12*GiB and now[0]-baseline[0]<=9*GiB):
+            return "压缩内存增长过多，资源保护已停止任务"
     if now[0]-baseline[0]>3*GiB and now[3]<10*GiB:return "压缩内存快速增加，且可回收内存不足 10 GiB"
     if now[2]-baseline[2]>16*GiB or now[3]<5*GiB:return "系统可回收内存过低"
     return ""
 
 class Budget:
-    def __init__(self,root,report=None,*,image=False):
+    def __init__(self,root,report=None,*,image=False,relay=False):
+        self.relay=relay
         self.root=root
         self.report=report
         self.initial_space=shutil.disk_usage(root).free
@@ -147,7 +155,7 @@ class Budget:
                 if self.image:
                     cause=disk_reason(space,self.initial_space) or cause or self.image.limit_reason(used)
                 else:
-                    cause=decision(used,space,self.baseline,measured,self.initial_space)
+                    cause=decision(used,space,self.baseline,measured,self.initial_space,relay=self.relay)
             except Exception as e:
                 cause="资源监控不可用 "+str(e)
             if not cause and self.report and now>=next_report:

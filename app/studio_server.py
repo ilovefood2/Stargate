@@ -7,6 +7,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 if __name__=="__main__":os.chdir(sys.argv[1])
 import work_hold, fcntl
 from contextlib import ExitStack
+PICKER_KEY=os.environ.pop("STARGATE_RELAY_KEY","")
+import relay_files
 import jobs as j
 import takes
 import model_paths as mp
@@ -195,7 +197,8 @@ def job_status(k):
             return dict(status="unavailable",owned=False,error="当前工作台无法读取该任务状态，请在任务管理或原工作台核对。")
         data=t.copy()
         data["owned"]=True
-        for key in ("_hold","_fds","relay_cloud"):data.pop(key,None)
+        data.pop("_publishing",None)
+        for key in ("_hold","_fds","relay_cloud","_relay_grant","_relay_output"):data.pop(key,None)
         if t["status"]=="done" and k in running:
             data.update(status="running",note="正在准备后续任务",step=None,total=None)
             data.pop("finished",None)
@@ -235,7 +238,7 @@ def job_status(k):
 def cancel(k):
     with guard:
         t=tasks.get(k)
-        if not t or t["status"] not in ("queued","running"):return False
+        if not t or t["status"] not in ("queued","running") or t.get("_publishing"):return False
         if t["status"]=="queued":release_holds(t)
         (HISTORY/k/".cancelled").touch(exist_ok=True)
         t.update(status="cancelled",error="已取消",finished=time.monotonic())
@@ -260,6 +263,7 @@ def cancel(k):
         return True
 
 def release_holds(task):
+    task.pop("_relay_grant",None)
     hold=task.pop("_hold",None)
     task.pop("_fds",None)
     if hold:hold.close()
@@ -313,9 +317,11 @@ def admit(body,timing,spec,ticket,names,fds,holds):
     require(len(active())<8,"队列已满")
     image=spec["mode"]=="image"
     if image:require(not any(tasks[k].get("image") for k in active()),"已有图片任务，请等待完成")
+    grant=relay_files.claim(body)
     k=time.strftime("%Y%m%d-%H%M%S-")+uuid.uuid4().hex[:8]
     dest=HISTORY/k
     dest.mkdir()
+    if grant:relay_files.record(dest,dict(original=grant[2]))
     fds.append(holds.enter_context(work_hold.hold(dest,exclusive=True)))
     settings=dict(body["params"],model=body.get("model",""),backend=spec["backend"])
     for key in tuple(settings):
@@ -361,6 +367,8 @@ def admit(body,timing,spec,ticket,names,fds,holds):
     (dest/"job.json").write_text(json.dumps(settings,ensure_ascii=False,indent=2))
     tasks[k]=dict(image=image,backend=spec["backend"],live_preview=bool(spec.get("live_preview")),status="queued",note="排队中",progress=0,queued_at=time.monotonic())
     tasks[k].update(_fds=tuple(fds),_hold=holds.pop_all())
+    if spec["mode"] in ("viggle_2x","metal_scale"):tasks[k]["upscale"]=True
+    if grant:tasks[k]["_relay_grant"]=grant
     if spec["backend"]=="cloud":
         tasks[k].update(cloud=True,provider=spec["cloud"]["provider"],web_runtime=bool(spec["cloud"].get("web")),colab=spec["cloud"]["provider"]=="colab",cloud_rate=spec["cloud"]["rate"],
                         cloud_unit="CU" if spec["cloud"]["provider"]=="colab" else "USD")
@@ -482,6 +490,24 @@ def worker():
                             print(line,file=log,flush=True)
                             stage(t,line)
                         if not t["image"] and line.startswith(("PROGRESS ","STAGE ")):update_waiting_logs()
+            with guard:
+                grant=t.pop("_relay_grant",None)
+                publish=grant and not proc.returncode and (dest/"video.mp4").is_file() and t["status"]!="cancelled"
+                if publish:t.update(_publishing=True,note="保存到原视频目录",progress=99)
+            if publish:
+                receipt=dict(original=grant[2])
+                try:
+                    receipt["saved"]=relay_files.save(grant,dest/"video.mp4",body["params"].get("relay_output","2x"))
+                except (OSError,ValueError):
+                    receipt["warning"]="未能写入原目录，已保留作品库成片，请另存为。"
+                try:
+                    relay_files.record(dest,receipt)
+                except OSError:note("无法记录外部视频保存状态")
+                with guard:
+                    t.update(relay_file=receipt)
+                    if receipt.get("saved"):
+                        t["_relay_output"]=grant[0]/receipt["saved"]
+                        t["can_reveal_relay"]=True
             with guard:
                 if t.get("cloud"):
                     try:
@@ -792,6 +818,10 @@ class Handler(BaseHTTPRequestHandler):
                 require(self.headers.get_content_type()=="application/json" and 0<size<=inspiration.LIMIT+4096,
                         "灵感库请求格式无效或超过 8 MiB")
                 return inspiration.save(RT/"ui",json.loads(self.rfile.read(size)),j.media)
+            if key=="relay-import":
+                require(PICKER_KEY and secrets.compare_digest(self.headers.get("X-Stargate-Picker",""),PICKER_KEY)
+                        and 0<size<=16384,"请选择外部视频")
+                return relay_files.register(json.loads(self.rfile.read(size))["source"],assets)
             if key=="upload":
                 group=params.get("group",[""])[0]
                 return assets.receive(self.rfile,size,params.get("ext",[""])[0],

@@ -1190,6 +1190,7 @@ async function pollVideoRound(){
       continue;
     }
     if (!state.activeJobs.includes(e)) continue;
+    if(t.upscale||t.owned===false)globalThis.updateUpscaleStatus?.(e,t);
     if(t.owned===false||t.status==="unavailable"||(t.status==="error"&&t.error==="任务不存在")){
       const message=document.documentElement.lang==="en"?"This window cannot read the job status. Check Tasks or the original window; no job was resubmitted.":"当前窗口无法读取该任务状态，请核对任务管理或原工作台；没有重新提交任务。";
       forgetVideoJob(e,{status:"unavailable",error:message});
@@ -1238,7 +1239,9 @@ async function pollVideoRound(){
           addGenPlaceholder(child, (t.face_job?"Face · ":"RelayVSR 2× · ") + e);
         }
         handleResult(t);
-        if(t.face_error)toast(t.face_error,"error");
+        if(t.relay_file?.saved)toast((document.documentElement.lang==="en"?"Saved beside original · ":"已存到原视频目录 · ")+t.relay_file.saved,"success");
+        else if(t.relay_file?.warning)toast(t.relay_file.warning,"error");
+        else if(t.face_error)toast(t.face_error,"error");
         else if(t.face_job)toast("原片已保留，自动修脸已排队","success");
         else if (t.relay_error) toast(t.relay_error, "error");
         else if (child) toast("已保留二采成片，RelayVSR 2× 已排队", "success");
@@ -1499,15 +1502,15 @@ async function loadHistory() {
   }
 }
 
-async function queueRelayVideo(source,output="2x") {
+async function queueRelayVideo(source,output="2x",ticket) {
   const params={mode:"viggle_2x",source_video:source,seed:-1};
   if(output!=="2x")params.relay_output=output;
-  const job=await videoCloud.submit({params});
+  const job=await videoCloud.submit(ticket?{params,relay_ticket:ticket}:{params});
   if (!job?.job_id) throw Error(job?.error || "RelayVSR · "+(document.documentElement.lang==="en"?"Could not queue":"提交失败"));
   state.activeJobs.push(job.job_id);
   addGenPlaceholder(job.job_id, "RelayVSR · "+(output==="2x"?"2×":output));
   startJobPolling();
-  toast("已加入放大队列","success");
+  toast(document.documentElement.lang==="en"?"Queued · See Upscale status":"已加入放大队列 · 可查看强化状态","success");
 }
 
 function bindExternalRelay() {
@@ -1531,12 +1534,26 @@ function bindExternalRelay() {
   }
   label();
   new MutationObserver(label).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
-  button.onclick=()=>{
+  const native=window.webkit?.messageHandlers?.relayFile;
+  button.onclick=async()=>{
     if(!state.serviceReady)return toast("本地服务尚未就绪，请稍候再试","error");
-    picker.click();
+    if(!native)return picker.click();
+    try{await selected(await native.postMessage("choose"))}
+    catch(e){toast(e.message,"error")}
   };
-  picker.onchange=async()=>{
+  picker.onchange=()=>{
     const file=picker.files[0];picker.value="";
+    return selected(file);
+  };
+  window.reselectRelay=async id=>{
+    if(!native)throw Error(tr("请从 Mac 应用重新选择视频","Select the file in the Mac app"));
+    const file=await native.postMessage("choose");
+    if(!file)throw Error(tr("已取消选择原视频","File selection cancelled"));
+    const imported=await native.postMessage(file.key);
+    if(imported.path!==id)throw Error(tr("源视频不匹配，未提交","Source video does not match. Nothing queued."));
+    return imported.ticket;
+  };
+  async function selected(file){
     if(!file||button.disabled)return;
     if(!/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(file.name)||!file.size||file.size>2**31)
       return toast(tr("请选择不超过 2 GiB 的视频文件","Choose a video up to 2 GiB")+" · "+picker.accept,"error");
@@ -1547,15 +1564,17 @@ function bindExternalRelay() {
     const output=size.value,hosted=target.provider==="deepinfra";
     const description=output==="2x"?"":size.selectedOptions[0].textContent+
       tr(" · 超分后等比缩放，竖屏自动适配，不裁切。"," · Fit after upscaling, portrait supported, no cropping.")+"\n";
+    const save=native?tr("成片另存到原视频所在文件夹，也保留在作品库。","Save a new file beside the original and keep a gallery copy."):
+      tr("浏览器仅保存到作品库。","Browser mode saves to the gallery only.");
     if(!window.confirm((hosted?"DeepInfra LTX Upscale":"RelayVSR 2×")+" · "+device+"\n"+file.name+"\n"+description+
-      tr("输入上限 "+limit+" / 120 秒。导入本机素材库，另存 24 fps 成片到作品库，原文件不变。",
-         "Up to "+limit+" / 120 s. Import locally and save a separate 24 fps gallery video. The original stays unchanged.")+
+      tr("输入上限 "+limit+" / 120 秒。导入本机素材库，输出 24 fps。",
+         "Up to "+limit+" / 120 s. Import locally at 24 fps.")+"\n"+save+
       (cloud?tr("\n下一步核对云端任务，确认后才上传。","\nReview the cloud job before any remote upload."):"")))return;
     button.disabled=true;label();
     try{
-      const source=await uploadRefFile(file);
+      const imported=native?await native.postMessage(file.key):{path:await uploadRefFile(file)};
       if(key!==videoCloud.selectionKey())throw Error(tr("运行环境已改变，未提交。请重新选择视频。","Environment changed. Nothing queued. Select the file again."));
-      await queueRelayVideo(source,output);
+      await queueRelayVideo(imported.path,output,imported.ticket);
     }catch(error){toast(error.message,"error")}
     finally{button.disabled=false;label()}
   };

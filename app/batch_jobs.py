@@ -1,6 +1,6 @@
 """Inspect local history and operate only on explicitly selected job IDs."""
 import re, os
-import work_hold
+import work_hold, relay_files, relay_local
 from pipeline import require
 
 ID = re.compile(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{8}")
@@ -60,8 +60,18 @@ def read(s,key):
              prompt=str(meta.get("prompt",""))[:420],model=str(meta.get("model") or meta.get("image_label") or "")[:160],
              seed=meta.get("seed"),seconds=meta.get("seconds"),steps=meta.get("steps"),
              name=key+suffix if has and status not in LIVE else "",retry=retry,error=str(error)[:400])
-    for field in ("progress","note","step","total","elapsed","ahead","waiting_for","release_warning","released","progress_age","video_step_average","video_sampling_left"):
+    for field in ("can_reveal_relay","progress","note","step","total","elapsed","ahead","waiting_for","release_warning","released","progress_age","video_step_average","video_sampling_left"):
         if field in job:row[field]=job[field]
+    if mode=="viggle_2x":
+        row["external"]=bool(relay_files.MEDIA.fullmatch(str(meta.get("source_video",""))))
+        row["relay_file"]=relay_files.receipt(folder) or job.get("relay_file",{})
+        row["relay_output"]=meta.get("relay_output","2×")
+        row["model"]="LTX Upscale" if provider=="deepinfra" else "RelayVSR"
+        if status!="done":
+            idx=relay_local.read_index(folder)
+            if type(idx.get("frames")) is int and type(idx.get("total")) is int:
+                row.update(saved_frames=idx["frames"],total_frames=idx["total"])
+                if isinstance(idx.get("tiles"),dict):row["saved_tiles"]=len(idx["tiles"])
     return row,meta
 
 def listing(s):
@@ -81,6 +91,9 @@ def retry_recipe(s,key):
     params={k:v for k,v in meta.items() if k not in EXCLUDE and not k.startswith("_")}
     # The destination and any new spending ticket must come from the open workbench.
     if row["image"]:params.pop("image_path",None)
+    if row["mode"]=="viggle_2x":
+        params.pop("relay_resume",None)
+        if (row.get("saved_frames") or row.get("saved_tiles")) and row["provider"]=="local":params["relay_resume"]=key
     if "seconds" in params:params["duration_mode"]="manual"
     return dict(provider=row["provider"],image=row["image"],body=dict(model=meta.get("model",""),params=params))
 
@@ -106,6 +119,15 @@ def command(s,body):
             s.update_waiting_logs()
         return dict(paused=s.queue_paused)
     if action=="recipe":return retry_recipe(s,body.get("id"))
+    if action=="reveal-relay":
+        # Only the native selection and completed copy can supply a path.
+        with s.guard:
+            task=s.tasks.get(body.get("id"),{})
+            path=task.get("_relay_output")
+            require(task.get("status")=="done" and path and not path.is_symlink() and path.is_file(),
+                    "原目录中的成片不可用，请在作品库查看")
+        s.sp.run(["/usr/bin/open","-R",str(path)],check=True,timeout=10)
+        return dict(ok=True)
     require(action in ("cancel","trash"),"批量操作无效")
     items=body.get("items")
     require(type(items) is list and 0<len(items)<=128,"每次请选择 1–128 项")

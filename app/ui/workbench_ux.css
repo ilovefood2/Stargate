@@ -98,7 +98,7 @@ html:lang(en) #modeGroup{grid-template-columns:repeat(3,minmax(0,1fr))}
 .empty-state p{font-size:14px;color:var(--text);font-weight:550;margin-bottom:7px}
 .relayExternalGroup{display:inline-flex;align-items:center;gap:3px;max-width:100%;flex-wrap:wrap}
 #relayOutput{width:auto;max-width:100%;margin:0;font-size:12px}
-#relayExternal{color:var(--accent-text);white-space:nowrap}
+#relayStatus,#relayExternal{color:var(--accent-text);white-space:nowrap}
 .history-head{padding:7px 12px 4px;flex-wrap:wrap;gap:6px;align-items:center}
 .history-strip{padding:6px 12px}
 .hist-card:is(:hover,:focus-within) .hist-actions{opacity:1}

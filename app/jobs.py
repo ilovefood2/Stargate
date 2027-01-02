@@ -1,6 +1,6 @@
 """Resolve only local catalog entries and private media IDs into worker inputs."""
 from pathlib import Path
-import sys, re, os, json, secrets, math, tempfile, signal, subprocess, stat, threading
+import sys, re, os, json, secrets, math, tempfile, signal, subprocess, stat, threading, shutil
 from contextlib import nullcontext
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import pipeline as g
@@ -253,6 +253,10 @@ def resolve(data, *, remote=False, cloud_sheet=False):
     spec=dict(mode=mode,seed=seed,quality=quality,crf=crf)
     if mode=="viggle_2x":
         source=relay_source(p["source_video"])
+        if "relay_resume" in p:
+            require(not remote and isinstance(p["relay_resume"],str) and
+                    re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{8}",p["relay_resume"]),"请在本机恢复超分任务")
+            spec["relay_resume"]=p["relay_resume"]
         if "relay_output" in p:
             info,_,_=g.relay_probe(source)
             spec["relay_size"]=g.relay_size(p["relay_output"],info["width"],info["height"])
@@ -951,7 +955,7 @@ def work(data,dest):
             config=Path(scratch)/"request.json"
             config.write_text(json.dumps(s))
             from resource_guard import Budget
-            budget=Budget(ROOT)
+            budget=Budget(ROOT,relay=s["mode"]=="viggle_2x")
             stages=("relay",) if s["mode"]=="viggle_2x" else ("condition","sample","decode")
             for stage in stages:
                 g.check_stop()
@@ -964,6 +968,9 @@ def work(data,dest):
         if s.get("dub_copy") or s["mode"]=="viggle_2x" or (s["quality"]=="native" and s["mode"]=="viggle" and not s.get("swap")):
             require(g.probe(source)[0],"未生成有效视频")
             os.link(source,dest/"video.mp4")
+            if s["mode"]=="viggle_2x":
+                import relay_local
+                shutil.rmtree(dest/relay_local.PARTS,ignore_errors=True)
         else:g.export(source,dest/"video.mp4",s["quality"],s.get("seconds") or g.probe(source)[1],s.get("soundtrack"),mute=s.get("mute",False),crf=s.get("crf",14),
                       keep_end=s["mode"]=="flf2v" and not s.get("longform"),timeline=bool(s.get("portable_timeline")))
 if __name__=="__main__":
