@@ -1,8 +1,8 @@
-"""LTX-2.5 official native DistilledPipeline for reviewed Hyperstack jobs.
+"""LTX-2.5 official native DistilledPipeline for local and reviewed cloud jobs.
 
 Weights are gated. Never call a model download API, pass credentials, or
 substitute a checkpoint. Run the public inference code pinned to v1.6.3 in
-its own CUDA environment. No generated audio is returned.
+its own device environment. No generated audio is returned.
 """
 import hashlib
 import contextlib
@@ -184,7 +184,23 @@ def sampler_progress(samplers):
     try:yield
     finally:samplers.tqdm=original
 
-def render(part,paths,root):
+def run_local(job,root,folder):
+    # Local installations are offline. Both the exact gated manifest and
+    # the local verification stamp must still match at worker launch.
+    import torch
+    import video_models as vm
+    if not torch.backends.mps.is_available():raise RuntimeError("MPS unavailable")
+    verify_manifest(job)
+    if not vm.snapshot_state(MODEL,folder)[1]:raise ValueError("LTX snapshot changed")
+    part=job["parts"][0]
+    validate(part)
+    if not all(importlib.metadata.version(k)=="1.6.3" for k in ("ltx-core","ltx-pipelines")):
+        raise RuntimeError("LTX 2.5 needs ltx-core and ltx-pipelines 1.6.3")
+    paths={k:str(vm.safe_file(folder,name)) for k,name in COMPONENTS.items()}
+    render(part,paths,root,device="mps")
+
+
+def render(part,paths,root,device="cuda"):
     import torch
     from ltx_pipelines.distilled import DistilledPipeline
     from ltx_pipelines.utils.model_paths import ModelPaths
@@ -207,7 +223,7 @@ def render(part,paths,root):
     upsampler=components.pop("spatial_upsampler_path")
     stage("Load LTX 2.5 native pipeline")
     pipeline=DistilledPipeline(ModelPaths.from_split(**components),upsampler,loras=(),
-                               device=torch.device("cuda"),quantization=None,
+                               device=torch.device(device),quantization=None,
                                offload_mode=OffloadMode(part["ltx25_offload"]))
     stage("LTX 2.5 encode and sample 8 plus 3")
     with torch.inference_mode(),sampler_progress(samplers):

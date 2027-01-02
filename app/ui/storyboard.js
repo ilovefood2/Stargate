@@ -117,6 +117,7 @@ const stargateBoard = (() => {
         (get("keyframes")||get("carry")) ? false : null;
       row.pass = options.has("passthrough") && !off(get("passthrough"));
       row.seed = get("seed") ?? "";
+      if(options.has("acting")&&!off(get("acting")))row.acting=true;
       if(options.has("reframe")){
         const raw=get("reframe");
         if(!/^\d+(,\d+){8}$/.test(raw)||row.pass)fail("请检查 @reframe，原片直出不支持数字构图","Check @reframe. Passthrough shots cannot be reframed.");
@@ -189,7 +190,7 @@ const stargateBoard = (() => {
       if (field && !/^(picture|image|音乐|图像)$/i.test(field[1]) &&
           !/^@(audio|音频|video|视频|图片)\s+\d+\s*[^\s,，;；、\d]/i.test(bare)) {
         const key = aliases.get(field[1]) || field[1].toLowerCase(), value = field[2].trim();
-        if (["range","pictures","video","sound","passthrough","seed","first","keyframes","carry","hold","aspect","face_mode","face_blur","face_mask","segment","reframe"].includes(key)) {
+        if (["range","pictures","video","sound","passthrough","seed","first","keyframes","carry","hold","aspect","face_mode","face_blur","face_mask","segment","reframe","acting"].includes(key)) {
           (part ? options : defaults).set(key, value);
         } else if (!(key === "continue" && off(value)) && !(key === "segment" && /^(whole|off|不分段|整段|关|关闭)$/i.test(value))) {
           warnings.add("@" + field[1]);
@@ -252,6 +253,7 @@ const stargateBoard = (() => {
   // Work on a snapshot. The global controls, references and draft remain untouched.
   function plan(row,base,seedOffset=0){
     const job=planShot(row,base,seedOffset);
+    if(row.acting&&!row.pass)job.acting=true;
     if(row.reframe){
       if(row.exact||row.pass)fail("原片直出和精确锚点分镜不能叠加数字构图","Exact or passthrough shots cannot be reframed.");
       job.reframe=cameraPath(row.reframe);
@@ -497,6 +499,7 @@ const stargateBoard = (() => {
       const lines=["===== FEIHOU_SHOT "+(i+1)+" =====","@range "+start+"-"+cursor];
       if (!(r.video??source)) lines.push("@video off");
       if (r.pass) lines.push("@passthrough on");
+      if (r.acting&&!r.pass) lines.push("@acting on");
       if (r.reframe) lines.push("@reframe "+cameraPath(r.reframe).join(","));
       if (r.pics) lines.push("@pictures "+(r.pics.join(",") || "none"));
       if (r.first) lines.push("@first "+r.first);
@@ -1523,15 +1526,20 @@ const stargateBoard = (() => {
     if(!scope)fail("分镜生成需要本机或已验证的固定节点","Choose local compute or a verified fixed node for storyboards.");
     return {base,scope,selection:videoCloud.selectionKey?.()};
   }
-  function beginDirection(click){
+  function beginDirection(click,series=false){
     const setup=directorSetup(),key=JSON.stringify(setup);
     const {base,scope}=setup;
     const local=scope.provider==="local"&&click?.isTrusted===true&&click.currentTarget===$("dirAuto");
     let used=false;
-    const ready=()=>!used&&JSON.stringify(directorSetup())===key;
+    const ready=()=>(series||!used)&&JSON.stringify(directorSetup())===key;
     const canContinue=supportsFrame(base)&&!base.params.guides?.some(g=>g.frame===0)&&
       (base.params.refs?.images?.length||0)<(base.params.vace_mode?3:9);
-    return {base,canContinue,async render(md){
+    const p=base.params;
+    const canTail=canContinue&&scope.provider==="local"&&["t2v","ref2v"].includes(p.mode)&&
+      p.sampler_name==="euler"&&!p.mute&&!p.soundtrack&&!p.guides?.length&&!p.control&&!p.refine&&!p.longform&&
+      p.local_render!=="mps"&&!p.reuse&&!p.save_steps&&!p.dials?.length&&!(p.cfg>1)&&!p.lora_mount&&!p.guidance_mode&&
+      p.width*p.height<=1344*768&&!/pika|hyperflow|remix/i.test(base.model+" "+(p.lora_name||""));
+    return {base,canContinue,canTail,async render(md,onAdmit,film){
       if(!ready())fail("导演编排期间工作台有变化，未提交。","Studio settings changed during planning. Nothing submitted.");
       used=true;
       const data=parse(md);
@@ -1539,6 +1547,9 @@ const stargateBoard = (() => {
         fail("自动分镜包含不支持的参数。","Unexpected parameters in the automatic storyboard.");
       const chosen=data.rows;
       const entries=chosen.map((r,i)=>({...plan(r,base,i),index:i,title:r.title,carry:r.carry||0}));
+      if(canTail&&film?.shots?.length===entries.length){
+        entries.forEach((e,i)=>directorPlan.nativeTake(e,film.shots[i],film.continuity));
+      }
       const ranges=entries.filter(e=>e.source&&(e.slice||e.params.mode==="viggle"));
       checking=true;syncImport();
       try{
@@ -1550,7 +1561,7 @@ const stargateBoard = (() => {
         const unchanged=()=>!batch&&!unresolved&&!state.submitting&&!state.catalogLoading&&!window.videoPresetPreview?.pending?.()&&
           JSON.stringify({base:videoDraft(true),scope:videoCloud.storyboardScope(),selection:videoCloud.selectionKey?.()})===key;
         if(!unchanged())fail("模型或节点已改变，未提交。","Model or node changed. Nothing submitted.");
-        return await reviewEntries(entries,chosen,true,false,null,{local,unchanged});
+        return await reviewEntries(entries,chosen,true,false,null,{local,unchanged,onAdmit});
       }finally{checking=false;syncImport()}
     }};
   }
@@ -1572,6 +1583,14 @@ const stargateBoard = (() => {
     }
     if(approvals===null){
       await batchPost({op:"discard",ticket:report.ticket});message(tr("已取消，未提交任务","Cancelled. Nothing submitted."));return;
+    }
+    if(director?.onAdmit){
+      try{
+        await director.onAdmit(request);
+        if(!director.unchanged())fail("工作台已变化，未提交","Studio configuration changed.");
+      }catch(e){
+        await batchPost({op:"discard",ticket:report.ticket});throw e;
+      }
     }
     // A failed review/transport must not uncheck unrelated later drafts.
     boardRows=chosen?{id:request,chosen,owners}:null;
@@ -1629,6 +1648,7 @@ const stargateBoard = (() => {
           (shot.exact.trim_head?tr(" · 去掉共享首帧"," · trim shared first frame"):"");
       }
       if(shot.guides?.length)meta.textContent+=tr(" · 指定帧 "," · Guide frames ")+shot.guides.join(", ");
+      if(shot.acting)meta.textContent+=tr(" · 本机抽帧检查表演"," · Local performance sampling");
       if(shot.reframe)meta.textContent+=" · "+cameraLabel(shot.reframe)+tr(" · 原片也保留"," · original retained");
       if(shot.silent)meta.textContent+=tr(" · 此模型仅输出无声视频"," · Silent video only");
       if(shot.negative)prompt.textContent+=tr("\n负面提示词 · ","\nNegative prompt · ")+shot.negative;
@@ -1718,6 +1738,7 @@ const stargateBoard = (() => {
       const title=document.createElement("strong"),status=document.createElement("span"),bar=document.createElement("progress");
       title.textContent=(shot.index+1)+". "+shot.title+(shot.segments>1?" · "+(shot.segment||0)+"/"+shot.segments:"");
       status.textContent=tr(...(labels[shot.status]||[shot.status,shot.status]))+(shot.message?" · "+shot.message:"")+(shot.continuation_info?(" · "+tr("实际末帧","Actual last frame")+(shot.continuation_info.frame_index!=null?" #"+shot.continuation_info.frame_index+tr("（从0计）"," (0-based)")+(shot.continuation_info.count_basis==="container"?tr(" · 容器帧数"," · container count"):""):"")+(shot.continuation_info.fps?" · "+shot.continuation_info.fps+" fps":"")):"");
+      if(shot.acting)status.textContent+=" · "+shot.acting;
       if(shot.status==="running"&&shot.job_local!==true)status.textContent+=" · "+tr("其他工作台 · 实时采样未连接","Other window · live sampling not connected");
       bar.max=100;
       if(shot.status==="running"&&shot.job_local!==true)bar.removeAttribute("value");

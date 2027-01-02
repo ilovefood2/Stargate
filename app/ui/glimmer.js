@@ -1,8 +1,8 @@
-// Glimmer returns editable text only. No model output is interpreted as a command.
+// The assistant returns editable text only. No model output is interpreted as a command.
 (() => {
   const tr=(zh,en)=>document.documentElement.lang==="en"?en:zh;
   Object.assign(studioEnglish, {
-    "AI 助手":"AI assistant","服务":"Provider","本机 Glimmer":"Local Glimmer","局域网 Glimmer":"LAN Glimmer",
+    "AI 助手":"AI assistant","服务":"Provider","本地 AI":"Local AI","局域网 AI":"LAN AI","本机端口":"Local port","检查连接":"Check connection",
     "连接设置":"Connection settings","局域网地址":"LAN address","模型名称":"Model ID","留空自动识别单个模型":"Leave blank to detect a single model",
     "保存设置":"Save settings","测试连接":"Test connection","忘记密钥":"Forget key","切换或修改后请先保存设置":"Save the changed settings first.",
     "密钥保存在此 Mac 的钥匙串，留空沿用同一地址的密钥。":"Stored in this Mac’s Keychain. Leave blank to keep the key for the same address.",
@@ -49,31 +49,19 @@
     "本机助手":"Local assistant", "撰写提示词":"Draft a prompt", "自由提问":"Ask a question",
     "输入想法、提示词或问题":"Enter an idea, prompt or question",
     "选择图片或视频":"Add images or videos", "从素材库选":"From library",
-    "本机 Qwen4 · High":"Local Qwen4 · High", "全不选":"Deselect all", "清空附件":"Clear attachments",
+    "全不选":"Deselect all", "清空附件":"Clear attachments",
     "勾选附件，改名后用 @ 引用。最多 4 段视频，每段最多抽取 6 帧，带时间、不含声音。":"Check to include. Rename and reference with @. Up to 4 videos, each with up to 6 timestamped frames and no audio.",
     "输入想法或问题，键入 @ 引用附件":"Enter an idea or question. Type @ to reference media.",
     "请输入问题、提示词或选择附件":"Enter a prompt, a question or select media.",
-    "请连接 Data 磁盘并检查 Qwen4 模型和 llama-server":"Connect the Data drive and check Qwen4 and llama-server.",
-    "正在加载 Qwen4…":"Loading Qwen4…",
     "附件名称不能重复":"Attachment names must be unique.", "勾选引用附件":"Select referenced media",
     "附件过大，请减少附件数量":"Attachments too large. Select fewer items.",
     "选择图片":"Choose image", "编辑回复":"Edit response", "填入提示词":"Use as prompt",
-    "检查本机模型…":"Checking local model…", "正在加载 Glimmer…":"Loading Glimmer…",
+    "检查本机服务…":"Checking local service…",
     "正在撰写…":"Writing…", "正在停止…":"Stopping…", "已停止":"Stopped",
     "请等待当前本机任务完成":"Wait for the current local task to finish.",
     "请先等待或停止本机 AI 助手":"Wait for the local assistant to finish or stop it first.",
-    "请连接 Data 磁盘并检查 Glimmer 模型":"Connect the Data drive and check the Glimmer files.",
-    "Glimmer 运行文件不完整":"Glimmer runtime files are missing.",
-    "Glimmer 运行文件校验失败":"Glimmer runtime verification failed.",
-    "Glimmer 运行失败，请检查 Data 磁盘和可用内存":"Check the Data drive and available memory.",
-    "Glimmer 启动失败，请检查模型和可用内存":"Check the Glimmer model and available memory.",
-    "Glimmer 请求失败，请缩短输入后重试":"Request failed. Shorten your input and retry.",
-    "Glimmer 加载超时":"Glimmer took too long to load.", "Glimmer 请求已过期":"This request expired.",
-    "Glimmer 没有返回正文":"Glimmer returned no answer.",
-    "Glimmer 回复未完成，请缩短输入后重试":"Incomplete response. Shorten the input and retry.",
     "参考图格式无效":"Invalid reference image.",
     "请输入问题、提示词或选择一张参考图":"Enter a question or prompt, or include a reference.",
-    "本机运行 · 回复后释放内存":"Runs locally · Unloads after each reply",
     "未找到视觉模型，仍可输入文字":"Vision file unavailable. Text input is available.",
     "已完成，请核对后再填入提示词":"Review the response before applying it.",
     "原提示词已更改，请复制回复以免覆盖":"The original prompt changed. Copy the response to avoid overwriting it.",
@@ -82,15 +70,12 @@
     "已填入提示词，尚未生成":"Prompt updated. No render started.",
     "发送":"Send", "停止":"Stop", "关闭":"Close", "复制":"Copy", "已复制":"Copied"
   });
-  for(const [zh,en] of Object.entries(studioEnglish)){
-    if(zh.startsWith("Glimmer "))studioEnglish[zh.replace("Glimmer","Qwen4")]=en.replace("Glimmer","Qwen4");
-  }
   $("btnInspiration").after(makeButton("sgGlimmer", false));
   $("imChars").before(makeButton("imGlimmer", true));
   function makeButton(id, image) {
     const btn=document.createElement("button");
     btn.id=id; btn.type="button"; btn.className="inspiration-btn";
-    btn.textContent="AI 助手"; btn.title="Muse Glimmer 1.5 · Qwen4 High · LAN · DeepSeek";
+    btn.textContent="AI 助手"; btn.title=tr("本地 AI · 局域网 AI · DeepSeek","Local AI · LAN · DeepSeek");
     btn.onclick=()=>show(image);
     return btn;
   }
@@ -100,8 +85,11 @@
   panel.innerHTML=`
     <div class="glRow"><h2 id="glTitle">AI 助手</h2>
       <select id="glProvider" aria-label="服务">
-        <option value="local">本机 Glimmer</option><option value="qwen">本机 Qwen4 · High</option><option value="lan">局域网 Glimmer</option><option value="deepseek">DeepSeek</option>
+        <option value="local">本地 AI</option><option value="lan">局域网 AI</option><option value="deepseek">DeepSeek</option>
       </select><button id="glClose">关闭</button></div>
+    <div id="glPortRow" class="glRow" hidden><label for="glPort">本机端口</label>
+      <input class="input sm" id="glPort" type="number" min="1024" max="65535" placeholder="8081 / 8082" style="width:130px">
+      <button type="button" id="glConnect">检查连接</button></div>
     <div id="glRemote" hidden>
       <div id="glAddress" class="glRow"></div>
       <details id="glSettings"><summary>连接设置</summary>
@@ -121,7 +109,7 @@
     </div>
     <div class="glRow"><select id="glMode" aria-label="AI 助手">
       <option value="draft">撰写提示词</option><option value="ask">自由提问</option>
-    </select><span id="glLocal">本机运行 · 回复后释放内存</span></div>
+    </select><span id="glLocal">本地 AI</span></div>
     <div id="glOutputOptions" hidden>
       <div class="glRow"><label for="glMaxTokens">输出上限（token）</label>
         <select id="glMaxTokens"><option value="4096">4,096</option><option value="8192" selected>8,192</option><option value="16384">16,384</option><option value="32768">32,768</option></select>
@@ -192,12 +180,12 @@
   }
   function savedKey(){
     const p=provider.value;
-    if(p==="local"||p==="qwen"||p==="lan"&&endpoint.value.trim()!==saved.endpoint)return false;
+    if(p==="local"||p==="lan"&&endpoint.value.trim()!==saved.endpoint)return false;
     return saved.keys ? saved.keys[p] : p===saved.provider&&saved.hasKey;
   }
   function load(data){
     saved=data;
-    provider.value=data.provider||"local";
+    provider.value=data.provider==="qwen"?"local":data.provider||"local";
     endpoint.value=data.endpoint||"";
     $("glModel").value=data.model||"";
     $("glDeepModel").value=data.deepModel||"deepseek-flash";
@@ -209,28 +197,41 @@
     const changed=dirty(),pro=deep&&$("glDeepModel").value==="deepseek-v4-pro";
     $("glOutputOptions").hidden=!deep;updateInputLimit();
     const key=savedKey();
-    const qwen=provider.value==="qwen",machine=qwen?local.qwen:local;
+    const machine=local; $("glPortRow").hidden=!here;
     ready=here?!!machine?.ready:!changed&&key!==null&&(!deep||!!key);
     vision=here?!!machine?.vision:!pro;
     $("glRemote").hidden=here;$("glLan").hidden=!lan;$("glDeep").hidden=!deep;
     $("glAddress").textContent=deep?"api.deepseek.com · "+$("glDeepModel").value:lan?endpoint.value:"";
     $("glPlain").hidden=!lan||!endpoint.value||/^https:\/\//i.test(endpoint.value);
     secret.placeholder=key?tr("已保存，留空沿用","Saved. Leave blank to reuse"):key===null?tr("钥匙串不可用","Keychain unavailable"):lan?tr("可选","Optional"):tr("必填","Required");
-    $("glLocal").textContent=here?(qwen?tr("Qwen4 35B A3B Uncensored · Q4_K_M · 本机 High","Qwen4 35B A3B Uncensored · Q4_K_M · Local High"):"本机运行 · 回复后释放内存"):
+    $("glLocal").textContent=here?(machine.ready?tr("已连接本地 AI","Local AI connected")+(machine.port?" · 127.0.0.1:"+machine.port:""):tr("端口留空自动检查 8081 / 8082。","Leave blank to check ports 8081 / 8082.")):
       lan?tr("勾选的图片、视频采样帧和文字会发送至局域网服务；所选模型必须支持视觉","Selected media and text go to the LAN server; the configured model must support vision"):
       pro?tr("DeepSeek V4 Pro · 仅文字，按用量计费","DeepSeek V4 Pro · Text only, usage charges apply"):
       tr("文字、勾选的图片和视频采样帧将发送到 DeepSeek，按用量计费。","Text and selected media frames go to DeepSeek. Usage charges apply.");
     $("glSend").textContent=here?"发送":deep?tr("发送到 DeepSeek","Send to DeepSeek"):tr("发送到局域网","Send to LAN");
     $("glSettings").open=!here;
-    note(here?(!ready?(qwen?"请连接 Data 磁盘并检查 Qwen4 模型和 llama-server":"请连接 Data 磁盘并检查 Glimmer 模型"):!vision?"未找到视觉模型，仍可输入文字":""):
+    note(here?(!ready?(machine.message||tr("请启动本地 AI 并检查连接。","Start local AI and check the connection.")):!vision?"未找到视觉模型，仍可输入文字":""):
         key===null?"请检查 macOS 钥匙串访问权限":changed?"切换或修改后请先保存设置":!ready?"请先保存 DeepSeek API Key":"",!ready&&!changed);
     controls(false);
   }
+  $("glPort").oninput=()=>{local={};display()};
+  $("glConnect").onclick=async()=>{
+    if(busy||configuring||!$("glPort").reportValidity())return;
+    const id=session,port=+$("glPort").value;
+    configuring=true;controls(false);
+    try{
+      const check=await send("check",{port});
+      if(id!==session)return;
+      local=check;if(check.ready)window.sgLocalPort=port;
+      display();
+    }catch(e){note(e.message,true)}
+    finally{configuring=false;controls(false)}
+  };
   provider.onchange=()=>{
     secret.value="";endpoint.value=saved.endpoint||"";$("glModel").value=saved.model||"";
     $("glDeepModel").value=saved.deepModel||"deepseek-flash";
     display();
-    if(provider.value!==saved.provider && (provider.value==="local" || provider.value==="qwen" ||
+    if(provider.value!==saved.provider && (provider.value==="local" ||
         (provider.value==="lan" ? saved.endpoint && savedKey()!==null : savedKey())))
       return configure("save");
   };
@@ -244,10 +245,8 @@
   };
   function proposedVision(){
     if(provider.value==="deepseek")return {provider:"deepseek",model:"deepseek-flash",label:tr("切换 Flash · Vision","Switch to Flash · Vision")};
-    if(provider.value!=="qwen"&&local.qwen?.ready&&local.qwen.vision)
-      return {provider:"qwen",label:tr("切换本机 Qwen4 视觉","Switch to local Qwen4 vision")};
     if(provider.value!=="local"&&local.ready&&local.vision)
-      return {provider:"local",label:tr("切换本机 Glimmer 视觉","Switch to local Glimmer vision")};
+      return {provider:"local",label:tr("切换本地 AI 视觉","Use local AI vision")};
     return {provider:"deepseek",model:"deepseek-flash",label:tr("切换 DeepSeek Flash（云端）","Switch to DeepSeek Flash (cloud)")};
   }
   function updateCapability(){
@@ -270,7 +269,7 @@
     }
     if(next.model)$("glDeepModel").value=next.model;
     display();
-    if((next.provider==="local"||next.provider==="qwen"||next.provider==="deepseek"&&savedKey()&&!secret.value)&&dirty())
+    if((next.provider==="local"||next.provider==="deepseek"&&savedKey()&&!secret.value)&&dirty())
       await configure("save");
     // Selection and text are unchanged; switching never sends a request.
   };
@@ -306,7 +305,7 @@
   function controls(running){
     busy=running;
     const locked=busy||configuring;
-    for(const id of ["glProvider","glEndpoint","glModel","glDeepModel","glSecret","glSave","glMaxTokens","glReasoning"])$(id).disabled=locked;
+    for(const id of ["glProvider","glPort","glConnect","glEndpoint","glModel","glDeepModel","glSecret","glSave","glMaxTokens","glReasoning"])$(id).disabled=locked;
     $("glTest").disabled=locked||dirty()||!ready;
     $("glForget").hidden=dirty()||!savedKey();
     $("glForget").disabled=locked;
@@ -335,11 +334,12 @@
     ready=vision=false;configuring=true;
     $("glRemote").hidden=true;provider.value="local";secret.value="";
     controls(false);
-    note("检查本机模型…");
+    note("检查本机服务…");
     panel.showModal(); text.focus();
     const overflow=media.open(image);
     try{
-      const [status,config]=await Promise.all([send("check"),send("settings")]);
+      $("glPort").value=window.sgLocalPort||"";
+      const [status,config]=await Promise.all([send("check",{port:+$("glPort").value}),send("settings")]);
       if(current!==session)return;
       local=status;load(config);
       $("glSettings").open=!ready;
@@ -383,7 +383,10 @@
         en:document.documentElement.lang==="en",attachments,...outputOptions()};
       lastRequest={...values(),text:text.value,uiMode:$("glMode").value,attached:attachments.length>0,selection:media.signature()};
       lastResponse=null;showUsage(null);
-      note(provider.value==="local"?"正在加载 Glimmer…":provider.value==="qwen"?"正在加载 Qwen4…":tr("正在连接…","Connecting…"));
+      if(provider.value==="local"&&local.port){
+        Object.assign(originalRequest,{port:+$("glPort").value,local_target:{port:local.port,model:local.model}});
+      }
+      note(tr("正在连接…","Connecting…"));
       let response=await send("start",{...originalRequest,...(continuing?{continuation:prior}:{})});
       job=response.id;
       controls(true);

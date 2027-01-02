@@ -2,6 +2,12 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.50.0 · Build 94
+- 自动导演按剧情决定片长。新增分集制作、剧本存档、续作、表演调度和本机抽帧检查。
+- 导演助手支持本机模型、ChatGPT 和 Google 订阅客户端。GPT 与 Gemini 不使用按量 API Key。
+- MAGI-2 三种精度及其他视频模型根据权重、运行环境、资源和许可检查可用性。保留所选模型和设备。
+- Automatic series, optional duration, continuity, acting cues and sampled motion checks. New subscription client choices and device-independent model selection.
+
 ## 2.49.0 · Build 93
 - 自动导演从一段描述完成编排、逐镜生成、末帧承接与整片合成。可选分镜编辑支持单镜返工、动作锚点和本机逐帧构图。
 - Director turns a brief into a rendered sequence with cuts or last-frame continuity. Optional editing supports retakes, timed guides and local digital framing.

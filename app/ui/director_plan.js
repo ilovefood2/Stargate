@@ -5,9 +5,9 @@ const directorPlan = (() => {
   function check(ok,zh,en){if(!ok)throw Error(tr(zh,en))}
   function instruction({story,style,seconds,count},revision,auto){
     check(story.trim(),"请先写下故事或想法。","Enter a story or brief first.");
-    const format=auto?'{"continuity":"…","shots":[{"title":"…","seconds":4,"action":"…","camera":"…","sound":"…","link":"cut","finish":"native"}]}':'{"continuity":"…","shots":[{"title":"…","seconds":4,"action":"…","camera":"…","sound":"…"}]}';
+    const format=auto?'{"continuity":"…","shots":[{"title":"…","seconds":4,"event":"…","place":"…","take":"…","action":"…","camera":"…","sound":"…","details":"…","performance":"…","micro":"…","continuityOut":"…","link":"cut","finish":"native"}]}':'{"continuity":"…","shots":[{"title":"…","seconds":4,"action":"…","camera":"…","sound":"…"}]}';
     // Never send workbench asset IDs or path controls to an assistant.
-    const textOnly=s=>s&&({title:s.title,seconds:s.seconds,action:s.action,camera:s.camera,sound:s.sound});
+    const textOnly=s=>s&&({title:s.title,seconds:s.seconds,action:s.action,camera:s.camera,sound:s.sound,details:s.details,performance:s.performance,micro:s.micro,continuityOut:s.continuityOut});
     const task=revision?{
       shot:revision.index+1,request:revision.request,continuity:revision.plan.continuity,
       previous:textOnly(revision.plan.shots[revision.index-1]),current:textOnly(revision.plan.shots[revision.index]),
@@ -19,16 +19,23 @@ const directorPlan = (() => {
       tr("只返回一个 JSON 对象，字段严格照此格式。示例只表示结构。","Return only one JSON object. Use these exact fields. The example shows structure only."),format,
       revision?tr("只返回 current 改写后的一镜，时长不变。遵守 continuity，衔接前后镜，不要重写其他镜头。",
                   "Return only the revised current shot. Keep its duration and continuity, matching both neighbors. Do not return other shots."):
-        tr("按叙事节奏分镜。若提供 targetSeconds，各镜正数秒数之和必须等于它。若提供 shotCount，镜数必须相符。",
-           "Choose cuts by dramatic beats. Positive seconds must sum to targetSeconds when supplied. Match shotCount when given."),
+        tr("按叙事节奏分镜。未指定总秒数时，根据故事内容自行安排总时长和镜数，完整讲完故事。若提供 targetSeconds，各镜正数秒数之和必须等于它。若提供 shotCount，镜数必须相符。",
+           "Choose cuts by dramatic beats. When no duration is given, choose a total and number of shots to tell the whole story. Positive seconds must sum to targetSeconds when supplied. Match shotCount when given."),
       tr("continuity 写每镜共用的人物外形、服装、道具和视觉风格。action 写可见起因、一个自然速度的动作和落点。保持视线、屏幕方向和道具位置，换景重新交代空间。",
          "In continuity put recurring appearance, wardrobe, props and visual style. Give each action a visible trigger, one natural real-time movement and a landing pose. Preserve eyelines, screen direction and props. Re-establish geography at scene changes."),
-      tr("camera 写起始景别、由动作触发的一次运镜或固定机位、结束构图。固定机位不能同时推、拉、摇、移。sound 写原对白和环境声。每镜简洁，音画保持 1×，不编造素材标签，不写分镜指令。",
+      tr("camera 写起始景别、由动作触发的一次运镜或固定机位、结束构图。固定机位不能同时推、拉、摇、移。sound 写原对白和环境声。每镜简洁，音画保持 1×，不编造素材标签，不写分镜指令。只描述当前动作，不要重复已演完的场次；每镜避免无意义的固定时长。",
          "In camera specify the opening frame, one motivated move or hold and final composition. A hold excludes pans, tilts, zooms and tracking. In sound put exact dialogue and ambient sound. Be concise, keep real-time 1× sync, invent no media tags and use no directives."),
-      ...(auto?[tr(
+      ...(auto?[tr("剪辑先做减法。一个情绪转折可以只拍一条连续表演，不把靠近、低头、凝视、屏息、再靠近分别重复拍。每镜的 event 是观众新获得的事实，已演完的动作不得重演，上一镜落点就是下一镜起势。没有新信息的镜头删除。先在 continuity 逐字锁定每个角色的发长、发色、分缝、刘海、扎发方式、配饰和服装，再全程沿用。已有全剧设定优先，禁止另编发型。在连续场景中，始终保持空间朝向、手持道具和背景声。",
+        "Prefer one sustained performance for a single emotional beat. Do not repeat approaching, looking down, waiting and holding breath as separate takes. Give every shot a distinct event, the new information revealed. Start from the previous landing, never restage an action. Lock hair length, color, parting, fringe, tie, accessories and costume in continuity verbatim throughout. Honor the series bible. Retain blocking, hand props and ambient sound."),
+        tr("为每镜写 details。基于剧情选一处可见环境变化和一处画面细节，用前中后景、实际光源方向、色温、反射、材质、风雨或声画关系引导观众视线。不要让不在本镜的角色和道具抢画。连续动作必须继承上镜的湿痕、污渍、服装褶皱、主手、道具数量与朝向、眼线和出入画方向。continuityOut 只记镜末状态。换景时重新建立空间，不挪用上一处的物件。少而具体，杜绝泛泛的形容词。",
+        "Write details for each shot. Pick a motivated environmental change and a visible visual detail. Direct attention with spatial layers, practical light direction and color, reflection, texture, weather or a sound cue. Exclude off-screen props. Track wetness, stains, fabric folds, handedness, prop count and orientation, eyelines and screen direction. Give continuityOut as the final visible state. Reset geography and props at location changes. Be specific and economical."),
+        tr("micro 只给看清脸的表演镜。使用一个有起因、克制、先后可辨的微反应，具体到目光焦点和停顿、眼睑、眉间或嘴角的细微变化，随着呼吸释放；不要把动作清单全演一遍。为关键反应选择近景，双眼对焦，光线可读，保留毛孔与皮肤细节和自然不对称，不美颜，不强行笑或哭。远景和空镜 micro 留空。",
+        "Use micro only when the face is visible. Specify one restrained motivated change with timing, gaze target, a small eyelid, brow or mouth movement and release. Avoid a pile of gestures. Frame the key reaction close, eyes in focus, readable light, pores and natural asymmetry. Never force a smile or tears. Leave micro empty in wide and empty shots."),
+        tr("为每个人物镜写 performance：角色想争取或隐瞒什么，什么具体刺激触发反应；按时间写可见表演。视线先落到明确对象，给听见、犹豫和决定留短暂停顿，呼吸、重心或手部只选最关键一个细节，落到下镜能承接的姿势。根据角色性格和关系控制强度，禁止无缘由的夸张表情、木偶式动作和机械点头。对话时标明谁说、谁听、听者如何反应，避免同一镜挤太多台词。保留原台词，情绪转折给脸部清晰的反应镜头。无演员的镜头 performance 为空字符串。不要只给全片情绪标签。",
+        "Write performance for each actor shot. Translate the character’s objective or subtext and an observable cue into a timed reaction. Give the gaze a target and the decision a beat. Choose a meaningful breath, weight shift or hand gesture. End on a pose that carries forward. Keep intensity consistent with the relationship. Preserve exact lines, identify speaker and listener, leave room for a visible reaction and show the face at emotional turns. Avoid mechanical nods and exaggerated expressions. Use an empty performance string on shots without actors."),tr(
         "独立完成编剧、现场调度、摄影和剪辑设计。直接从能推动故事的动作开场，按因果安排建立空间、事件变化、反应和最后的落点。每次剪切都由动作、视线或声音引发。不要机械重复构图。服装、方向、光源、相对位置保持一致，避免越轴。写实实拍电影质感，自然皮肤、衣料、重量与接触。禁止字幕和水印。全片固定描述须适用于每一镜。每镜在 action 里点明主体。声音跨镜连贯。无需用户另写剧本。",
         "Take responsibility for script, blocking, cinematography and editing. Open in action. Establish geography, a cause, a reaction and a payoff. Motivate cuts by movement, eyeline or sound. Vary framing, preserve screen direction, light and wardrobe. Use realistic contact, weight and textures, no titles or watermark. Name each subject in the action. Keep continuity applicable to every shot. Bridge ambient sound across cuts."),
-        tr("首镜、换景、换机位或景别变化用 link=cut。仅当从上镜末帧继续同一动作且相机位置一致时用 link=match。通常每镜约 3–6 秒，按事件调整。遵守用户明确指定的镜头与风格。","Use link=cut on the first shot or when changing scene, angle or shot size. Use link=match only to resume the previous end frame on the same action and camera axis. Allow about 3–6 seconds per beat. Respect explicit style and shot requests."),
+        tr("place 填固定的地点和时段编号，take 填连续表演的机位编号。一镜内能拍完就不要切。首镜、真正转场、反打或插入特写用 link=cut 并更换 take。同地同人仍在持续的动作即便缓慢改变构图也沿用 take 和 link=match，承接前一瞬，禁止所有连续片段都写 cut。遵守用户明确指定的镜头与风格。","Set place to a stable location/time ID and take to a continuous setup ID. Use link=cut and a new take for scene changes, reverses or inserts. Otherwise continue the same action from the preceding frame with link=match and the same take, including gradual framing changes. Respect explicit style and shot requests."),
         tr("finish 通常用 native，由视频模型呈现真实运镜。只有简单的数字推近、拉远、向左、右、上、下移框时才分别写 push、pull、left、right、up、down，camera 此时写固定机位的起始构图并留画面余量。若提供参考图，用 <Picture 1> 等现有编号在合适的镜头绑定主体，不得编造未提供的图片。",
         "Use finish=native for physical camera work. For a simple digital crop only, choose push, pull, left, right, up or down and describe a stable base frame with safe margins. If references exist, use supplied <Picture 1> etc. for the appropriate subjects. Never invent references."),
         JSON.stringify(auto)]:[]),
@@ -47,7 +54,8 @@ const directorPlan = (() => {
     check(only(data,["continuity","shots"])&&Array.isArray(data.shots)&&data.shots.length&&
       typeof data.continuity==="string","需要 continuity 和非空 shots 数组，不接受额外指令。","Expected continuity and a nonempty shots array without extra commands.");
     const shots=data.shots.map((s,i)=>{
-      check(only(s,["title","seconds","action","camera","sound",...(auto?["link","finish"]:[])])&&positive(s.seconds)&&
+      check(only(s,["title","seconds","action","camera","sound",...(auto?["event","place","take","link","finish","details","performance","micro","continuityOut"]:[])])&&positive(s.seconds)&&
+        ["event","place","take","performance","details","micro","continuityOut"].every(k=>s[k]===undefined||typeof s[k]==="string")&&
         (s.link===undefined||["cut","match"].includes(s.link))&&
         ["title","action","camera"].every(k=>typeof s[k]==="string"&&s[k].trim())&&typeof s.sound==="string",
         "第 "+(i+1)+" 镜需要标题、正数秒数、动作、运镜和声音文字。","Check title, positive numeric seconds, action, camera and sound in shot "+(i+1)+".");
@@ -57,10 +65,41 @@ const directorPlan = (() => {
       }
       return s;
     });
-    if(!revision)return {continuity:data.continuity,shots};
+    if(!revision)return auto?editSequence({continuity:data.continuity,shots},auto):{continuity:data.continuity,shots};
     const {index,plan}=revision;
     check(shots.length===1,"返工时只能返回一镜。","A retake must return one shot.");
     return {...plan,shots:plan.shots.map((s,i)=>i===index?{...s,...shots[0],seconds:s.seconds}:s)};
+  }
+
+  // Decisions here never change the compute target or model. A beat is a change of
+  // dramatic state, not a new way of describing the preceding gesture.
+  function editSequence(plan,auto){
+    const seen=new Set(),kept=[];
+    const normalize=value=>(value||"").normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu,"");
+    for(const original of plan.shots){
+      const s={...original,control:{...original.control}};
+      const event=normalize(s.event),action=normalize(s.action);
+      const scope=normalize(s.place||"");
+      const repeated=[event&&scope+"|e|"+event,action&&scope+"|a|"+action].filter(Boolean);
+      const script=(s.sound+" "+s.action).replace(/(?:无|没有|禁止|不含|不要|不加)(?:台词|对白)|no dialogue/gi,"");
+      const dialogue=/[“”「」『』"]|台词|对白|说[出道]|whispers?|says?|dialogue/i.test(script);
+      if(!dialogue&&repeated.some(k=>seen.has(k)))continue;
+      repeated.forEach(k=>seen.add(k));
+      const prev=kept.at(-1);
+      if(!prev)s.control.carry=0;
+      else{
+        // Keep changes in subject, location, time and deliberate inserts as cuts.
+        const sameSpace=scope&&scope===normalize(prev.place);
+        const sameTake=sameSpace&&s.take&&s.take===prev.take;
+        const link=auto.canContinue&&(s.control.carry||sameTake)&&
+          !(s.place&&prev.place&&!sameSpace)&&!s.breakBefore;
+        s.control.carry=link?1:0;
+        if(link&&auto.canTail&&prev.seconds>=1&&prev.seconds<=600&&s.seconds>=.5&&!prev.control.path&&!s.control.path)
+          s.control.carry=22;
+      }
+      kept.push(s);
+    }
+    return {...plan,shots:kept};
   }
 
   // The board parser represents timed MD to four decimal places. Round
@@ -106,13 +145,14 @@ const directorPlan = (() => {
       sources.push(control.video);
       check(s.title.trim()&&s.action.trim()&&control.camera.trim(),"请补齐第 "+(i+1)+" 镜的标题、动作和运镜。","Complete the title, action and camera for shot "+(i+1)+".");
       const title=line(s.title).replace(/[|｜]/g,"·");
-      const prompt=["integrated_multimodal_description: "+[shared,...control.words,line(control.action),line(control.camera)].filter(Boolean).join(" "),
+      const handoff=s.control?.carry?line(plan.shots[i-1]?.continuityOut||""):"";
+      const prompt=["integrated_multimodal_description: "+[shared,line(s.sceneContext||""),...control.words,handoff?tr("沿用前一瞬的发型、服装、持物手与机位。从此状态继续，不回放起势：","Keep the exact hair, wardrobe, props, hand and camera. Continue from this state without replaying the action: ")+handoff:"",line(s.details||""),line(control.action),line(s.performance||""),line(s.micro||""),line(control.camera),line(s.continuityOut||"")].filter(Boolean).join(" "),
         s.sound.trim()?"overall_soundscape: "+line(s.sound):""].filter(Boolean).join("\n");
       check(!prompt.includes("||")&&!prompt.includes("\0")&&prompt.length<=8000,
         "第 "+(i+1)+" 镜含有分镜符、无效文字或超出 8000 字。","Shot "+(i+1)+" contains separators, invalid characters or exceeds 8000 characters.");
       const at=n=>+(n+offset).toFixed(4);
       return ["## "+String(i+1).padStart(2,"0")+" "+title+" ｜ "+at(start)+"–"+at(end)+" ｜ "+(+(end-start).toFixed(4))+" s",
-        control.video?"@video on":"@video off",...control.directives,"",prompt].join("\n");
+        control.video?"@video on":"@video off",...control.directives,...(s.performance?.trim()||s.micro?.trim()?["@acting on"]:[]),"",prompt].join("\n");
     }).join("\n\n");
     // Fail closed if the receiving parser ever interprets anything else.
     const parsed=stargateBoard.parse(md);
@@ -121,5 +161,32 @@ const directorPlan = (() => {
       "请检查镜头格式和时间轴。","Check shot formatting and timing.");
     return md;
   }
-  return {instruction,decode,timeline,distribute,conflictingCamera,markdown};
+  // Use H3's *latent* overlap for extended continuous takes. The two stages
+  // get the same blocking and look, but never replay the opening action.
+  function nativeTake(entry,shot,shared){
+    const p=entry.params,frames=Math.round(p.seconds*24);
+    if(!shot||frames<=360||frames>14400||entry.carry===22||p.mode!=="t2v"||p.longform||p.guides?.length)return;
+    const window=243,overlap=22,count=Math.ceil((frames-overlap)/(window-overlap));
+    const units=shot.action.trim().split(/(?<=[。！？.!?；;])\s*/u).filter(Boolean);
+    const parts=[];
+    for(let i=0;i<count;i++){
+      const first=i===0,last=i===count-1;
+      const start=Math.floor(i*units.length/count),stop=Math.floor((i+1)*units.length/count);
+      const beat=units.slice(start,stop).join(" ");
+      const action=beat||(first?tr("保持起始姿势，建立视线和空间。","Establish the opening pose and eyeline."):
+        tr("延续上一瞬的姿态和呼吸，保持重心与视线，不重复动作。","Sustain the previous pose and breath without restarting the action."));
+      const stage=first?tr("开场，只演起势，保留后续反应。","Show the opening beat. Hold the reaction for later."):
+        tr("紧接上一瞬的动作、视线、手位和声音，不重置造型，不重演起势。","Continue the previous movement, gaze, hand positions and sound. Never reset or replay.");
+      const look=shot.control?.path?tr("固定机位，稳定地平线。","Locked camera, level horizon."):shot.camera;
+      const dialogue=/[“”「」『』"]|dialogue|台词|说[道出]/i.test(shot.sound);
+      const audio=dialogue&&!last?tr("保留连续环境声，不提前说出后续台词。","Continue ambience, no early dialogue."):shot.sound;
+      parts.push(["integrated_multimodal_description: "+[shared,shot.sceneContext,shot.details,stage,action,
+        last?shot.performance:"",last?shot.micro:"",look,last?shot.continuityOut:""].filter(Boolean).join(" "),
+        audio?"overall_soundscape: "+audio:""].filter(Boolean).join("\n"));
+    }
+    if(parts.some(x=>x.length>8000||x.includes("||"))||parts.join(" || ").length>100000)return;
+    p.prompt=parts.join(" || ");
+    p.longform={window,overlap,follow:false,match_grade:true};
+  }
+  return {nativeTake,instruction,decode,editSequence,timeline,distribute,conflictingCamera,markdown};
 })();

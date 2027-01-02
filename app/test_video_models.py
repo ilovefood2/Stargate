@@ -55,7 +55,9 @@ class VideoModels(unittest.TestCase):
                 self.assertEqual(ltx["images"],[str(image)])
                 for b in [self.request("hunyuan",**self.licensed),self.request("wan21",image_path="0"*32+".png")]:
                     with self.assertRaises(ValueError):v.resolve(b,lambda x:image)
-                for field,value in [("seconds",4),("resolution","720"),("steps",61),("lora_name","unsupported")]:
+                longer=self.request();longer["params"]["seconds"]=4
+                self.assertEqual(v.resolve(longer,str)["seconds"],4)
+                for field,value in [("seconds",6),("resolution","720"),("steps",61),("lora_name","unsupported")]:
                     b=self.request();b["params"][field]=value
                     with self.assertRaises(ValueError):v.resolve(b,lambda x:image)
 
@@ -94,7 +96,7 @@ class VideoModels(unittest.TestCase):
     def test_wan22_hd_cloud_first_frame_and_manifest(self):
         row=v.MODELS[v.WAN22]
         self.assertEqual((row["revision"],v.total(row),len(row["files"]),row["fps"],row["local"]),
-                         ("b8fff7315c768468a5333511427288870b2e9635",34201418400,20,24,False))
+                         ("b8fff7315c768468a5333511427288870b2e9635",34201418400,20,24,True))
         cfg=dict(provider="hyperstack",gpu="A6000",index=0,node_id="fixture",minutes=90,rate=2.0,cache=True,profile="workbench")
         card=dict(uuid="fixture",gpu="A6000",total=46068)
         with tempfile.TemporaryDirectory() as t,patch.object(ssh_node,"lookup",return_value={"uuid":"fixture","target":{"address":"127.0.0.1","port":22}}),patch.object(ssh_node,"saved",return_value={"cards":[card]}):

@@ -21,7 +21,7 @@ cp engine/build/h3_shaders.metal engine/{LICENSE,THIRD_PARTY_NOTICES.md} "$res/"
 cp app/{pipeline,studio_server,work_hold,relay_files,relay_local,apple_models,jobs,webui,inspiration,resource_guard,model_paths,image_models,qwen_low_memory,duration,materials,asset_trash,optional_weights,model_scan,swap,storyboard,finishing,motion_sync,reference_face,h3_stills,advanced,scale,mcp_local,refmods,longform,takes,take_latent,facefix,face_depth}.py "$res/"
 cp app/ui/*.{html,js,css,svg,json} "$res/ui/"
 cp app/{cloud,cloud_bridge,colab_allocate,colab_web,colab_public,colab_account,colab_lease,cloud_payload,cuda_worker,colab_workbench,colab_transfer,cuda_workbench,cuda_media,cuda_weights,cuda_optim,cuda_reuse,encoder_merge,deepinfra,deepinfra_client,ssh_node,deepinfra_ssh,ssh_runner}.py "$res/"
-cp app/local_extras.py app/metal_passes.py app/tela.py app/tela_worker.py app/tela_sm80.py app/tela_session.py app/tela_models.json app/colab_models.json app/creative.py app/character_sheet.py app/sheet_recovery.py app/mcp_ops.py app/glimmer.py app/assistant_remote.py "$res/"
+cp app/local_extras.py app/metal_passes.py app/tela.py app/tela_worker.py app/tela_sm80.py app/tela_session.py app/tela_models.json app/colab_models.json app/creative.py app/character_sheet.py app/sheet_recovery.py app/mcp_ops.py app/glimmer.py app/local_assistant.py app/director_cli.py app/director_series.py app/assistant_remote.py "$res/"
 cp -R app/skills "$res/"
 for provider in colab runpod modal colab-switch deepinfra deepinfra-forget; do
     install -m 755 app/cloud_login.command "$res/$provider.command"
@@ -48,7 +48,8 @@ cp app/Trash.swift "$stage/main.swift"
 "$swift[@]" -O -framework Vision app/PoseTrack.swift -o "$bin/StargatePose"
 "$swift[@]" -O -framework Vision app/SheetCheck.swift -o "$bin/StargateSheetCheck"
 "$swift[@]" -framework Security app/AssistantKeys.swift -o "$bin/StargateAssistantKeys"
-for file in StargateRender StargateChain StargateTrash StargateFaces StargateMedia StargateScale StargatePose StargateReferenceFace StargateSheetCheck StargateAssistantKeys; do codesign --force --sign - "$bin/$file"; done
+"$swift[@]" -O -framework Vision -framework AVFoundation app/Acting.swift -o "$bin/StargateActing"
+for file in StargateActing StargateRender StargateChain StargateTrash StargateFaces StargateMedia StargateScale StargatePose StargateReferenceFace StargateSheetCheck StargateAssistantKeys; do codesign --force --sign - "$bin/$file"; done
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
 if [[ -e Stargate.app ]]; then

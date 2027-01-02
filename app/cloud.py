@@ -216,13 +216,20 @@ def resolve(data, media):
                 "云端 Ideogram 请选择 Hyperstack 或 DeepInfra SSH、原生 tela 和 Ideogram 权重")
     import jobs
     if data.get("model")==jobs.REF_BF16 or p.get("clip_name")==jobs.CLIP_BF16:
-        require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,
-                "BF16 高清请选择 Hyperstack，并关闭原生 tela")
-    if "magi_refine_source" in p:
+        require(isinstance(raw,dict) and raw.get("provider") in (*PROVIDERS,*ssh_node.PROVIDERS) and "tela" not in raw,
+                "BF16 高清需要标准 CUDA 引擎")
+        provider=raw["provider"]
+        require(status()["installed"][provider],"请安装 cloud-env 客户端")
+        cfg=ssh_node.options(raw) if provider in ssh_node.PROVIDERS else options(dict(raw,profile="workbench"),mode)
+        import colab_workbench as wb
+        return wb.resolve(data,cfg)
+    if "magi_refine_source" in p or mode=="magi2":
         import magi
-        require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and "tela" not in raw,
-                "精修请选择 Hyperstack 标准 CUDA")
-        return magi.refine(data,ssh_node.options(raw))
+        require(isinstance(raw,dict) and raw.get("provider") in (*PROVIDERS,*ssh_node.PROVIDERS) and not raw.get("tela"),
+                "MAGI-2 需要标准 CUDA 执行环境，当前引擎没有相应的采样器")
+        provider=raw["provider"]
+        cfg=ssh_node.options(raw) if provider in ssh_node.PROVIDERS else options(dict(raw,profile="workbench"),mode)
+        return magi.resolve(data,media,cfg) if mode=="magi2" else magi.refine(data,cfg)
     import video_models as vm
     if data.get("model") in vm.SULPHUR_MODELS or mode=="diffusers_video":
         require(isinstance(raw,dict) and raw.get("provider") in (*PROVIDERS,*ssh_node.PROVIDERS) and "tela" not in raw,
@@ -234,11 +241,6 @@ def resolve(data, media):
         vm.check_cloud(cfg,"sulphur_bf16" if data["model"] in vm.SULPHUR_BF16 else "sulphur")
         import colab_workbench as wb
         return wb.resolve(data,cfg)
-    if mode=="magi2":
-        import magi
-        require(isinstance(raw,dict) and raw.get("provider")=="hyperstack" and not raw.get("tela"),
-                "MAGI-2 请选择 Hyperstack 标准 CUDA，关闭原生 tela")
-        return magi.resolve(data,media,ssh_node.options(raw))
     if isinstance(raw,dict) and "tela" in raw:
         import tela
         return tela.resolve(data,media)
@@ -334,7 +336,7 @@ def prepare(body, media):
             row.get("gated") for row in spec.get("weights",{}).values()):
         ssh_node.licensed_preflight(spec["cloud"],spec)
     if spec["cloud"]["provider"] in ssh_node.PROVIDERS and ssh_node.storage_kind(spec):
-        storage=(ssh_node.storage_preflight(spec["cloud"],spec) if ssh_node.storage_kind(spec)=="workspace"
+        storage=(ssh_node.storage_preflight(spec["cloud"],spec) if spec.get("magi") or ssh_node.storage_kind(spec)=="workspace"
                  else ssh_node.storage_preflight(spec["cloud"]))
     if spec["cloud"]["provider"]=="colab":
         config=spec["cloud"]
@@ -384,11 +386,11 @@ def prepare(body, media):
             review["sshTarget"]=target["address"]+":"+str(target["port"])
             if storage is not None:
                 review.setdefault("notes",[]).append(
-                    f"已检查独立临时盘 · 剩余 {storage['free']/2**30:.1f} GiB · "+
+                    f"已检查节点存储 · 剩余 {storage['free']/2**30:.1f} GiB · "+
                     ("私有目录就绪，运行前再次核验" if storage["ready"] else
                      "确认后仅在正确挂载盘建立缺失的私有目录（0700）；不改已有数据，不挂载或格式化磁盘"))
                 if "required" in storage:
-                    review["notes"].append(f"容量估算 · 模型及派生文件 {storage['total']/2**30:.1f} GiB · 可复用候选 {storage['reusable']/2**30:.1f} GiB · 预计需要 {storage['required']/2**30:.1f} GiB（含独立环境及临时空间）。新缓存不写系统盘；运行时重新校验 SHA-256 和空间。")
+                    review["notes"].append(f"容量估算 · 模型及派生文件 {storage['total']/2**30:.1f} GiB · 可复用候选 {storage['reusable']/2**30:.1f} GiB · 预计需要 {storage['required']/2**30:.1f} GiB（含独立环境及临时空间）。运行时重新校验文件和空间。")
         if spec.get("api_kind"):
             import deepinfra
             review=deepinfra.review(spec,review)

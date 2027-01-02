@@ -181,7 +181,7 @@ class Connection:
                     if type(info) is not dict or set(info)!={"access","preloaded"} or info["access"] not in ("verified","unverified","no_session","gated","unavailable","cli_missing","storage_unavailable") or type(info["preloaded"]) is not bool:
                         raise Error("授权状态无法验证")
                     return info
-                fields={"ready","free","required","reusable","total","reserve"} if (plan or {}).get("kind")=="workspace" else {"ready","free"}
+                fields={"ready","free","required","reusable","total","reserve"} if (plan or {}).get("kind") in ("workspace","magi_capacity") else {"ready","free"}
                 if (type(info) is not dict or set(info)!=fields or type(info["ready"]) is not bool
                         or any(type(info[k]) is not int or info[k]<0 for k in fields-{"ready"})):
                     raise Error("节点临时盘状态无效")

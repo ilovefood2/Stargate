@@ -56,7 +56,7 @@ const directorControls=(()=>{
     if(c.carry){
       if(!index)throw Error(tr("首镜不能承接上镜。","First shot has no predecessor."));
       if(state.mode==="viggle")throw Error(tr("换人模式不能承接末帧。","Swap does not support last-frame continuation."));
-      directives.push("@carry auto");
+      directives.push(c.carry===22?"@carry 22":"@carry auto");
     }else if(s.control)directives.push("@carry off");
     if(c.path)directives.push("@reframe "+c.path.join(","));
     if(c.video>0){
@@ -188,7 +188,11 @@ const directorControls=(()=>{
       const n=field(action,name,document.createElement("input"));n.value=c[key]||"";
       n.oninput=()=>{c[key]=n.value;update()};
     }
-    if(index&&state.mode!=="viggle")pick(action,tr("剪接","Cut"),cuts(),"carry");
+    if(index&&state.mode!=="viggle"){
+      const choices=cuts();
+      if(c.carry===22)choices.push(tr("续接 22 帧（含动作）","Continue 22 frames"));
+      select(action,tr("剪接","Cut"),choices,c.carry===22?2:c.carry,v=>{c.carry=v===2?22:v;update()});
+    }
     function imageSlot(key,label,parent){
       const names=frameNames();
       let i=c[key]?slots().indexOf(c[key])+1:0;

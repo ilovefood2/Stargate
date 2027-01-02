@@ -43,44 +43,37 @@ class GlimmerTests(unittest.TestCase):
             g.messages(dict(data, provider="deepseek", text="x"*64001))
 
     def test_unavailable_or_busy(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(g,"ROOT",Path(folder)):
+        with patch.object(g.local_assistant,"discover",return_value=dict(ready=False,message="offline")):
             self.assertFalse(self.a.handle(dict(action="check"),False)["ready"])
-            with self.assertRaisesRegex(ValueError,"Data"):
+            with self.assertRaisesRegex(ValueError,"offline"):
                 self.a.handle(self.start,False)
             with self.assertRaisesRegex(ValueError,"等待"):
                 self.a.handle(self.start,True)
-            with self.assertRaises(ValueError):
-                g.runtime()
         self.assertFalse(self.a.busy())
 
-    @patch.object(g,"available",return_value=True)
-    def test_private_request_releases_model(self, _):
-        child=Mock()
-        child.poll.return_value=None
-        with patch.object(g,"runtime",return_value="/local/llama-server"), \
-             patch.object(g.subprocess,"Popen",return_value=child) as launch, \
-             patch.object(g,"request",side_effect=[True,"draft"]) as req:
+    def test_external_process_is_never_spawned_or_killed(self):
+        server=dict(ready=True,model="chosen-by-user",port=8081,vision=False)
+        reply=dict(choices=[dict(message=dict(content="draft"),finish_reason="stop")])
+        with patch.object(g.local_assistant,"discover",return_value=server), \
+             patch.object(g.subprocess,"Popen") as launch,patch.object(g.local_assistant,"call",return_value=reply) as req:
             job=self.a.handle(self.start,False)
             self.a.thread.join(2)
-            args=launch.call_args.args[0]
-            self.assertIn("--offline",args)
-            self.assertIn("--no-mmproj",args)
-            self.assertTrue(args[args.index("--host")+1].endswith(".sock"))
-            self.assertNotIn(self.start["text"],args)
-            self.assertEqual(req.call_args.args[1]["messages"],g.messages(self.start))
+            launch.assert_not_called()
+            port,route,payload,owner=req.call_args.args
+            self.assertEqual((port,route,payload["model"]),(8081,"/v1/chat/completions","chosen-by-user"))
+            self.assertEqual(set(payload),{"messages","model","stream"})
             self.assertEqual(self.a.handle(dict(action="status",id=job["id"]),False)["text"],"draft")
-            child.terminate.assert_called_once()
-            child.wait.assert_called_once()
+            self.assertIsNone(self.a.child)
             self.assertFalse(self.a.busy())
 
-    @patch.object(g,"available",return_value=True)
+    @patch.object(g.local_assistant,"target",return_value=dict(ready=True,vision=True,model="any",port=8082))
     def test_cancel_does_not_affect_next_request(self, _):
         entered=threading.Event()
         def blocked(*args):
             entered.set()
             self.a.cancelled.wait(2)
-            return "stale answer"
-        with patch.object(self.a,"generate",side_effect=blocked):
+            return dict(state="done",text="stale answer")
+        with patch.object(g.local_assistant,"run",side_effect=blocked):
             job=self.a.handle(self.start,False)
             self.assertTrue(entered.wait(2))
             with self.assertRaises(ValueError):
@@ -88,7 +81,7 @@ class GlimmerTests(unittest.TestCase):
             self.a.handle(dict(action="stop",id=job["id"]),False)
             self.a.thread.join(2)
             self.assertEqual(self.a.job,dict(id=job["id"],state="stopped",provider="local"))
-        with patch.object(self.a,"generate",return_value="new answer"):
+        with patch.object(g.local_assistant,"run",return_value=dict(state="done",text="new answer")):
             self.a.handle(self.start,False)
             self.a.thread.join(2)
             with self.assertRaises(ValueError):

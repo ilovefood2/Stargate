@@ -14,7 +14,7 @@ def render_packet(packet, persistent, limit):
         root = Path(tmp)
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(packet,validate=True))) as z:
             for name in z.namelist():
-                if not re.fullmatch(r"(?:worker|tela_worker|tela_sm80|moss_cuda|video_worker|cuda_workbench|cuda_media|cuda_optim|cuda_weights|cuda_reuse|encoder_merge)\.py|state\.safetensors|input\d+\.(?:png|mp4|wav|latent)|job\.json|(?:first|last|ref[0-8])\.png",name):
+                if not re.fullmatch(r"(?:worker|magi_fetch|tela_worker|tela_sm80|moss_cuda|video_worker|cuda_workbench|cuda_media|cuda_optim|cuda_weights|cuda_reuse|encoder_merge)\.py|state\.safetensors|magi_files\.json|magi_install\.sh|input\d+\.(?:png|mp4|wav|latent)|job\.json|(?:first|last|ref[0-8])\.png",name):
                     raise ValueError("Invalid packet")
                 (root/name).write_bytes(z.read(name))
         env = dict(os.environ, SG_MODEL_DIR="/sg-models/h3" if persistent else str(root/"weights"))

@@ -1,11 +1,11 @@
-// Session-only Hyperstack profile. Keep the ordinary workbench, drafts, and review flow.
+// Session-only BF16 profile. Keep the ordinary workbench, drafts, and review flow.
 window.precisionStudio=(()=>{
   const model="minimax_h3_ref2va_pruned_bf16.safetensors";
   const clip="qwen3vl_32b_minimax_h3_bf16.safetensors";
   const tr=(zh,en)=>document.documentElement.lang==="en"?en:zh;
   const active=()=>state.currentModel?.name===model;
   const supported=()=>state.mode==="ref2v" || (state.mode==="viggle" && swapStudio.native());
-  const available=()=>supported() && window.stargateCompute?.provider?.()==="hyperstack" && !window.stargateCompute.tela?.();
+  const available=()=>supported() && window.stargateCompute?.provider?.()!=="deepinfra" && !window.stargateCompute?.tela?.();
   const row=$("h3Precision");
   let previous=null;
   function display(){
@@ -23,7 +23,7 @@ window.precisionStudio=(()=>{
     $("bfHint").textContent=on?
       tr("BF16 主模型和编码器 · 视频 FP16 · 无加速 LoRA · 基础权重 97.55 GB",
          "BF16 model and encoder · FP16 video · No speed LoRA · 97.55 GB base"):
-      tr("主模型 40.23 GB + Qwen3-VL 51.51 GB · 云端按需下载",
+      window.stargateCompute?.provider?.()==="local"?tr("本机 · 在模型路径配置 BF16 主模型和编码器。","Local · set the BF16 weights and encoder in Model Paths."):tr("主模型 40.23 GB + Qwen3-VL 51.51 GB · 云端按需下载",
          "40.23 GB model + 51.51 GB Qwen3-VL · On demand");
     for(const opt of $("clipSelect").options)if(opt.value===clip){
       opt.disabled=!on;opt.textContent="Qwen3-VL 32B · H3 BF16";
@@ -59,7 +59,7 @@ window.precisionStudio=(()=>{
   }
   function select(n){
     if(!available()||state.catalogLoading||!state.models.some(m=>m.name===model)){
-      toast(tr("请等 Hyperstack 模型列表加载完成","Wait for the Hyperstack model catalog"),"error");
+      toast(tr("请等待模型列表加载完成","Wait for the model catalog"),"error");
       return;
     }
     const old=active()?previous?.model:state.currentModel?.name;
@@ -85,8 +85,7 @@ window.precisionStudio=(()=>{
   };
   window.addEventListener("computechange",()=>{
     if(active()&&!available()){
-      selectModelForMode(false);
-      toast(tr("已退出 BF16 高清，请核对模型和步数","Exited BF16. Check the model and steps."),"error");
+      toast(tr("当前引擎不支持 BF16 高清，已保留所选模型","The selected engine lacks BF16 support. Model selection retained."),"error");
     }
     display();
   });

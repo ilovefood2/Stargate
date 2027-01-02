@@ -174,7 +174,7 @@ class RemoteAssistant(unittest.TestCase):
             self.a.thread.join(2)
             self.assertIn(image,repr(send.call_args.args[2]))
             self.assertEqual(send.call_count,1)
-        with patch.object(r,"exchange",side_effect=ValueError("auth")) as send,patch.object(glimmer,"runtime") as local:
+        with patch.object(r,"exchange",side_effect=ValueError("auth")) as send,patch.object(glimmer.local_assistant,"run") as local:
             self.a.handle(dict(self.deep,action="start",mode="ask",text="Test"),False)
             self.a.thread.join(2)
             self.assertEqual(self.a.job["state"],"error")

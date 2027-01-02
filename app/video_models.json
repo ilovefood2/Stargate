@@ -206,7 +206,7 @@
       ]
     },
     "license": "Tencent Hunyuan Community License",
-    "local": false,
+    "local": true,
     "slug": "HunyuanVideo"
   },
   "ltx": {
@@ -509,7 +509,7 @@
       ]
     },
     "license": "Apache-2.0",
-    "local": false,
+    "local": true,
     "slug": "Wan2.2-TI2V-5B-Diffusers"
   },
   "ltx25_distilled_22b": {
@@ -542,7 +542,7 @@
       ]
     },
     "license": "LTX-2.x Community (gated)",
-    "local": false,
+    "local": true,
     "slug": "LTX-2.5",
     "gated": true
   }

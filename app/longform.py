@@ -116,6 +116,7 @@ def configure(s, p, *, allow_short=False):
     for path in sources:
         require(probe(path)[1]+.045>=count/24, "主参考视频或指定音轨短于长视频时长")
     s.update(seconds=count/24,frames=count,longform=dict(parts=parts,prompts=prompts,follow=follow))
+    if opts.get("match_grade") is True:s["longform"]["match_grade"]=True
     slots=_video_slots(s,p,parts,prompts,follow)
     if slots is not None:s["longform"]["video_slots"]=slots
     p.update(seconds=count/24,length=count,duration_mode="manual")
@@ -139,14 +140,64 @@ def _part(s, part, start, frames, work):
         part["soundtrack"]=sound(s["soundtrack"],0)
 
 
-def _trim(source, path, skip, end, crf):
+def reference_frame(movie,index):
+    """A reduced YUV sample for the first/last retained frame of a continuous take."""
+    import subprocess as sp
+    side=64
+    r=sp.run(["ffmpeg","-nostdin","-v","error","-threads","2","-i",str(movie),
+              "-vf",f"select='eq(n,{index})',scale={side}:{side}:flags=area,format=yuv444p",
+              "-frames:v","1","-an","-f","rawvideo","pipe:1"],capture_output=True,env=g.CLEAN,timeout=90)
+    n=side*side
+    require(r.returncode==0 and len(r.stdout)==3*n,"无法读取分窗接点")
+    return [r.stdout[i*n:(i+1)*n] for i in range(3)]
+
+
+def grade_filter(before,after):
+    """Match exposure/colour only when both edge frames depict the same shot."""
+    import statistics
+    coeff=[]
+    for index,(target,source) in enumerate(zip(before,after)):
+        # Reject displaced subjects and moving highlights using robust percentiles.
+        x,y=sorted(source),sorted(target)
+        lo,hi=len(x)//10,len(x)*9//10
+        spread=x[hi]-x[lo]
+        slope=max(.60,min(1.5,(y[hi]-y[lo])/spread)) if spread>=16 else 1.
+        def offset(raw):
+            center=0 if index==0 else (1-slope)*128
+            return max(center-36,min(center+36,raw))
+        bias=offset(statistics.median(b-a*slope for a,b in zip(source,target)))
+        # Refine the fit using only pixels agreeing with the initial global transform.
+        kept=[(a,b) for a,b in zip(source,target) if abs(a*slope+bias-b)<14]
+        if index==0 and len(kept)<len(x)*.8:return ""
+        if len(kept)>=len(x)*.7:
+            mx=sum(a for a,b in kept)/len(kept)
+            my=sum(b for a,b in kept)/len(kept)
+            var=sum((a-mx)**2 for a,b in kept)
+            if var>len(kept)*60:
+                slope=max(.6,min(1.5,sum((a-mx)*(b-my) for a,b in kept)/var))
+                bias=offset(my-slope*mx)
+        coeff.append((slope,bias))
+    def gap(correct):
+        return sum(sum(abs(b-(a*m+c if correct else a)) for a,b in zip(x,y))/len(x)
+                   for y,x,(m,c) in zip(before,after,coeff))
+    if gap(False)<4 or gap(True)>.80*gap(False):return ""
+    return "lutyuv="+":".join(f"{k}='clip(val*{m:.7f}+({c:.7f}),0,255)'" for k,(m,c) in zip("yuv",coeff))
+
+
+def _trim(source, path, skip, end, crf, match=False):
     # Each encoded segment carries exactly 2000 PCM samples per retained
     # frame. Encode AAC only once after joining, avoiding repeated priming.
     info, _, has_audio=probe(source)
     require(info and int(info.get("nb_frames",0))>=end, "窗口画面不完整")
+    correction=""
+    if match and skip:
+        prev=path.with_name("shot"+str(int(path.stem[4:])-1)+".mov")
+        last=int(probe(prev)[0]["nb_frames"])-1
+        correction=grade_filter(reference_frame(prev,last),reference_frame(source,skip))
+        if correction:say("STAGE 同一长镜 · 匹配分窗曝光与色彩")
     extra=[] if has_audio else ["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
     ff("-threads","2","-i",source,*extra,"-map","0:v:0","-map","0:a:0" if has_audio else "1:a:0",
-       "-vf",f"trim=start_frame={skip}:end_frame={end},setpts=PTS-STARTPTS",
+       "-vf",f"trim=start_frame={skip}:end_frame={end},setpts=PTS-STARTPTS"+(","+correction if correction else ""),
        "-af",f"aresample=48000,apad,atrim=start_sample={skip*2000}:end_sample={end*2000},asetpts=N/SR/TB",
        "-ac","2","-c:a","pcm_s16le","-c:v","libx264","-pix_fmt","yuv420p","-preset","fast",
        "-crf",str(crf),"-threads","3","-video_track_timescale","48000",path)
@@ -235,7 +286,7 @@ def render(s,dest,tmp,metal,*,collect=False):
             if previous:
                 require(previous.is_file() and previous.stat().st_size, "没有可续写的音画潜变量")
             clip=tmp/f"shot{i}.mov"
-            _trim(work/"native.mp4",clip,skip,end,crf)
+            _trim(work/"native.mp4",clip,skip,end,crf,cfg.get("match_grade",False))
             if folder:
                 if previous:
                     take_latent.check(previous,s["width"],s["height"],frames)

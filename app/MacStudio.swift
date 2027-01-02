@@ -417,8 +417,8 @@ final class Studio: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
             replyHandler(nil,uiText("无法打开选择器"));return
         }
         let panel=NSOpenPanel()
-        let isFolder=["image","models","h3image","moss","depth","seedvr2","swiftvr","wan21","wan_vace_14b","ltx"].contains(slot)
-        panel.title=uiText(["moss","depth","seedvr2","swiftvr","wan21","wan_vace_14b","ltx"].contains(slot) ? "选择模型根目录" : slot=="h3image" ? "选择 H3 Image 模型文件夹" : slot=="models" ? "选择模型根目录" : isFolder ? "选择 Qwen-Image 2.1 模型文件夹" : "选择模型文件")
+        let isFolder=["image","models","h3image","moss","depth","seedvr2","swiftvr","wan21","wan_vace_14b","ltx","hunyuan","wan22_ti2v_5b","ltx25_distilled_22b","magi2"].contains(slot)
+        panel.title=uiText(["moss","depth","seedvr2","swiftvr","wan21","wan_vace_14b","ltx","hunyuan","wan22_ti2v_5b","ltx25_distilled_22b","magi2"].contains(slot) ? "选择模型根目录" : slot=="h3image" ? "选择 H3 Image 模型文件夹" : slot=="models" ? "选择模型根目录" : isFolder ? "选择 Qwen-Image 2.1 模型文件夹" : "选择模型文件")
         panel.prompt=uiText("选择")
         panel.canChooseDirectories=isFolder
         panel.canChooseFiles = !isFolder

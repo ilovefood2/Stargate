@@ -67,7 +67,7 @@ class ModelRoutes(unittest.TestCase):
         self.assertEqual(set(vm.MODELS),{"wan21","ltx","hunyuan","wan_vace_14b","wan22_ti2v_5b","ltx25_distilled_22b"})
         self.assertEqual(len(magi_fetch.VARIANTS),3)
         self.assertTrue(all(magi_fetch.manifest(k) for k in magi_fetch.VARIANTS))
-        self.assertEqual(set(mp.OPTIONAL),{"wan21","wan_vace_14b","ltx","sulphur3","moss","ref4","ref8","pika","remix",
+        self.assertEqual(set(mp.OPTIONAL),{*mp.PRECISIONS,*vm.MODELS,"magi2","sulphur3","moss","ref4","ref8","pika","remix",
                                           "h3image","depth","control","seedvr2","swiftvr","latent2x"})
         for name,row in wb.CATALOG.items():
             with self.subTest(name=name):
@@ -118,7 +118,7 @@ class ModelRoutes(unittest.TestCase):
                          patch.object(ssh_node,"lookup",return_value=dict(uuid="fixture",target={})), \
                          patch.object(cloud,"status",return_value=dict(installed={provider:True})), \
                          patch.object(vm,"local_status",side_effect=AssertionError("local fallback")):
-                        if key==vm.LTX25 and provider!="hyperstack":
+                        if key==vm.LTX25 and provider not in ssh_node.PROVIDERS:
                             with self.assertRaises(ValueError):jobs.resolve(dict(params=p,model=key,cloud=raw))
                             continue
                         s=jobs.resolve(dict(params=p,model=key,cloud=raw))
@@ -147,3 +147,104 @@ class ModelRoutes(unittest.TestCase):
     def test_t4_never_admitted_for_moss(self):
         with self.assertRaises(ValueError):
             wb.resolve(dict(params=dict(mode="image",image_engine="moss")),dict(provider="colab",gpu="T4"))
+
+class EnvironmentParity(unittest.TestCase):
+    def test_magi_selected_variant_independent_of_provider(self):
+        import magi,magi_worker
+        for name,variant in magi_fetch.VARIANTS.items():
+            for provider in ["local",*NODES]:
+                with self.subTest(name=name,provider=provider),tempfile.TemporaryDirectory() as temp:
+                    p=dict(mode="magi2",prompt="test",magi_mode="t2v",fps=24,aspect="16:9",
+                           resolution=540,seconds=8,steps=4,seed=42,magi_lora=1.,magi_second=True)
+                    data={"model":name,"params":p}
+                    if provider=="local":
+                        root=Path(temp)
+                        (root/variant.marker).write_text(json.dumps(magi_fetch.manifest(name)))
+                        self.assertEqual(magi_worker.verified_variant({"magi_model":name},root,True),variant)
+                        with patch.object(magi,"check_local") as check:
+                            spec=jobs.resolve(data)
+                            check.assert_called_once_with(name)
+                            self.assertEqual(spec["model"],name)
+                            self.assertEqual(spec["backend"],"magi_mps")
+                        continue
+                    cfg=dict(provider=provider,gpu="H100",profile="workbench",cache=True,rate=0,minutes=30)
+                    with patch.object(ssh_node,"options",return_value=cfg),patch.object(ssh_node,"lookup",return_value={}), \
+                         patch.object(magi,"check_local",side_effect=AssertionError("no local weights")):
+                        s=cloud.resolve(dict(data,cloud=cfg),jobs.media)
+                        self.assertEqual(s["cloud"]["provider"],provider)
+                        self.assertEqual(wb.stamp(s)["magi_manifest"],variant.digest)
+                        self.assertIn(variant.label,wb.review(s)["model"])
+                        packet=wb.Packet(s,Path(temp),wb.stamp(s))
+                        packet.parts=[dict(mode="t2v")]
+                        packet.write()
+                        with zipfile.ZipFile(Path(temp)/"input.zip") as z:
+                            self.assertEqual(json.loads(z.read("job.json"))["parts"][0]["magi_model"],name)
+                            self.assertEqual(json.loads(z.read("magi_files.json")),magi_fetch.manifest(name))
+                            for x in ("magi_fetch.py","magi_install.sh","worker.py"):self.assertIn(x,z.namelist())
+                            self.assertNotIn("STARGATE_MAGI_MODELS",str(z.read("job.json")))
+                            self.assertTrue(all(not n.endswith(".safetensors") for n in z.namelist()))
+
+    def test_verified_local_diffusers_no_cloud_probe(self):
+        self.assertEqual(set(vm.LOCAL_MODELS),set(vm.MODELS))
+        for key in vm.MODELS:
+            with self.subTest(key=key),patch.object(vm,"local_status",return_value={key:dict(ready=True)}), \
+                 patch.object(vm,"folder",return_value=Path("/fixture")/key), \
+                 patch.object(vm,"check_cloud",side_effect=AssertionError("not a node")):
+                p=dict(mode="diffusers_video",steps=11 if key==vm.LTX25 else 6,
+                       resolution="preview" if key=="wan21" else "720",seconds=1,seed=7,
+                       prompt="test",license_use_confirmed=True,license_region_confirmed=True,
+                       license_user_region="CA",license_use="academic_research" if key=="ltx" else "license_permitted")
+                if key==vm.VACE:p["vace_mode"]="t2v"
+                s=jobs.resolve(dict(model=key,params=p))
+                self.assertEqual((s["model"],s["backend"],s["model_folder"]),(key,"video_mps","/fixture/"+key))
+                self.assertNotIn("cloud",s)
+
+    def test_no_local_bf16_gate_or_shard_substitution(self):
+        files={k:Path("/test")/k for k in mp.PRECISIONS.values()}
+        models={k:v for k,v in files.items() if k!=jobs.CLIP_BF16}
+        with patch.object(jobs,"catalog",return_value=(models,{jobs.CLIP_BF16:files[jobs.CLIP_BF16],jobs.CLIP:Path("/q.gguf")},{},{})), \
+             patch.object(mp,"read",return_value={}),patch.object(mp,"precision_file") as verify,patch.object(jobs,"local",side_effect=str), \
+             patch.object(jobs,"media",side_effect=lambda x:"/tmp/"+x):
+            for model in (jobs.REF_BF16,*vm.SULPHUR_BF16):
+                p=dict(mode="ref2v" if "ref2va" in model else "t2v",width=320,height=192,steps=20,
+                       seconds=1,seed=123,sampler_name="euler",prompt="test",
+                       refs=dict(images=["a.png"],videos=[],audios=[]),license_use_confirmed=True,
+                       license_use="license_permitted",license_region_confirmed=True,license_user_region="CA")
+                if model==jobs.REF_BF16:p["clip_name"]=jobs.CLIP_BF16
+                verify.reset_mock()
+                spec=jobs.resolve(dict(params=p,model=model))
+                self.assertEqual(spec["model"],str(files[model]))
+                self.assertEqual(spec["backend"],"metal")
+                self.assertEqual(verify.call_count,2 if model==jobs.REF_BF16 else 1)
+                self.assertTrue(all(call.kwargs["verify"] for call in verify.call_args_list))
+
+    def test_magi_space_uses_only_the_requested_manifest(self):
+        import ssh_runner as runner
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            cache=root/".cache"/runner.WORKSPACE_NAME/"models"
+            cache.mkdir(mode=0o700,parents=True)
+            (cache/"MAGI-2").mkdir(mode=0o700)
+            (cache/"MAGI-2"/"token.safetensors").write_bytes(b"test")
+            plan=dict(private_cache=True,cache=True,weights=[dict(path="MAGI-2/token.safetensors",size=4)])
+            with patch.object(runner.Path,"home",return_value=root),patch.object(runner.shutil,"disk_usage",return_value=SimpleNamespace(free=55<<30)):
+                self.assertEqual(runner.magi_capacity(plan)["reusable"],4)
+                self.assertEqual(runner.magi_capacity(dict(plan,cache=False))["reusable"],0)
+                with self.assertRaises(runner.Stop):runner.magi_capacity(dict(plan,weights=[dict(path="../x",size=1)]))
+
+    def test_long_ltx_matches_last_frame_without_repeating_timeline(self):
+        import storyboard_queue as q
+        with tempfile.TemporaryDirectory() as root:
+            files=["a.png","b.png","c.png"]
+            for f in files:(Path(root)/f).write_bytes(b"preview")
+            p=dict(mode="diffusers_video",seed=2,steps=11,resolution="1080",seconds=12.5,
+                   ltx25_mode="ref2v",refs=dict(images=files),ltx25_strength=.8,ltx25_offload="disk",
+                   prompt="Walk",license_use="license_permitted",license_use_confirmed=True)
+            e=dict(title="Exterior",index=0,model=vm.LTX25,params=p,slice=False,carry="off",**{"pass":False})
+            with patch.object(jobs,"media",side_effect=lambda fn:str(Path(root)/fn)):
+                pieces=q.split_entry(q.normalize_entry(e,0),False)
+                self.assertAlmostEqual(sum(x["params"]["seconds"] for x in pieces),12.5)
+                self.assertEqual([x["params"]["last_image_path"] for x in pieces if "last_image_path" in x["params"]],files[1:])
+                self.assertTrue(all(x["params"]["seconds"]<=3 and not x["params"].get("refs") for x in pieces))
+                self.assertTrue(all(x["carry"]=="auto" for x in pieces[1:]))

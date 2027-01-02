@@ -71,7 +71,7 @@ async function checkStoryboard(model){
   assert.equal(videoDraft().params.length,49);
   assert.equal(videoDraft().params.sampler_name,undefined);
   assert.equal($("vmRes").querySelector('[value="720"]').disabled,true);
-  change("vmSec","4");assert.equal($("btnGenerate").disabled,false);assert.match($("vmInfo").textContent,/自动分段|Auto-split/);
+  change("vmSec","6");assert.equal($("btnGenerate").disabled,false);assert.match($("vmInfo").textContent,/自动分段|Auto-split/);
   change("vmSec","2");assert.equal($("btnGenerate").disabled,false);
   await generate();assert.equal(calls.length,1);assert.equal(calls[0].model,"wan21");assert.equal(calls[0].auto_relay,false);
   mode("i2v");assert.equal($("modelSelect").querySelector('[value="wan21"]').disabled,true);
@@ -111,8 +111,8 @@ async function checkStoryboard(model){
   assert.equal(paired().disabled,false,"enable BF16 immediately when switching to expert mode");
   assert.equal($("modelSelect").querySelectorAll("[data-sulphur-pair]").length,1);
   change("modelSelect",bf16[0].name);await tick();
-  assert.equal($("sulphurCompute").hidden,false);assert.ok($("btnGenerate").disabled);
-  assert.match(w.videoModelStudio.blockReason(),/CUDA/);
+  assert.equal($("sulphurCompute").hidden,true);assert.ok($("btnGenerate").disabled);
+  assert.doesNotMatch(w.videoModelStudio.blockReason(),/CUDA|Hyperstack/);
   assert.equal(provider,"local");
   mode("ref2v");await tick();
   assert.equal($("modelSelect").value,bf16[1].name);
@@ -143,7 +143,7 @@ async function checkStoryboard(model){
   provider="local";tela=false;
   mode("t2v");change("modelSelect",vace.name);await tick();
   assert.equal($("vmVace").hidden,false);assert.ok($("btnGenerate").disabled);
-  assert.match($("vmError").textContent,/Hyperstack/);
+  assert.match($("vmError").textContent,/模型路径|Check the chosen/);
   provider="hyperstack";vace.available=true;w.dispatchEvent(new w.Event("computechange"));await tick();
   assert.ok(!$("btnGenerate").disabled);
   await checkStoryboard(vace.name);

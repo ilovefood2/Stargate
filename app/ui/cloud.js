@@ -34,7 +34,7 @@ const videoCloud = (() => {
   const imageConfigs=new Map(),sheetConfigs=new Map(),ideogramConfigs=new Map();
   const imageMap=(sheet,model)=>model==="ideogram"?ideogramConfigs:sheet?sheetConfigs:imageConfigs;
   const allowedImage=(provider,sheet,model)=>imageProviders.includes(provider)&&
-    (!sheet||["local","hyperstack"].includes(provider))&&
+    (!sheet||provider==="local"||isSSH(provider))&&
     (model!=="ideogram"||["local","hyperstack","deepinfra_ssh"].includes(provider))&&
     (!["h3","moss"].includes(model)||provider!=="deepinfra");
   let editing=null,opening=false;
@@ -822,10 +822,10 @@ const videoCloud = (() => {
       if(engine==="h3"&&request.provider==="deepinfra")throw Error(tr("DeepInfra API 不提供 H3 Image","DeepInfra API does not run H3 Image"));
       if(request.tela&&request.tela.image!==(engine==="ideogram"?"ideogram":engine==="h3"?"h3":null))
         throw Error(tr("图片模型与 tela 设置不一致；不会替换成其他模型。","Selected image model does not match tela; no other model will be substituted."));
-      if(body.params.character_sheet&&(request.provider!=="hyperstack"||request.tela||!request.cache||request.minutes<10||
+      if(body.params.character_sheet&&(!isSSH(request.provider)||request.tela||!request.cache||request.minutes<10||
           !["auto","generate","edit","h3"].includes(body.params.image_engine)))
-        throw Error(tr("云端设定图需要原版 Qwen-Image 2.1 或 MiniMax H3 Image、Hyperstack 标准 CUDA、模型缓存及至少 10 分钟总时限",
-          "Cloud sheets require stock Qwen-Image 2.1 or MiniMax H3 Image, standard Hyperstack CUDA, model caching and a total timeout of at least 10 minutes"));
+        throw Error(tr("云端设定图需要原版 Qwen-Image 2.1 或 MiniMax H3 Image、固定 SSH 标准 CUDA、模型缓存及至少 10 分钟总时限",
+          "Cloud sheets require stock Qwen-Image 2.1 or MiniMax H3 Image, standard SSH CUDA, model caching and a total timeout of at least 10 minutes"));
     }
     if(request.provider==="local")return api("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     if(reviewing)throw Error(tr("请先完成当前确认","Finish the open review first"));
@@ -877,7 +877,7 @@ const videoCloud = (() => {
   const storyboardScope=()=>selected.provider==="local"?{provider:"local"}:
     isSSH(selected.provider)&&!selected.tela&&selected.node_id?{provider:selected.provider,node_id:selected.node_id,index:selected.index,gpu:selected.gpu}:null;
   return {submit,prepareStoryboard,storyboardScope,usesWorkbench,engine,
-    ltx25Access:()=>{if(selected.provider!=="hyperstack"||selected.tela||!selected.node_id)throw Error(tr("请选择并验证 Hyperstack 标准 CUDA 节点。","Select and verify a Hyperstack standard CUDA node."));return post("ltx25-access",{node_id:selected.node_id,index:selected.index,gpu:selected.gpu})},
+    ltx25Access:()=>{if(!isSSH(selected.provider)||selected.tela||!selected.node_id)throw Error(tr("请选择并验证标准 CUDA SSH 节点。","Select and verify a standard CUDA SSH node."));return post("ltx25-access",{provider:selected.provider,node_id:selected.node_id,index:selected.index,gpu:selected.gpu})},
     configureSulphur:()=>openCompute(false,null,false,null,true),tela:()=>selected.tela,syncRuntime,provider:()=>selected.provider,active:()=>selected.provider!=="local",
     publicTarget:()=>({provider:selected.provider,gpu:selected.gpu,standard:!selected.tela,cache:!!selected.cache}),
     selectionKey:()=>[selected.provider,selected.gpu,selected.node_id,selected.node,selected.index,selected.tela].join("|"),imageConfig,chooseImage,configureImage:(provider,sheet=false,model=null)=>openCompute(false,provider,sheet,model)};

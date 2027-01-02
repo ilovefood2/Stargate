@@ -1,0 +1,25 @@
+const fs=require("fs"),path=require("path"),assert=require("node:assert/strict");
+const js=names=>names.map(n=>fs.readFileSync(path.resolve(__dirname,"..","ui",n+".js"),"utf8")).join("\n;\n");
+let d=eval(js(["storyboard","director_controls","director_plan"])+';({stargateBoard,directorPlan})');
+global.document={documentElement:{lang:"zh-Hans"}};
+global.state={mode:"t2v"};
+const settings={canTail:true,canContinue:true};
+const a={action:"相纸上出现熟悉的轮廓。",title:"显影",place:"暗房",take:"A",event:"轮廓浮现",link:"cut",performance:"她屏息看向左下方。",continuityOut:"手指放松",seconds:4,sound:"雨声",camera:"固定中近景"};
+const b={...a,action:"她认出故人，呼吸慢下来。",title:"认出",event:"认出故人",micro:"睫毛轻颤"};
+const raw={continuity:"黑发，齐耳短发，右分。",shots:[a,{...a,title:"重复",action:"又看了看。"},b,{...a,place:"街道",take:"B",event:"雨停",action:"走出门"}]};
+const film=d.directorPlan.decode(JSON.stringify(raw),null,settings);
+assert.equal(film.shots.length,3);assert.equal(film.shots[1].control.carry,22);assert.equal(film.shots[2].control.carry,0);
+const rows=d.stargateBoard.parse(d.directorPlan.markdown(film)).rows;
+assert.match(rows[1].prompt,/手指放松/);assert.equal(rows[1].carry,22);
+assert.equal(d.directorPlan.decode(JSON.stringify(raw),null,{canContinue:false}).shots[1].control.carry,0);
+console.log('PASS one actor, single action, duplicate removed, native continuation, hard cut to a new location');
+
+const job={params:{mode:"t2v",seconds:16,prompt:"base"}};
+d.directorPlan.nativeTake(job,{...a,action:"她等待。相片清晰，肩膀松开。"},"固定低马尾");
+assert.equal(job.params.longform.overlap,22);
+assert.ok(job.params.longform.match_grade);
+const parts=job.params.prompt.split(" || ");
+assert.equal(parts.length,2);
+assert.match(parts[0],/等待/);assert.doesNotMatch(parts[1],/她等待/);
+assert.match(parts[1],/肩膀松开/);
+assert.ok(parts.every(x=>x.includes("固定低马尾")));

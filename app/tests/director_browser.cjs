@@ -45,7 +45,7 @@ w.eval(`
   const state=window.state={mode:"t2v",models:[],history:[],refAssets:{images:[{path:"private.png"}]}};
   const videoCloud={publicTarget:()=>window.cloud,storyboardScope:()=>window.cloud,prepareStoryboard:b=>window.review(b)};
   function videoDraft(){return {model:$("modelSelect").value,params:{mode:state.mode,seed:8,width:960,height:544,steps:4}}}
-`+["media_views","storyboard","director_controls","director_plan","director"].map(read).join("\n;\n")+
+`+["media_views","storyboard","director_controls","director_plan","director_series","director"].map(read).join("\n;\n")+
   ";window.board=stargateBoard;window.core=directorPlan;");
 const set=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new w.Event("input"))};
 const select=p=>{$("dirProvider").value=p;$("dirProvider").onchange()};
@@ -69,7 +69,12 @@ const values=key=>all('#dirCards [data-key="'+key+'"]').map(el=>el.value);
   assert.ok(c.conflictingCamera("近景固定机位，顺势上摇。"));
   assert.ok(!c.conflictingCamera("固定中景，人物走远。"));
   await w.openDirector();
-  assert.equal($("dirProvider").value,"local");$("dirAdvanced").click();select("deepseek");
+  assert.equal($("dirProvider").value,"local");assert.equal($("dirSeconds").value,"");
+  set("dirStory","他看了她三秒，又等了5秒。");assert.equal($("dirSeconds").value,"");
+  set("dirStory","5秒后，船靠岸。");assert.equal($("dirSeconds").value,"");
+  set("dirStory","总时长 3 分钟。");assert.equal($("dirSeconds").value,"180");
+  set("dirStory","一艘红色的船。");assert.equal($("dirSeconds").value,"");
+  $("dirAdvanced").click();select("deepseek");
   assert.equal($("dirProvider").value,"deepseek");assert.equal(starts().length,0);
   set("dirStory","A guard pauses.");set("dirSeconds","12");set("dirCount","3");
   await $("dirRun").onclick();
@@ -165,11 +170,26 @@ const values=key=>all('#dirCards [data-key="'+key+'"]').map(el=>el.value);
     }
     return apiBefore(url,req);
   };
-  await w.openDirector();select("local");set("dirStory","A stormy night.");set("dirSeconds","12");
+  await w.openDirector();
+  for(const name of ["codex","antigravity"]){
+    select(name);allow=false;
+    const previous=starts().length;
+    await $("dirAuto").onclick(click);
+    assert.equal(starts().length,previous);
+    assert.match(confirms.at(-1),/订阅/);
+  }
+  select("local");set("dirStory","A stormy night.");set("dirSeconds","");
+  proposed.shots[0].performance="右手攥住相纸";
+  proposed.shots[0].details="雨滴滑过玻璃";
+  proposed.shots[0].micro="眼睑轻颤";
+  proposed.shots[0].continuityOut="相纸落回托盘";
   reply=answer(proposed);
   await $("dirAuto").onclick(click);
   assert.equal(events.filter(e=>e.op==="confirm").length,1,$("dirStatus").textContent);
   assert.ok(last.merge);
+  assert.equal(last.shots[0].acting,true);
+  assert.match(last.shots[0].params.prompt,/雨滴滑过玻璃.*眼睑轻颤/);
+  assert.match(last.shots[1].params.prompt,/相纸落回托盘/);
   assert.equal(last.shots[1].carry,"auto");
   assert.equal(last.shots[2].reframe[3],108);
   assert.equal(last.shots.reduce((n,s)=>n+s.params.seconds,0),12);

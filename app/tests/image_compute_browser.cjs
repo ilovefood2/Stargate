@@ -158,7 +158,8 @@ function endMockJob(){w.clearTimeout(im.timer);im.job=null;im.batch=null;im.load
   assert.equal($("imCompute").value,"hyperstack");
   change("imBackend","h3");assert.equal($("imCompute").value,"hyperstack");
   assert.equal($("imCompute").querySelector('[value="hyperstack"]').disabled,false);
-  for(const provider of ["colab","deepinfra_ssh","deepinfra"])assert.equal($("imCompute").querySelector('[value="'+provider+'"]').disabled,true);
+  assert.equal($("imCompute").querySelector('[value="deepinfra_ssh"]').disabled,false);
+  for(const provider of ["colab","deepinfra"])assert.equal($("imCompute").querySelector('[value="'+provider+'"]').disabled,true);
   assert.equal($("imH3SheetLicense").hidden,false);
   assert.equal($("imRun").disabled,true);
   assert.match($("imBlockedReason").textContent,/许可/);

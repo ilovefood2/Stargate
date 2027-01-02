@@ -14,6 +14,16 @@ import storyboard_queue as queue
 
 
 class DirectorTests(unittest.TestCase):
+    def test_window_colour_applies_only_to_correlated_images(self):
+        import longform
+        x=bytes(range(40,200))
+        source=[x,bytes([128])*len(x),bytes([128])*len(x)]
+        self.assertFalse(longform.grade_filter(source,source))
+        other=[x[::-1],*source[1:]]
+        self.assertFalse(longform.grade_filter(source,other))
+        exposed=[bytes(n+14 for n in x),*source[1:]]
+        self.assertTrue(longform.grade_filter(source,exposed).startswith("lutyuv="))
+
     def test_path_contract(self):
         path=[100,50,50,120,70,30,10,95,1]
         shot={"index":0,"title":"Test","model":"test","pass":False,"slice":False,

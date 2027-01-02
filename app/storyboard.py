@@ -184,6 +184,27 @@ def retarget_clip(name,raw,final,head):
         return _publish(out,"excerpt",[name],final["frames"]/fps,False)["name"]
 
 
+def acting_note(observations):
+    n=observations["requested"]
+    if n<3 or observations["samples"]<max(3,n//2):return "有效画面不足，无法判断表演"
+    motion="可见肢体动作" if observations["gesture"] else "肢体变化不明确"
+    if observations["faces"]<max(3,n//2):return "面部样本不足，微表情无法判断 · "+motion
+    regions=[word for key,word in (("eyes","眼部"),("mouth","口部"),("head","头部")) if observations[key]]
+    return ("观察到"+"、".join(regions)+"变化" if regions else "表情变化较小，建议复看情绪转折")+ " · "+motion
+
+
+def acting_review(name):
+    # A diagnostic, never a semantic approval. Keep a successful render if
+    # Vision cannot read the clip or the actor is too small or occluded.
+    import pipeline as g
+    try:
+        proc=sp.run([g.BIN.with_name("StargateActing"),jobs.video_file(name)],stdin=sp.DEVNULL,
+                    stdout=sp.PIPE,stderr=sp.DEVNULL,env=CLEAN,timeout=60,check=True)
+        return acting_note(json.loads(proc.stdout))
+    except (OSError,sp.SubprocessError,ValueError,KeyError,TypeError):
+        return "表演抽检未完成，无法判断"
+
+
 def camera_path(values):
     """Two source windows in percent. X/Y locate the window within the spare margin."""
     limits=((100,200),(0,100),(0,100))*2+((0,99),(1,100),(0,1))
@@ -230,14 +251,14 @@ def reframe_clip(name,values):
         return _publish(out,"reframe",[name],seconds,audio,reframe=values)["name"]
 
 
-def merge_batch(names):
+def merge_batch(names,continuous=()):
     # The storyboard queue owns read locks on every finished segment.
     # Keep manual library actions and their existing limits independent.
     with _edit_lock,tempfile.TemporaryDirectory(dir=jobs.HISTORY,prefix=".join-") as scratch:
-        return _merge(names,Path(scratch),batch=True)
+        return _merge(names,Path(scratch),batch=True,continuous=continuous)
 
 
-def _merge(names, tmp, *, batch=False):
+def _merge(names, tmp, *, batch=False, continuous=()):
     require(isinstance(names,list) and len(names)>=2,"按播放顺序选择至少两条作品")
     files = [jobs.video_file(n) for n in names]
     infos = [probe(path) for path in files]
@@ -269,6 +290,13 @@ def _merge(names, tmp, *, batch=False):
         video_filter = (f"setpts=PTS-STARTPTS,fps={fps},scale={width}:{height}:force_original_aspect_ratio=decrease:"
                         f"force_divisible_by=2:flags=lanczos,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
                         f"tpad=stop_mode=clone:stop_duration=0.1,trim=duration={length:.8f}")
+        if i and i in continuous:
+            # Match only an actual motion continuation, never a deliberate cut.
+            from longform import grade_filter,reference_frame
+            prev=tmp/f"part{i-1}.mov"
+            prior=int(probe(prev)[0]["nb_frames"])-1
+            correction=grade_filter(reference_frame(prev,prior),reference_frame(path,0))
+            if correction:video_filter+=","+correction
         extra = [] if audio or not sound else ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
         audio_opts = ["-an"]
         if sound:

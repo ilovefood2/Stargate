@@ -1,37 +1,20 @@
 """Prompt assistant. Local inference stays isolated from explicitly chosen services."""
 import base64
-import hashlib
-import http.client
-import json
-import os
 import math
 import unicodedata
-from pathlib import Path
 import secrets
 import socket
 import subprocess
-import tempfile
 import threading
-import time
 import assistant_remote as remote
+import director_cli
 
-ROOT = Path(os.getenv("STARGATE_GLIMMER_DIR", "/Volumes/Data/models/Muse-Glimmer-1.5-30B-Uncensored-GGUF"))
-MODEL = "Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M.gguf"
-VISION = "mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf"
-BIN = "llama-b13815"
-QWEN_ROOT = Path(os.getenv("STARGATE_QWEN4_DIR", "/Volumes/Data/models/Qwen4-35B-A3B-Uncensored-GGUF"))
-QWEN_MODEL = "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf"
-QWEN_VISION = "mmproj-Qwen4-35B-A3B-Uncensored-BF16.gguf"
-QWEN_SERVER = Path("/opt/homebrew/bin/llama-server")
-LOCAL = ("local", "qwen")
+import local_assistant
+
+LOCAL = ("local",)
 MAX_ATTACHMENTS, MAX_VIDEOS, MAX_FRAMES = 12, 4, 16
 MAX_ENCODED = 11 * 1024 * 1024
 DEEP_ASK_CHARS = 64_000
-# Pin the server and its @rpath libraries because the removable volume can change.
-FILES = ["llama-server", "libllama-server-impl.dylib"] + [
-    "lib" + name + ".1.dylib" for name in ("ggml-base", "ggml-blas", "ggml-cpu", "ggml-metal",
-                                             "ggml-rpc", "ggml", "llama-common", "llama", "mtmd")]
-BUILD = "81564490e567beedf02d18463ee26d92f874a1cad8fe607d2a7b29832e2083b1"
 MODES = {
     "video": "Write a concise video prompt. Use natural real-time movement unless asked otherwise. "
              "For each shot describe the opening composition, one motivated camera move or hold, and the final frame.",
@@ -47,37 +30,6 @@ MODES = {
 def require(ok, message):
     if not ok:
         raise ValueError(message)
-
-
-def available(name, size):
-    try:
-        path = ROOT / name
-        return path.is_file() and path.stat().st_size == size
-    except OSError:
-        return False
-
-
-def runtime():
-    folder = ROOT / BIN
-    hashes = hashlib.sha256()
-    for name in FILES:
-        path = folder / name
-        require(path.is_file() and not path.is_symlink() and path.stat().st_size < 16 << 20,
-                "Glimmer 运行文件不完整")
-        hashes.update(hashlib.sha256(path.read_bytes()).digest())
-    require(hashes.hexdigest() == BUILD, "Glimmer 运行文件校验失败")
-    return str(folder / "llama-server")
-
-
-def qwen_ready():
-    def present(name, size):
-        try:
-            file=QWEN_ROOT/name
-            return file.is_file() and file.stat().st_size==size
-        except OSError:
-            return False
-    return dict(ready=present(QWEN_MODEL,36007915296) and os.access(QWEN_SERVER,os.X_OK),
-                vision=present(QWEN_VISION,902822528))
 
 
 def visual_part(image):
@@ -140,7 +92,7 @@ def messages(body):
     mode, text, image = (body.get(key, "") for key in ("mode", "text", "image"))
     items=body.get("attachments",[])
     require(isinstance(items,list) and len(items)<=MAX_ATTACHMENTS and not (items and image),"附件数量或格式无效")
-    max_text=DEEP_ASK_CHARS if body.get("provider")=="deepseek" and mode in ("ask","director") else 8000
+    max_text=DEEP_ASK_CHARS if (body.get("provider")=="deepseek" and mode in ("ask","director")) or (body.get("provider") in director_cli.MODELS and mode=="director") else 8000
     require(isinstance(mode, str) and mode in MODES and isinstance(text, str) and
             "\0" not in text and isinstance(image, str) and (text.strip() or image or items),
             "请输入问题、提示词或选择一张参考图")
@@ -178,38 +130,6 @@ def messages(body):
     return chat
 
 
-class LocalConnection(http.client.HTTPConnection):
-    def __init__(self, path, timeout):
-        super().__init__("localhost", timeout=timeout)
-        self.path = path
-
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout)
-        self.sock.connect(self.path)
-
-
-def request(path, payload=None):
-    conn = LocalConnection(path, (900 if payload.get("reasoning_effort") == "high" else 240) if payload else 2)
-    try:
-        if payload:
-            conn.request("POST", "/v1/chat/completions", json.dumps(payload).encode(),
-                         {"Content-Type": "application/json"})
-        else:
-            conn.request("GET", "/health")
-        response = conn.getresponse()
-        if not payload:
-            return response.status == 200
-        require(response.status == 200, "Glimmer 请求失败，请缩短输入后重试")
-        choice = json.loads(response.read(256 * 1024))["choices"][0]
-        require(choice.get("finish_reason") == "stop", "Glimmer 回复未完成，请缩短输入后重试")
-        answer = choice["message"].get("content")
-        require(isinstance(answer, str) and answer.strip(), "Glimmer 没有返回正文")
-        return answer.strip()
-    finally:
-        conn.close()
-
-
 class Assistant:
     def __init__(self):
         self.lock = threading.RLock()
@@ -243,6 +163,11 @@ class Assistant:
     def settings(self, body):
         # Called outside the render queue lock. Never send the key to the WebView.
         action=body.get("action")
+        if action=="director-settings":
+            if body.get("op")=="prefer":
+                require(type(body.get("provider")) is str,"请选择导演助手")
+                return dict(director=director_cli.project_choice(body["provider"]))
+            return director_cli.status(body.get("provider"))
         config=remote.settings()
         if action=="save":
             config=remote.save(body)
@@ -264,27 +189,28 @@ class Assistant:
                 keys[provider] = remote.credential("has", dict(config, provider=provider))
             except ValueError:
                 keys[provider] = None
-        return dict(config,hasKey=bool(keys.get(config["provider"])),keys=keys)
+        return dict(config,hasKey=bool(keys.get(config["provider"])),keys=keys,director=director_cli.project_choice())
 
     def handle(self, body, occupied):
+        if body.get("action")=="check":
+            return dict(local_assistant.discover(body.get("port",0)),busy=self.busy())
         with self.lock:
             action = body.get("action")
-            if action == "check":
-                return dict(ready=available(MODEL, 16935316192) and (ROOT/BIN/"llama-server").is_file(),
-                            vision=available(VISION, 3849174048), qwen=qwen_ready(), busy=self.busy())
             if action == "start":
                 provider=body.get("provider","local")
                 require(not self.busy() and (provider not in LOCAL or not occupied), "请等待当前本机任务完成")
                 chat = messages(body)
                 vision=any(p["type"]=="image_url" for p in chat[1]["content"])
-                if provider=="qwen":
-                    status=qwen_ready()
-                    require(status["ready"] and (not vision or status["vision"]),"请连接 Data 磁盘并检查 Qwen4 模型和 llama-server")
-                    target,args=self.run,(chat,vision)
+                if provider in director_cli.MODELS:
+                    require(body.get("mode")=="director" and body.get("confirmed") is True and not vision
+                            and set(body)<={"action","mode","text","provider","format","confirmed"},"请确认通过订阅客户端发送文字")
+                    kind=body.get("format")
+                    director_cli.schema(kind)
+                    target,args=self.subscription_run,(provider,chat,kind)
                 elif provider=="local":
-                    require(available(MODEL, 16935316192) and (not vision or available(VISION, 3849174048)),
-                            "请连接 Data 磁盘并检查 Glimmer 模型")
-                    target,args=self.run,(chat,vision)
+                    machine=local_assistant.target(body)
+                    require(not vision or machine["vision"],"当前本地 AI 不支持视觉")
+                    target,args=self.run,(machine,chat)
                 else:
                     config=remote.parse(body)
                     require(config==remote.settings(),"请先保存连接设置")
@@ -298,7 +224,7 @@ class Assistant:
                 self.thread.start()
             else:
                 require(action in ("status", "stop") and self.job and body.get("id") == self.job["id"],
-                        "Glimmer 请求已过期")
+                        "助手请求已过期")
                 if action == "stop":
                     self.stop()
             return dict(self.job)
@@ -309,6 +235,22 @@ class Assistant:
         with self.lock:
             if self.job.get("state")=="writing" and not self.cancelled.is_set():
                 self.job["text"]=text[:remote.MAX_VISIBLE]
+
+    def subscription_run(self,provider,chat,kind):
+        result=dict(state="error",error="订阅客户端返回无效，未调用其他服务")
+        try:
+            with self.lock:
+                if self.cancelled.is_set():return
+                self.job["state"]="writing"
+            result=director_cli.run(provider,chat,kind,self)
+        except ValueError as e:
+            if type(e) is ValueError:result["error"]=str(e)
+        except (OSError,subprocess.SubprocessError,KeyError,TypeError):
+            pass
+        finally:
+            with self.lock:
+                self.child=None
+                self.job.update(dict(state="stopped") if self.cancelled.is_set() else result)
 
     def remote_run(self,config,chat,options=None):
         result=dict(state="error",error="远程助手请求失败",retryable=False)
@@ -329,68 +271,16 @@ class Assistant:
                                          usage=result.get("usage",{})))
                 else:self.job.update(result)
 
-    def generate(self, path, chat, vision):
-        qwen=self.job.get("provider")=="qwen"
-        model="qwen4-35b-a3b-uncensored" if qwen else "glimmer"
-        folder,weight,projector=(QWEN_ROOT,QWEN_MODEL,QWEN_VISION) if qwen else (ROOT,MODEL,VISION)
-        args=[str(QWEN_SERVER) if qwen else runtime(),"--offline","--no-ui","--host",path,
-              "--model",str(folder/weight),"--alias",model,"--jinja","--reasoning-effort","high" if qwen else "low",
-              "--ctx-size","32768" if qwen else "16384","--parallel","1","--flash-attn","on",
-              "--gpu-layers","all","--cache-ram","0"]
-        if qwen:
-            args+=["--lazy-mode","on","--cache-type-k","q8_0","--cache-type-v","q8_0","--reasoning-budget","4096"]
-        frames=sum(p["type"]=="image_url" for p in chat[1]["content"])
-        per_frame=min(2048,(12288 if qwen else 6144)//max(1,frames))
-        args+=["--mmproj",str(folder/projector),"--image-max-tokens",str(per_frame)] if vision else ["--no-mmproj"]
-        env = {k: os.environ[k] for k in ("HOME", "TMPDIR", "LANG", "USER") if k in os.environ}
-        with self.lock:
-            if self.cancelled.is_set():
-                return
-            self.child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.DEVNULL, env=env, cwd=Path(path).parent)
-        start = time.monotonic()
-        while not self.cancelled.is_set():
-            require(self.child.poll() is None, "Glimmer 启动失败，请检查模型和可用内存")
-            require(time.monotonic() - start < 180, "Glimmer 加载超时")
-            try:
-                if request(path):
-                    break
-            except (OSError, http.client.HTTPException):
-                pass
-            self.cancelled.wait(.25)
-        with self.lock:
-            if self.cancelled.is_set():
-                return
-            self.job["state"] = "writing"
-        payload=dict(model=model,messages=chat,temperature=.4,max_tokens=6144 if qwen or chat[0]["content"].startswith(MODES["director"]) else 1536)
-        if qwen:payload.update(reasoning_effort="high",chat_template_kwargs={"reasoning_effort":"high"})
-        return request(path,payload)
-
-    def run(self, chat, vision):
-        result = dict(state="error", error="Glimmer 运行失败，请检查 Data 磁盘和可用内存")
+    def run(self,machine,chat):
+        result=dict(state="error",error="本地 AI 未返回有效回复")
         try:
-            # Short path for macOS sockaddr_un. The directory is private to this request.
-            with tempfile.TemporaryDirectory(prefix="sg-gl-", dir="/tmp") as folder:
-                try:
-                    answer = self.generate(folder + "/local.sock", chat, vision)
-                    result = dict(state="done", text=answer)
-                finally:
-                    if self.child is not None:
-                        if self.child.poll() is None:
-                            self.child.terminate()
-                        try:
-                            self.child.wait(4)
-                        except subprocess.TimeoutExpired:
-                            self.child.kill()
-                            self.child.wait()
-        except ValueError as exc:
-            if type(exc) is ValueError:
-                result["error"] = str(exc)
-        except (OSError, KeyError, IndexError, TypeError, http.client.HTTPException):
-            pass
-        finally:
-            if self.job.get("provider")=="qwen" and result.get("error"):
-                result["error"]=result["error"].replace("Glimmer","Qwen4")
             with self.lock:
-                self.child = None
+                if self.cancelled.is_set():return
+                self.job["state"]="writing"
+            result=local_assistant.run(machine,chat,self)
+        except ValueError as exc:
+            if type(exc) is ValueError:result["error"]=str(exc)
+        except (OSError,KeyError,TypeError,AttributeError):pass
+        finally:
+            with self.lock:
                 self.job.update(dict(state="stopped") if self.cancelled.is_set() else result)

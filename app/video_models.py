@@ -1,4 +1,4 @@
-"""Pinned video-family registry. Local MPS or reviewed Hyperstack CUDA only."""
+"""Pinned video-family registry. Local MPS or reviewed CUDA."""
 from pathlib import Path
 from fractions import Fraction
 import functools,hashlib,json,math,os,secrets,tempfile
@@ -32,7 +32,8 @@ VACE="wan_vace_14b"
 WAN22="wan22_ti2v_5b"
 LTX25="ltx25_distilled_22b"
 LTX25_SIZES={"preview":(320,192),"480":(832,512),"720":(1280,768),"1080":(1920,1088)}
-LOCAL_MODELS=tuple(k for k,m in MODELS.items() if m["local"])
+LOCAL_MODELS=tuple(MODELS)
+LTX_PY=g.RUNTIME/"ltx25-mps/bin/python"
 DEFAULTS={k:BASE/MODELS[k]["slug"] for k in LOCAL_MODELS}
 DEFAULTS["sulphur3"]=BASE/"Sulphur-3"/SULPHUR_LOCAL["file"]
 # The app contains code/manifests, not model weights. These confirmations are
@@ -163,11 +164,11 @@ def sulphur_file(path,verify=False):
 def local_status(cfg=None):
     result={}
     for key,row in MODELS.items():
-        if not row["local"]:
-            result[key]=dict(local=False,present=0,verified=False,ready=False,path="Hyperstack · CUDA")
-            continue
         p=folder(key,cfg);amount,verified=snapshot_state(key,p)
-        result[key]=dict(local=True,present=amount,verified=verified,ready=verified and PY.is_file(),path=str(p))
+        python=LTX_PY if key==LTX25 else PY
+        reason=(f"缺少权重 · {p} · {amount/1e9:.2f}/{total(row)/1e9:.2f} GB" if amount<total(row)
+                else f"请校验固定版本权重 · {p}" if not verified else f"缺少运行环境 · {python}" if not os.access(python,os.X_OK) else "")
+        result[key]=dict(local=True,present=amount,verified=verified,ready=not reason,path=str(p),reason=reason)
     return result
 
 
@@ -179,7 +180,7 @@ def catalog(cfg=None,remote=False):
         models.append(dict(name=key,label=m["label"],family="video-diffusers",variant="t2v",
                            modes=["t2v","i2v","flf2v","ref2v"] if key in (VACE,LTX25) else ["t2v","i2v"] if key in ("ltx",WAN22) else ["t2v"],
                            format="native LTX" if key==LTX25 else "diffusers",path=("CUDA · licensed weights" if key==LTX25 else "CUDA (on demand)") if remote else s["path"],
-                           available=remote or s["ready"],local=s["local"],local_ready=s["ready"],
+                           available=remote or s["ready"],local_reason="" if remote else s.get("reason",""),local=s["local"],local_ready=s["ready"],
                            verified=s["verified"],present=s["present"],bytes=total(m),size_gb=round(total(m)/g.GIB,2),
                            fps=m["fps"],license=m["license"],steps=m["steps"],gated=bool(m.get("gated"))))
     return models
@@ -189,7 +190,7 @@ def check_cloud(cfg,key):
     import ssh_node
     require(not cfg.get("tela"),"请选择标准 CUDA 节点")
     if key==LTX25:
-        require(cfg["provider"]=="hyperstack" and cfg.get("cache") is True,"LTX 2.5 需要 Hyperstack 标准 CUDA、独立磁盘和授权预置权重，不自动下载")
+        require(cfg["provider"] in ssh_node.PROVIDERS and cfg.get("cache") is True,"LTX 2.5 云端需要可核实用户授权预置权重的固定 SSH 节点与缓存")
     if cfg["provider"] not in ssh_node.PROVIDERS:
         require(cfg["provider"] in ("colab","modal","runpod") and "node_id" not in cfg and cfg["gpu"]!="T4",
                 "请选择已支持的标准 CUDA 节点")
@@ -326,10 +327,8 @@ def resolve(data,media,cloud=None):
     accepted=license_scope(p,key,bool(cloud))
     if cloud:check_cloud(cloud,key)
     else:
-        require(m["local"],"LTX 2.5 请选择 Hyperstack 标准 CUDA" if key==LTX25 else "Wan 2.2 TI2V 5B 请选择标准 CUDA 云端 GPU" if key==WAN22 else "HunyuanVideo 原版仅支持指定的 80GB 云端 GPU")
-        require(res!="720" and seconds<=3,"本机支持预览或 480p，最多 3 秒")
-        status=local_status()[key]
-        require(status["ready"],"请确认模型目录完整校验且本机 video-mps 环境已安装")
+        status=local_status().get(key,{})
+        require(status.get("ready"),status.get("reason") or "请确认本机模型目录、校验和运行环境")
     # The sampler needs stride*k+1 frames. Export only the requested frames
     # at native speed; additional samples never extend the storyboard.
     fps=m["fps"]
@@ -428,9 +427,12 @@ def render(s,dest,expected=None):
             batch.parts.append(data);batch.outputs.append(native);batch.finish()
         else:
             require(snapshot_state(s["family"],Path(s["model_folder"]))[1],"模型校验已过期，请重新验证")
+            if s["family"]==LTX25:
+                data=dict(parts=[data],weights=weights(LTX25),model_license=s["model_license"])
             (tmp/"job.json").write_text(json.dumps(data))
             with g.model_lock():
-                g.run([PY,"-IBu",RES/"video_worker.py",tmp,Path(s["model_folder"])],
+                python=LTX_PY if s["family"]==LTX25 else PY
+                g.run([python,"-IBu",RES/"video_worker.py",tmp,Path(s["model_folder"])],
                       {"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","HF_HUB_DISABLE_TELEMETRY":"1",
                        "TOKENIZERS_PARALLELISM":"false","PYTORCH_ENABLE_MPS_FALLBACK":"1"},
                       Budget(g.ROOT,image=True))

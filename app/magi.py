@@ -10,33 +10,59 @@ ID=QTIP  # Compatibility for old QTIP jobs and local setup scripts.
 RATIOS={"16:9":16/9,"9:16":9/16,"1:1":1.,"4:3":4/3,"3:4":.75,"21:9":21/9}
 AREAS={352:640*352,480:832*480,540:896*512,720:1280*720}
 HOME=g.RUNTIME/"magi2"
-LOCAL=Path("/Volumes/Data/models/MAGI-2")
-def status():
-    try:
-        if LOCAL.is_dir() and not (LOCAL/"verified-files.json").is_file():
-            rows=manifest(QTIP)
-            count=sum(location(LOCAL,row["file"]).is_file() for row in rows)
-            return dict(ready=False,message=f"外置盘 · 已就绪 {count}/{len(rows)}，等待下载和校验完成")
-        validate_files(LOCAL)
-        require((HOME/"inference/bin/python").is_file() and (HOME/"mps-tested.json").is_file(),"Mac MPS 组件尚未验证")
-        return dict(ready=True,message="外置盘 · 44/44 文件已校验")
-    except (OSError,ValueError,RuntimeError) as exc:
-        return dict(ready=False,message=str(exc))
+LOCAL=Path(os.environ.get("STARGATE_MAGI_MODELS","/Volumes/Data/models/MAGI-2")).expanduser().resolve()
+def model_directory():
+    import model_paths as paths
+    cfg=paths.read()
+    return paths.path(cfg,"magi2") if "magi2" in cfg else LOCAL
 
-def validate_files(folder):
-    index=folder/VARIANTS[QTIP].marker
-    require(index.is_file(),"请先完成 MAGI-2 44 个权重文件的下载与校验")
-    rows=manifest(QTIP)
-    require(json.loads(index.read_text())==rows,"MAGI-2 模型版本与安装清单不符")
+
+def local_files(model,folder=None):
+    folder=folder or LOCAL
+    rows=manifest(model)
+    complete=0
+    missing=0
     for row in rows:
-        name=row["file"]
-        p=location(folder,name)
-        require(p.is_file() and not p.is_symlink() and p.stat().st_size==row["size"],"缺少或损坏的权重 · "+p.name)
+        file=location(folder,row["file"])
+        if file.is_file() and not file.is_symlink() and file.stat().st_size==row["size"]:
+            complete+=1
+        else:missing+=row["size"]
+    return rows,complete,missing
+
+
+def validate_files(folder,model=QTIP):
+    variant=VARIANTS[model]
+    rows,count,missing=local_files(model,folder)
+    require(not missing,f"MAGI-2 {variant.label} · {folder} · {count}/{len(rows)} · 尚缺 {missing/1e9:.2f} GB")
+    index=folder/variant.marker
+    require(index.is_file() and not index.is_symlink() and index.stat().st_size<1024**2,
+            f"MAGI-2 {variant.label} · 请先校验本机权重 · {index.name}")
+    require(json.loads(index.read_text())==rows,"MAGI-2 模型版本与安装清单不符")
+
+
+def check_local(model):
+    validate_files(model_directory(),model)
+    require(os.access(HOME/"inference/bin/python",os.X_OK) and
+            (HOME/"ComfyUI/custom_nodes/EasyMAGI2/nodes.py").is_file(),
+            f"缺少本机 MAGI-2 推理组件 · {HOME}")
+
+
+def status():
+    # One local response covers every selector. Never substitute QTIP readiness.
+    states={}
+    for model,variant in VARIANTS.items():
+        try:
+            check_local(model)
+            states[model]=dict(ready=True,message=f"{variant.label} · 已校验，MPS 逐层加载，实际容量以运行结果为准")
+        except (OSError,ValueError,RuntimeError) as exc:
+            states[model]=dict(ready=False,message=str(exc))
+    return dict(states[QTIP],variants=states,folder=str(model_directory()))
+
+
 def resolve(data,media,cloud=None):
     p=data["params"]
     model=data.get("model")
     require(isinstance(model,str) and model in VARIANTS and p.get("mode")=="magi2","请选择 MAGI-2 工作台")
-    require(cloud or model==QTIP,"MAGI-2 INT8 和 W4A8 需使用 Hyperstack SSH 标准 CUDA")
     require(not data.get("auto_relay") and not data.get("auto_face"),"请关闭 H3 自动后期")
     allowed={"mode","prompt","seconds","seed","aspect","resolution","fps","steps","magi_mode","magi_lora","magi_second","refs","video_audio","duration_mode","width","height","length","quality","sampler_name"}
     require(set(p)<=allowed and p.get('duration_mode','manual')=='manual',"MAGI-2 不能混用 H3 参数")
@@ -90,22 +116,19 @@ def resolve(data,media,cloud=None):
            windows=1,seed=seed,sampler="euler",steps=steps,seconds=seconds,width=w,height=h,frames=frames,
            fps=fps,quality="native",crf=13,settings=dict(mode=mode,aspect=ratio,resolution=res,lora=power,second=second,video_audio=p.get("video_audio",False)))
     if cloud:
-        require(cloud["provider"]=="hyperstack" and not cloud.get("tela") and cloud.get("gpu") in ("H100","H200","A100"),
-                "MAGI-2 请选择 Hyperstack 标准 CUDA · H100 / H200 / A100")
+        require(not cloud.get("tela") and cloud.get("profile")=="workbench" and cloud.get("gpu")!="T4",
+                "MAGI-2 需要支持 BF16 的标准 CUDA 环境。原生 tela 不含 MAGI-2 采样器")
         s.update(workbench=True,cloud=cloud)
     else:
-        require((HOME/"inference/bin/python").is_file() and (HOME/"ComfyUI/custom_nodes/EasyMAGI2/nodes.py").is_file(),"未安装 Mac MAGI-2 环境")
-        validate_files(LOCAL)
-        require((HOME/"mps-tested.json").is_file(),"请先完成 Mac MPS 组件验证")
-        require(res<=480 and seconds<=5 and not second,"Mac 实验模式仅支持 480P 以内、最多 5 秒、单次采样")
+        check_local(model)
     return s
 
 def refine(data,cfg):
     """A separate reviewed render. Resolve the source exclusively from local history."""
     import jobs,colab_workbench as wb
     p=data["params"]
-    require(cfg.get("provider")=="hyperstack" and not cfg.get("tela") and p.get("mode")=="t2v"
-            and data.get("model")==jobs.FL_INT8,"精修请使用 Hyperstack 标准 H3 FL2VA")
+    require(not (cfg or {}).get("tela") and p.get("mode")=="t2v"
+            and data.get("model")==jobs.FL_INT8,"精修需要 H3 FL2VA INT8 与标准采样器")
     require(set(p)<=set("mode magi_refine_source magi_denoise magi_target prompt seed steps sampler_name quality width height seconds length duration_mode".split())
             and not data.get("auto_relay") and not data.get("auto_face"),"精修不可混用其他引导")
     src=Path(jobs.video_file(p["magi_refine_source"]))
@@ -128,7 +151,9 @@ def refine(data,cfg):
     n=round(int(v["nb_frames"])*24/Fraction(v["avg_frame_rate"]))
     p.update(width=W,height=H,length=n,seconds=n/24,sampler_name="res_multistep",quality="native",duration_mode="manual")
     # Only standard H3 parameters can reach the normal resolver.
-    s=wb.resolve(dict(params={k:x for k,x in p.items() if not k.startswith("magi_")},model=jobs.FL_INT8),cfg)
+    base=dict(params={k:x for k,x in p.items() if not k.startswith("magi_")},model=jobs.FL_INT8)
+    s=wb.resolve(base,cfg) if cfg else jobs.resolve(base)
+    if not cfg:s.update(soundtrack=str(src),backend="mps")
     p["seed"]=s["seed"]
     return dict(s,magi_refine=float(strength),source_movie=str(src))
 
@@ -152,7 +177,7 @@ def render(s,dest,expected=None):
             (tmp/"job.json").write_text(json.dumps({"parts":[dict(part,magi_model=s["model"])]}))
             with g.model_lock():
                 g.run([HOME/"inference/bin/python","-IBu",Path(__file__).with_name("magi_worker.py"),str(tmp.resolve())],
-                      {"SG_MAGI_HOME":str(HOME),"PYTORCH_ENABLE_MPS_FALLBACK":"1","HF_HUB_OFFLINE":"1",
+                      {"SG_MAGI_HOME":str(HOME),"SG_MAGI_MODELS":str(model_directory()),"PYTORCH_ENABLE_MPS_FALLBACK":"1","HF_HUB_OFFLINE":"1",
                        "TRANSFORMERS_OFFLINE":"1","TOKENIZERS_PARALLELISM":"false","OMP_NUM_THREADS":"4"},Budget(g.ROOT))
             (tmp/"result.mp4").replace(native)
         v,d,a=g.probe(native)

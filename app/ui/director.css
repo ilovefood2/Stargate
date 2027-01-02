@@ -118,3 +118,16 @@
 #sgDirectorPanel.dirSimple #dirStop{border-color:var(--danger-text)}
 #sgDirectorPanel.dirSimple #dirShelf.framesOnly{display:none}
 #sgDirectorPanel #dirShelf figure button{position:absolute;top:2px;right:2px;width:18px;height:18px;border:none;border-radius:50%;line-height:16px;background:#000a;color:white;padding:0}
+#sgDirectorPanel #dirSeriesToggle{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text)}
+#dirSeriesToggle input{accent-color:var(--accent);width:16px;height:16px}
+#dirSeriesPanel{border:1px solid var(--border-light);border-radius:10px;padding:10px;background:var(--bg-2)}
+#dirEpisodes{max-height:150px;overflow:auto}
+#dirEpisodes>div{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-top:6px}
+#sgDirectorPanel #dirUsage{color:var(--accent-text);font-variant-numeric:tabular-nums}
+#sgDirectorPanel.dirSimple:has(#dirSeries:checked) .dirPair{display:none}
+#sgDirectorPanel.dirSimple:has(#dirSeries:checked) .dirBrief>label:has(#dirProvider){grid-column:1/-1}
+#dirEpisodes details{font-size:12px;min-width:0;padding-top:5px}
+#dirEpisodes pre{font:12px/1.7 system-ui;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+#dirEpisodes>div{flex-wrap:wrap}
+#dirEpisodes>div>span:first-child{flex:1;min-width:120px}
+#dirEpisodes>div:has(details[open]) details{flex-basis:100%}
