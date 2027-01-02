@@ -2,6 +2,14 @@
 
 [English overview](README.md) · [中文使用指南](README.zh-CN.md) · [GitHub Releases](https://github.com/ilovefood2/Stargate/releases)
 
+## 2.52.1 · Build 98
+- 移除旧版 GPT-6 Astra 选项。保留 GPT-6.3 Astra 和 Gemini Carbon。外部 Agent 入口明确标记手动交接。
+- Removed the legacy GPT-6 Astra choice and added a direct link to the manual external-agent editor.
+
+## 2.52.0 · Build 97
+- MAGI-2 本机 INT8 和 W4A8 改用独立的骨干双缓冲，按路由预读专家。增加 Metal 解码，保留原模型的码表、旋转与缩放。快速测试按钮使用 352p、12.5 fps 和 4 步。
+- Local MAGI-2 INT8 and W4A8 now separate dense staging from routed expert reads and decode packed weights on Metal. Cloud approval and model choice remain independent.
+
 ## 2.51.1 · Build 96
 - 自动导演结合画幅、帧率、工作流和原生声音能力编排。订阅确认时展示本次发送的拍摄参数。
 - 增加固定机位转焦、跨镜造型与说话人描述、场景光源连续性和对白时间估算。详见[导演案例](DIRECTOR.md)。

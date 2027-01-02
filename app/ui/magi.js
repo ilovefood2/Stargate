@@ -198,8 +198,8 @@ window.magiStudio=(()=>{
     }
     if(!inline){
       el("Gen").onclick=()=>{refine=false;refresh();};
-      el("Example").onclick=()=>open({model:model(),magi_mode:"t2v",seconds:1,resolution:352,steps:6,magi_lora:1,
-        fps:25,seed:261231,prompt:"A continuous cinematic macro shot. A bright orange paper pinwheel on a thin wooden stem begins to spin gently in a breeze above green grass, soft golden evening light, shallow focus. Fixed camera. Only the subtle natural sound of wind and the soft rustle of paper."});
+      el("Example").onclick=()=>open({model:model(),magi_mode:"t2v",seconds:1,resolution:352,steps:4,magi_lora:1,
+        fps:12.5,seed:261231,prompt:"A continuous cinematic macro shot. A bright orange paper pinwheel on a thin wooden stem begins to spin gently in a breeze above green grass, soft golden evening light, shallow focus. Fixed camera. Only the subtle natural sound of wind and the soft rustle of paper."});
       el("Polish").onclick=()=>{refine=true;selectMovie();refresh();};
       el("Movie").onchange=selectMovie;
       el("Mode").onchange=()=>{saved=null;refresh();};

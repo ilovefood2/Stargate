@@ -53,7 +53,8 @@ def status():
     for model,variant in VARIANTS.items():
         try:
             check_local(model)
-            states[model]=dict(ready=True,message=f"{variant.label} · 已校验，MPS 逐层加载，实际容量以运行结果为准")
+            strategy="MPS 逐层加载" if model==QTIP else "Metal · 骨干双缓冲 · 按需预读专家"
+            states[model]=dict(ready=True,message=f"{variant.label} · 已校验 · {strategy}")
         except (OSError,ValueError,RuntimeError) as exc:
             states[model]=dict(ready=False,message=str(exc))
     return dict(states[QTIP],variants=states,folder=str(model_directory()))

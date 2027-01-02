@@ -44,7 +44,9 @@
 
 「本地 AI」连接你自己启动的本机 OpenAI 兼容服务。端口留空时自动检查 127.0.0.1 的 8081 和 8082，其他服务可手动填写端口。服务需通过 `/v1/models` 提供唯一的当前模型，并支持 `/v1/chat/completions`。多个服务同时运行时请选择端口。切换后点「检查连接」。Stargate 不启动、卸载或关闭本地语言模型，不替它设置思考强度。制作时请给视频推理留足可用内存。断开或切换模型会停下，不会自动转到收费服务。
 
-要改用月费账户，可选 **ChatGPT · GPT-6 Astra / GPT-6.3 Astra (Max)** 或 **Gemini · Carbon (High)**。前者需要安装 Codex CLI 并通过 ChatGPT 登录，后者需要 Antigravity CLI 并通过 Google 账号登录。仅识别官方客户端，使用本机命令 `codex login status` 或 `agy login --status` 可检查登录。账号和套餐须实际提供所选模型。Stargate 不读取登录令牌，不设置按量 API Key，不在失败时切换渠道。
+**外部 Agent · 手动复制粘贴** 适合在其他窗口使用助手。填写故事后打开手动分镜编辑，点「复制导演任务」，把整段任务交给助手，将完整 JSON 回复贴回面板，点「读取到预览」。这一步不会自动发送或出片。自动长剧请选择已登录的订阅助手或本地 AI。
+
+要改用月费账户，可选 **ChatGPT · GPT-6.3 Astra (Max)** 或 **Gemini · Carbon (High)**。前者需要安装 Codex CLI 并通过 ChatGPT 登录，后者需要 Antigravity CLI 并通过 Google 账号登录。仅识别官方客户端，使用本机命令 `codex login status` 或 `agy login --status` 可检查登录。账号和套餐须实际提供所选模型。Stargate 不读取登录令牌，不设置按量 API Key，不在失败时切换渠道。
 
 选择「设为本项目默认」只保存导演助手的选择，不保存授权，不改变视频模型和运行环境。选择订阅会在确认后把编排所需的文字交给所选客户端，长剧涉及多次请求。请检查账户的额度、超额使用和自动充值设置。订阅额度之外可能消耗积分。用量区只显示客户端返回的 token 统计，没有统计时会明确提示。旧版单段助手中的独立 DeepSeek API 设置不参与自动长剧。详见 [Codex 登录](https://developers.openai.com/codex/auth)、[ChatGPT 额度](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business)、[Antigravity CLI](https://antigravity.google/docs/cli/reference/) 和 [Google 订阅额度](https://antigravity.google/docs/plans/)。
 

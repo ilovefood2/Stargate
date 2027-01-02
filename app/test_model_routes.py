@@ -149,6 +149,22 @@ class ModelRoutes(unittest.TestCase):
             wb.resolve(dict(params=dict(mode="image",image_engine="moss")),dict(provider="colab",gpu="T4"))
 
 class EnvironmentParity(unittest.TestCase):
+    def test_magi_streaming_is_worker_local_and_does_not_change_weights(self):
+        import magi, magi_fetch
+        for name in ("magi2_w4a8","magi2_int8"):
+            with self.subTest(name=name),patch.object(magi,"check_local") as check:
+                params=dict(mode="magi2",magi_mode="t2v",prompt="cup",fps=12.5,aspect="16:9",
+                            resolution=352,seconds=1,steps=4,seed=42,magi_lora=1)
+                with patch.object(magi_fetch,"install") as fetch:
+                    spec=jobs.resolve(dict(params=params,model=name))
+                    fetch.assert_not_called()
+                check.assert_called_once_with(name)
+                self.assertEqual((spec["backend"],spec["model"],spec["width"],spec["height"]),
+                                 ("magi_mps",name,640,352))
+                self.assertNotIn("cloud",spec)
+                self.assertEqual(spec["steps"],4)
+                self.assertEqual(spec["fps"],12.5)
+
     def test_magi_selected_variant_independent_of_provider(self):
         import magi,magi_worker
         for name,variant in magi_fetch.VARIANTS.items():

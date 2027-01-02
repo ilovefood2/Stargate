@@ -80,7 +80,7 @@ def run(s,core,models,mac=False):
     if mac:
         from magi_mac import enable
         torch.set_num_threads(4)
-        enable(n,torch)
+        enable(n,torch,s["magi_model"])
     tick=time.monotonic()
     engine=n.FeiHouEasyMAGI2Loader().load(variant.directory,"qwen3.5_27b_w4a8_int.safetensors",
              "wan2.2_vae.safetensors","ear_vae_44k.pyt",n.tiering.MODE_STREAM if mac else n.tiering.MODE_AUTO,0,0)[0]

@@ -36,6 +36,8 @@ const send=()=>$("mgForm").onsubmit({preventDefault(){}});
   assert.match($("mgNote").textContent,/295\.35 GB/);
   $("mgExample").click();
   assert.equal($("mgSec").value,"1");assert.equal($("mgSeed").value,"261231");
+  assert.equal($("mgSteps").value,"4");assert.equal($("mgFps").value,"12.5");
+  assert.equal($("mgRes").value,"352");assert.equal($("mgSecond").checked,false);
   assert.equal(jobs.length,0);
   $("mgPrompt").value="windmill";await send();
   assert.equal(jobs[0].model,"magi2_w4a8","test preset keeps precision");

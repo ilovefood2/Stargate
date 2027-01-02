@@ -9,8 +9,8 @@ import time
 import pipeline as g
 from pipeline import require
 
-CODEX=("codex","codex-astra")
-MODELS={"codex":"gpt-6.3-astra","codex-astra":"gpt-6-astra","antigravity":"gemini-4-carbon-high"}
+CODEX=("codex",)
+MODELS={"codex":"gpt-6.3-astra","antigravity":"gemini-4-carbon-high"}
 GOOGLE_SETTINGS=json.dumps(dict(modelProvider="",allowNonWorkspaceAccess=False,
     toolPermission="request-review",disableSlashCommands=True,
     permissions={"deny":["read_file(*)","write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)"]}))

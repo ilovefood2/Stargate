@@ -16,7 +16,7 @@ cp app/moss_image.py app/moss_worker.py app/moss_image.json app/moss_cuda.py app
 cp app/batch_jobs.py app/storyboard_queue.py app/storyboard_resources.py app/storyboard_bundle.py app/video_models.py app/video_models.json app/video_worker.py app/ltx25_worker.py "$res/"
 mkdir -p "$res/model_notices"
 cp app/model_notices/* "$res/model_notices/"
-cp app/{magi.py,magi_worker.py,magi_mac.py,magi_files.json,magi_shards.json,magi_fetch.py,magi_install.sh} "$res/"
+cp app/{magi.py,magi_worker.py,magi_mac.py,magi_stream.py,magi_files.json,magi_shards.json,magi_fetch.py,magi_install.sh} "$res/"
 cp engine/build/h3_shaders.metal engine/{LICENSE,THIRD_PARTY_NOTICES.md} "$res/"
 cp app/{pipeline,studio_server,work_hold,relay_files,relay_local,apple_models,jobs,webui,inspiration,resource_guard,model_paths,image_models,qwen_low_memory,duration,materials,asset_trash,optional_weights,model_scan,swap,storyboard,finishing,motion_sync,reference_face,h3_stills,advanced,scale,mcp_local,refmods,longform,takes,take_latent,facefix,face_depth}.py "$res/"
 cp app/ui/*.{html,js,css,svg,json} "$res/ui/"

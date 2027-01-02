@@ -16,7 +16,7 @@
   const input=(id,label,rows,hint="")=>'<label>'+label+'<textarea id="'+id+'" rows="'+rows+'" placeholder="'+hint+'"></textarea></label>';
   let record=null,seriesOn=false,paused=false,workingSeries=false;
   let usage={},jobsCount=0,reported=0;
-  const subscription=()=>["codex","codex-astra","antigravity"].includes(route);
+  const subscription=()=>["codex","antigravity"].includes(route);
   function showUsage(counters){
     if(counters){
       jobsCount++;
@@ -251,7 +251,12 @@
       if(automatic)retake(null);
       controls();
     };
-    $("dirAuto").onclick=event=>run(event).catch(e=>note(e.message,true));
+    $("dirAuto").onclick=event=>{
+      if(route==="external"){
+        automatic=false;$("dirExternal").open=true;controls();$("dirStory").focus();return;
+      }
+      return run(event).catch(e=>note(e.message,true));
+    };
     // A pasted brief can specify a total. Per-shot times in prose are not a film limit.
     const duration=$("dirSeconds");
     duration.addEventListener("input",()=>{delete duration.dataset.inferred});
@@ -365,8 +370,8 @@
   function providerName(p){
     return {local:tr("本地 AI","Local AI"),
       lan:tr("局域网 · ","LAN · ")+(config?.model||config?.endpoint),deepseek:config?.deepModel,
-      codex:"ChatGPT · GPT-6.3 Astra (Max)","codex-astra":"ChatGPT · GPT-6 Astra (Max)",antigravity:"Gemini · Carbon (High)",
-      external:tr("外部 Agent · Codex 等","External agent · Codex, etc.")}[p];
+      codex:"ChatGPT · GPT-6.3 Astra (Max)",antigravity:"Gemini · Carbon (High)",
+      external:tr("外部 Agent · 手动复制粘贴","External agent · manual copy/paste")}[p];
   }
   function controls(){
     const external=route==="external",deep=route==="deepseek",lan=route==="lan";
@@ -379,9 +384,10 @@
         tr("已选云端，生成前须确认上传和费用。","Cloud selected. Review uploads and charges before rendering.")):
         tr("载入分镜不会提交任务。核对后可生成。","Loading shots does not submit a job. Review before rendering.");
     $("dirAuto").textContent=busy?tr("正在制作…","Working…"):local?tr("一键导演并生成","Direct & render"):tr("自动导演并核对…","Direct & review…");
-    $("dirAuto").disabled=busy||external||!route;
+    if(external)$("dirAuto").textContent=tr("打开手动分镜编辑","Open manual shot editor");
+    $("dirAuto").disabled=busy||!route;
     $("dirStory").rows=automatic?7:5;
-    $("dirPolicy").textContent=external?tr("复制任务交给 Codex 等助手，再粘贴 JSON 回复。Stargate 不会代发。","Copy the brief to your agent, then paste its JSON reply. No automatic sending."):
+    $("dirPolicy").textContent=external?tr("点「复制导演任务」，粘给 Codex 等助手。把完整 JSON 回复粘到下方，点「读取到预览」。不会自动发送或生成。","Copy the brief to your agent, then paste its JSON reply. No automatic sending."):
       deep?tr("发送文字到 DeepSeek，按用量计费。可在 AI 助手中更换服务。","Sends text to DeepSeek. Usage charges apply. Change services in AI Assistant."):
       lan?tr("仅将文字发到局域网服务。","Sends only text to the LAN service."):
       tr("仅在本机处理文字，不更改默认助手。","Processes text on this Mac without changing your saved assistant.");
@@ -677,7 +683,7 @@
     const [settings,status]=await Promise.all([post("settings").catch(()=>null),post("check",{port:Number($("dirPort").value)}).catch(()=>null)]);
     if(!dialog.open||id!==session)return;
     config=settings;localAI=status;
-    const options=new Set(["local","codex","antigravity","codex-astra",...(["deepseek","lan"].includes(config?.provider)?[config.provider]:[]),"external"]);
+    const options=new Set(["local","codex","antigravity",...(["deepseek","lan"].includes(config?.provider)?[config.provider]:[]),"external"]);
     for(const p of options){
       const unavailable=p==="deepseek"?!config.keys?.deepseek:p==="lan"&&config.keys?.lan===null;
       const option=new Option(providerName(p)+(unavailable?tr(" · 未就绪"," · unavailable"):""),p);
