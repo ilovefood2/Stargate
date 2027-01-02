@@ -190,7 +190,7 @@ class Magi(unittest.TestCase):
         packet.write()
         with zipfile.ZipFile(self.tmp/"input.zip") as z:
             self.assertTrue(json.loads(z.read("job.json"))["magi2"])
-            self.assertSetEqual(set(z.namelist()),{"job.json","worker.py","magi_fetch.py","magi_install.sh","magi_files.json"})
+            self.assertSetEqual(set(z.namelist()),{"job.json","worker.py","magi_fetch.py","magi_install.sh","magi_files.json","cuda_diagnostics.py"})
             self.assertNotIn(str(self.tmp),z.read("job.json").decode())
     def test_resume_and_reuse(self):
         data=b"synthetic weight"
